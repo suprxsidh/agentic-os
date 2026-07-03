@@ -14,4 +14,4 @@ def submit_capture(raw: str, today: date | None = None) -> str:
     BrainStore(brain_root()).add(task, category)
     maybe_commit(brain_root(), state_dir() / "last_commit", f"agentd: add task ({category})")
     due = f" (due {task.due.isoformat()})" if task.due else ""
-    return f"added {category}: {task.text}{due}"
+    return f"added to {category}: {task.text}{due}"
