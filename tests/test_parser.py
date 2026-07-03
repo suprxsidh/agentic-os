@@ -55,3 +55,17 @@ def test_other_tags_kept():
     task, cat = parse_capture("read paper #reading", today=WED)
     assert cat == "personal"
     assert task.tags == ["reading"]
+
+
+def test_bang_prefixed_relative_dates_strip_the_bang():
+    task, _ = parse_capture("agentd smoke test !today #personal", today=WED)
+    assert task.due == WED
+    assert task.text == "agentd smoke test"
+
+    task2, _ = parse_capture("call dad !tomorrow", today=WED)
+    assert task2.due == date(2026, 7, 2)
+    assert task2.text == "call dad"
+
+    task3, _ = parse_capture("pay rent !friday", today=WED)
+    assert task3.due == date(2026, 7, 3)
+    assert task3.text == "pay rent"

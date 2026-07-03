@@ -29,15 +29,15 @@ def parse_capture(raw: str, today: date) -> tuple[Task, str]:
         body = body.replace(iso.group(0), "")
     elif re.search(r"\b(today|tonight)\b", body, re.I):
         due = today
-        body = re.sub(r"\b(by\s+)?(today|tonight)\b", "", body, flags=re.I)
+        body = re.sub(r"!?\b(by\s+)?(today|tonight)\b", "", body, flags=re.I)
     elif re.search(r"\btomorrow\b", body, re.I):
         due = today + timedelta(days=1)
-        body = re.sub(r"\b(by\s+)?tomorrow\b", "", body, flags=re.I)
+        body = re.sub(r"!?\b(by\s+)?tomorrow\b", "", body, flags=re.I)
     else:
         for name, idx in _WEEKDAYS.items():
             if re.search(rf"\b{name}\b", body, re.I):
                 due = _next_weekday(today, idx)
-                body = re.sub(rf"\b(by\s+|on\s+)?{name}\b", "", body, flags=re.I)
+                body = re.sub(rf"!?\b(by\s+|on\s+)?{name}\b", "", body, flags=re.I)
                 break
 
     clients = re.findall(r"@([\w-]+)", body)
