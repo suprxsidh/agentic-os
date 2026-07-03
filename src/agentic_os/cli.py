@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import date
 
 from .brain import BrainStore
+from .capture import submit_capture
 from .config import brain_root, state_dir
 from .gitops import maybe_commit
-from .parser import parse_capture
 
 
 def _commit(message: str, force: bool = False) -> bool:
@@ -35,11 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     store = BrainStore(brain_root())
 
     if args.cmd == "add":
-        task, category = parse_capture(" ".join(args.text), today=date.today())
-        store.add(task, category)
-        due = f" (due {task.due.isoformat()})" if task.due else ""
-        print(f"added to {category}: {task.text}{due}")
-        _commit(f"agentd: add task ({category})")
+        print(submit_capture(" ".join(args.text)))
     elif args.cmd == "list":
         rows = store.list(args.category, include_done=args.all)
         if not rows:

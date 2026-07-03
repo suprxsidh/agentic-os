@@ -20,7 +20,7 @@ def env(monkeypatch, tmp_path):
 def test_add_writes_brain_file(env, capsys):
     assert cli.main(["add", "invoice Acme !2026-07-10 @acme"]) == 0
     out = capsys.readouterr().out
-    assert "added to freelance: invoice Acme (due 2026-07-10)" in out
+    assert "added freelance: invoice Acme (due 2026-07-10)" in out
     assert "- [ ] invoice Acme !2026-07-10 @acme" in (env / "tasks" / "freelance.md").read_text()
 
 
