@@ -9,7 +9,7 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
 3. ✅ RAM gate: pyobjc skeleton idles ~42MB → **GO** for Approach A (`docs/RAM_GATE.md`)
 4. ✅ Spike v2/v3 click-test: v2's clicks fired but panel never appeared (`NSPanel.hidesOnDeactivate` defaults YES for Accessory-policy apps with no bundle); fixed with `setHidesOnDeactivate_(False)` in v3, confirmed working, RSS ~55-71MB (`docs/RAM_GATE.md`)
 5. ✅ Phase 2: menu-bar daemon — NSStatusItem, Carbon RegisterEventHotKey (⌥Space), capture panel wired to BrainStore/parser via shared `capture.submit_capture`; RSS 108.3MB (docs/RAM_GATE.md)
-6. ⬜ Phase 3: plate view + EventKit (all Google accounts via Calendar.app)
+6. ✅ Phase 3: plate view (`agentic plate`) — overdue/due-today tasks + EventKit calendar (all 3 Google accounts, read-only) + project next-actions merged via `plate.build_plate`; no LLM calls (docs/RAM_GATE.md)
 7. ⬜ Phase 4: chat + provider chain (Anthropic → Gemini → OpenAI-compat; work key dies 2026-07-31)
 8. ⬜ Phase 5: digest scheduler + notifications + launchd LaunchAgent
 
@@ -27,3 +27,5 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
 ## Bug state
 
 No open code bugs — Phase 2 (Tasks 1-5) complete, 51/51 tests passing. One bug found and fixed during Task 5's manual smoke test: `parse_capture` (`src/agentic_os/parser.py`) left a stray `!` in saved task text for bang-prefixed relative dates (`!today`, `!tomorrow`, `!<weekday>`) — only the ISO-date branch (`!YYYY-MM-DD`) was stripping the `!`. Fixed with a regression test (`tests/test_parser.py::test_bang_prefixed_relative_dates_strip_the_bang`); see `docs/RAM_GATE.md` for the full writeup.
+
+Phase 3 (Tasks 1-5) complete, 64/64 tests passing, all four code tasks reviewed clean. No code bugs found. One follow-up (not a bug): the manual smoke test couldn't exercise the multi-account calendar display against a real event, since the user had zero real Calendar.app events scheduled on smoke-test day — see `docs/RAM_GATE.md` Phase 3 section for the full writeup and the reasoning for why this isn't a blocker.
