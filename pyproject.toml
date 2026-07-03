@@ -13,6 +13,7 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 agentic = "agentic_os.cli:main"
+agentd = "agentic_os.ui.app:main"
 
 [build-system]
 requires = ["hatchling"]
