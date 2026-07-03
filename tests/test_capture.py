@@ -38,3 +38,15 @@ def test_submit_capture_freelance(env):
     result = submit_capture("proposal for X @acme", date(2026, 7, 3))
     assert result == "added to freelance: proposal for X"
     assert "- [ ] proposal for X @acme" in (env / "tasks" / "freelance.md").read_text()
+
+
+def test_submit_capture_triggers_debounced_commit(env):
+    """Verify that submit_capture triggers a debounced git commit with 'agentd:' prefix."""
+    submit_capture("buy milk", date(2026, 7, 3))
+    result = subprocess.run(
+        ["git", "-C", str(env), "log", "--oneline"],
+        capture_output=True,
+        text=True,
+        check=True
+    )
+    assert "agentd: add task (personal)" in result.stdout
