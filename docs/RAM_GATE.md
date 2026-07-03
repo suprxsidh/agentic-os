@@ -34,3 +34,13 @@ Confirms the fix adds no meaningful memory cost — still ~13× under the 300 MB
 
 ## Other follow-ups for Phase 2
 - Wall-clock timers stall across system sleep — Phase 2's digest scheduler must schedule against wall-clock time on wake (compare dates on each timer tick), not rely on elapsed sleep().
+
+## Phase 2 full-app measurement
+
+Full `agentd` (status item + Carbon hotkey + capture panel) measured post-launch: **108.3 MB** (110912 KB RSS, pid running for a few minutes with one capture cycle).
+
+Manual smoke checklist (docs/superpowers/plans/2026-07-03-phase2-menubar-hotkey-panel.md, Task 5): all 9 steps **pass**, including panel-over-fullscreen (step 9) and Tab-does-not-submit (step 8).
+
+One bug found and fixed during the checklist: `parse_capture` (`src/agentic_os/parser.py`) stripped the leading `!` for the ISO-date branch (`!YYYY-MM-DD`) but not for the relative-date branches (`!today`, `!tomorrow`, `!<weekday>`), leaving a stray `!` in the saved task text. Fixed with a regression test (`tests/test_parser.py::test_bang_prefixed_relative_dates_strip_the_bang`); re-ran the checklist from step 5 after the fix and confirmed a clean save (`- [ ] agentd smoke test !2026-07-03`, no stray `!`). 51/51 tests pass.
+
+**Verdict:** GO — Phase 2 complete, well under the 200 MB gate.

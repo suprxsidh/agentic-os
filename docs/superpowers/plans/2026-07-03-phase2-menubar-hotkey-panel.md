@@ -488,7 +488,7 @@ git commit -m "feat: hotkey spec parsing + Carbon RegisterEventHotKey wrapper"
 
 **Interfaces:**
 - Consumes: `agentic_os.ui.geometry.compute_panel_origin` (Task 2), `agentic_os.ui.hotkey.HotKeyManager` (Task 3), `agentic_os.capture.submit_capture` (Task 1).
-- Produces: `agentic_os.ui.panel.CapturePanel` (an `NSObject` subclass) with `.setup(anchor_button) -> None` and `.toggle() -> None`; `agentic_os.ui.app.main() -> None`, the `agentd` console-script entry point.
+- Produces: `agentic_os.ui.panel.CapturePanel` (an `NSObject` subclass) with `.setup_(anchor_button) -> None` and `.toggle() -> None`; `agentic_os.ui.app.main() -> None`, the `agentd` console-script entry point.
 
 No pytest here — this task is pure AppKit/Carbon glue over already-tested logic (geometry, hotkey parsing, capture). It is verified by the manual smoke checklist in Task 5, per this project's established convention (manual smoke checklist for UI/EventKit, `docs/RAM_GATE.md`).
 
@@ -518,7 +518,7 @@ _NSReturnTextMovement = 0x10
 
 
 class CapturePanel(NSObject):
-    def setup(self, anchor_button) -> None:
+    def setup_(self, anchor_button) -> None:
         self.anchor_button = anchor_button
         self.panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
             NSMakeRect(0, 0, 420, 90),
@@ -612,7 +612,7 @@ class AppDelegate(NSObject):
         self.status.button().setAction_("togglePanel:")
 
         self.capture_panel = CapturePanel.alloc().init()
-        self.capture_panel.setup(self.status.button())
+        self.capture_panel.setup_(self.status.button())
 
         self.hotkeys = HotKeyManager()
         self.hotkeys.register(HOTKEY_SPEC, self.capture_panel.toggle)
