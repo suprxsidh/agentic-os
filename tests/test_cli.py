@@ -1,8 +1,10 @@
 import subprocess
+from datetime import datetime, time
 
 import pytest
 
 from agentic_os import cli
+from agentic_os.calendar_types import CalendarEvent
 
 
 @pytest.fixture
@@ -53,3 +55,34 @@ def test_sync_commits(env, capsys):
 def test_empty_list(env, capsys):
     cli.main(["list"])
     assert "no open tasks" in capsys.readouterr().out
+
+
+def test_plate_shows_overdue_due_today_and_events(env, capsys, monkeypatch):
+    def _fake_events(today):
+        return [
+            CalendarEvent(
+                title="Standup",
+                start=datetime.combine(today, time(9, 0)),
+                end=datetime.combine(today, time(9, 30)),
+                calendar_name="Work",
+            )
+        ]
+
+    monkeypatch.setattr(cli, "_fetch_calendar_events", _fake_events)
+    cli.main(["add", "buy milk"])
+    capsys.readouterr()
+    assert cli.main(["plate"]) == 0
+    out = capsys.readouterr().out
+    assert "What's on your plate" in out
+    assert "Standup" in out
+    assert "Work" in out
+
+
+def test_plate_falls_back_to_no_events_when_calendar_unavailable(env, capsys, monkeypatch):
+    def _raise(today):
+        raise ImportError("no pyobjc")
+
+    monkeypatch.setattr(cli, "_fetch_calendar_events", _raise)
+    assert cli.main(["plate"]) == 0
+    out = capsys.readouterr().out
+    assert "calendar unavailable" in out

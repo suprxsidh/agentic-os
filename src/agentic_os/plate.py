@@ -75,7 +75,7 @@ def _render_project_actions(project_actions: list[tuple[str, list[str]]]) -> str
 
 
 def render_plate(plate: Plate, today: date) -> str:
-    parts = [f"=== What's on plate ({today.isoformat()}) ===\n\n"]
+    parts = [f"=== What's on your plate ({today.isoformat()}) ===\n\n"]
     parts.append("Overdue:\n")
     parts.append(_render_tasks(plate.overdue))
     parts.append("\nDue today:\n")

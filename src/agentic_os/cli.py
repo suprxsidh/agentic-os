@@ -2,15 +2,23 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import date
 
 from .brain import BrainStore
 from .capture import submit_capture
 from .config import brain_root, state_dir
 from .gitops import maybe_commit
+from .plate import build_plate, render_plate
 
 
 def _commit(message: str, force: bool = False) -> bool:
     return maybe_commit(brain_root(), state_dir() / "last_commit", message, force=force)
+
+
+def _fetch_calendar_events(today):
+    from .calendar_source import fetch_todays_events
+
+    return fetch_todays_events(today)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     p_done.add_argument("index", type=int)
 
     sub.add_parser("sync", help="commit pending brain task changes now")
+
+    sub.add_parser("plate", help="show what's on your plate today")
 
     args = ap.parse_args(argv)
     store = BrainStore(brain_root())
@@ -50,6 +60,14 @@ def main(argv: list[str] | None = None) -> int:
         _commit(f"agentd: complete task ({args.category})")
     elif args.cmd == "sync":
         print("committed" if _commit("agentd: sync tasks", force=True) else "nothing to commit")
+    elif args.cmd == "plate":
+        try:
+            events = _fetch_calendar_events(date.today())
+        except ImportError:
+            print("calendar unavailable — install the ui extra: uv sync --extra ui")
+            events = []
+        plate = build_plate(store, brain_root(), events, date.today())
+        print(render_plate(plate, date.today()))
     return 0
 
 
