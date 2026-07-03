@@ -19,6 +19,9 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Hotkey via Carbon `RegisterEventHotKey` (no Accessibility permission). NSEvent global monitor is fallback only.
 - Keys in `.env` only — never inline in code, commands, or chat.
 - Capture and plate view must work offline with zero LLM calls.
+- Panels over fullscreen/maximized apps require `NSStatusWindowLevel` + `CanJoinAllSpaces|FullScreenAuxiliary`, anchored from `status.button().window().frame()` — never `panel.center()` (spike v1 bug, 2026-07-03).
+- Scheduler timing: macOS system sleep stalls `sleep()`/timers — compare wall-clock dates on each tick.
+- Quota: subagents default to model haiku; plan-following phases can run on cheaper session models.
 
 ## Conventions
 
