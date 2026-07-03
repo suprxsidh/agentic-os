@@ -915,7 +915,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Run full suite**
 
 Run: `uv run pytest -v`
-Expected: all tests pass (30 total)
+Expected: all tests pass (36 total)
 
 - [ ] **Step 5: Live smoke test against the real brain**
 
