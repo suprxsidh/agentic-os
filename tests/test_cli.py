@@ -86,3 +86,17 @@ def test_plate_falls_back_to_no_events_when_calendar_unavailable(env, capsys, mo
     assert cli.main(["plate"]) == 0
     out = capsys.readouterr().out
     assert "calendar unavailable" in out
+
+
+def test_plate_shows_access_not_granted_message(env, capsys, monkeypatch):
+    from agentic_os.calendar_source import CalendarAccessDenied
+
+    def _raise(today):
+        raise CalendarAccessDenied()
+
+    monkeypatch.setattr(cli, "_fetch_calendar_events", _raise)
+    assert cli.main(["plate"]) == 0
+    out = capsys.readouterr().out
+    assert "calendar access not granted" in out
+    assert "System Settings" in out
+    assert "What's on your plate" in out

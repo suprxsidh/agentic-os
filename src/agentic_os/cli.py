@@ -62,9 +62,17 @@ def main(argv: list[str] | None = None) -> int:
         print("committed" if _commit("agentd: sync tasks", force=True) else "nothing to commit")
     elif args.cmd == "plate":
         try:
+            from .calendar_source import CalendarAccessDenied
+
             events = _fetch_calendar_events(date.today())
         except ImportError:
             print("calendar unavailable — install the ui extra: uv sync --extra ui")
+            events = []
+        except CalendarAccessDenied:
+            print(
+                "calendar access not granted — grant it in "
+                "System Settings → Privacy & Security → Calendars"
+            )
             events = []
         plate = build_plate(store, brain_root(), events, date.today())
         print(render_plate(plate, date.today()))

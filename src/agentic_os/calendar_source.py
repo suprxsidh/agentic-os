@@ -10,6 +10,10 @@ from Foundation import NSDate
 from .calendar_types import CalendarEvent
 
 
+class CalendarAccessDenied(Exception):
+    """Raised when Calendar access was denied or not determined in time."""
+
+
 def _request_access(store: EKEventStore, timeout: float) -> bool:
     result = {"granted": False}
     done = threading.Event()
@@ -26,7 +30,7 @@ def _request_access(store: EKEventStore, timeout: float) -> bool:
 def fetch_todays_events(today: date, timeout: float = 30.0) -> list[CalendarEvent]:
     store = EKEventStore.alloc().init()
     if not _request_access(store, timeout):
-        return []
+        raise CalendarAccessDenied()
 
     start = datetime.combine(today, datetime.min.time())
     end = start + timedelta(days=1)
