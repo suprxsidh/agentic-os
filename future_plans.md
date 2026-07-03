@@ -1,0 +1,25 @@
+# future_plans
+
+Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
+
+## From the approved spec
+
+- **Free-slot nudge** (phase-2 toggle, designed in): calendar gap ≥45min during work hours + open freelance tasks → notification. Pure rules, no LLM cost. Context: interning at one company + freelancing for two; free slots at work are when freelance work should surface.
+- **Kai 2.0 absorption:** port Spotify control, audio, iTerm2 integration from `~/Kai 2.0` once the core is stable. Kai's separate memory DB gets migrated into `~/brain/`.
+- **Calendar write:** create/edit events (v1 is read-only EventKit).
+- **Provider swap:** work Anthropic key dies 2026-07-31 → switch primary to Gemini key, third-party (free NVIDIA OpenAI-compatible endpoint) as fallback. Adapter interface already designed for this.
+- **`claude -p` subscription backend:** headless Claude Code on the surviving subscription accounts as a zero-marginal-cost LLM backend behind the same adapter interface.
+
+## From landscape research (2026-07-03)
+
+- **Phone capture via Telegram bot** — [smixs/agent-second-brain](https://github.com/smixs/agent-second-brain) pipes Telegram voice notes → typed, linked markdown in an Obsidian vault. A capture channel for when away from the Mac; adds an always-on network surface, so post-v1.
+- **Long-lived tmux Claude Code session as backend** — same repo's trick for running 24/7 on a flat subscription instead of metered tokens. Variant of the `claude -p` idea above.
+- **[coleam00/second-brain-starter](https://github.com/coleam00/second-brain-starter)** — Claude Code skill that generates a personalized second-brain PRD (markdown + Python scripts + Obsidian, same philosophy as this project). Skim for feature ideas when planning phase 2.
+- **Obsidian Tasks plugin syntax compat** — `~/brain/` opens as an Obsidian vault; emitting Obsidian-Tasks-compatible due-date syntax would make tasks queryable in Obsidian for free. Decide whether to switch `!YYYY-MM-DD` → Obsidian syntax or support both in the parser.
+- **Vault-level agent rules file** (`agents.md` pattern) — one file in `~/brain/` governing how *any* agent processes the vault. Partially covered by brain README conventions; formalize if more agents start touching the brain.
+- **Raycast extension as alternate frontend** — same brain I/O core exposed as a Raycast command instead of / alongside the menu-bar panel.
+
+## Explicitly rejected (don't revisit without new evidence)
+
+- Electron/Tauri shell, local LLM (Ollama), vector DB — all blow or threaten the RAM budget for zero v1 benefit.
+- Per-mutation git commits — floods brain history; debounced commits instead.

@@ -1,0 +1,28 @@
+# agentic-os — Claude working notes
+
+## What this is
+
+Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh's second brain. Spec (approved 2026-07-03): `docs/superpowers/specs/2026-07-03-agentic-os-design.md` — read it before changing architecture.
+
+## Second brain — do not duplicate, link
+
+- `~/brain/` is the single source of truth (its own git repo). Conventions live in `~/brain/README.md` — read that, don't restate it here.
+- This app writes: `~/brain/tasks/{personal,work,freelance}.md` (task lines: `- [ ] text !YYYY-MM-DD @client #tag`), durable facts → `~/brain/memories/`, loose notes → `~/brain/inbox.md`.
+- Brain git commits are debounced (≤1 per 15 min, `agentd:` prefix), never per-mutation.
+- This repo's project state file is `~/brain/projects/agentic-os.md` — update it at end of every work block.
+
+## Hard constraints
+
+- ≤200MB idle RSS. No Electron/Tauri, no local LLM, no vector DB, no heavy deps. Justify every new dependency against RAM.
+- **RAM gate:** before building features on the pyobjc skeleton, measure the real skeleton's RSS after 30+ min idle; >300MB → fall back to Approach B (native shell + worker). Don't trust napkin math.
+- LLM layer must stay provider-agnostic (Anthropic / Gemini / OpenAI-compatible adapters behind one interface). Work Anthropic key dies 2026-07-31.
+- Hotkey via Carbon `RegisterEventHotKey` (no Accessibility permission). NSEvent global monitor is fallback only.
+- Keys in `.env` only — never inline in code, commands, or chat.
+- Capture and plate view must work offline with zero LLM calls.
+
+## Conventions
+
+- Python 3.12+, pytest for parser/brain-I/O/merge logic; manual smoke checklist for UI/EventKit.
+- Never claim done without running the real app end-to-end.
+- Mid-build ideas go to `future_plans.md`, not code.
+- Personal project → GitHub `suprxsidh`.

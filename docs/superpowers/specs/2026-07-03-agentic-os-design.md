@@ -34,6 +34,10 @@ One always-on Python 3.12+ process, **`agentd`**, launched at login via a launch
 
 **Idle ≈ 110–150MB, peak ≈ 200MB, idle CPU ≈ 0%.** Self-watchdog: if RSS > 500MB, log and restart (launchd KeepAlive). launchd restarts on crash.
 
+**RAM verification gate (do first, don't trust napkin math):** Phase 1 includes a spike — a minimal pyobjc NSStatusItem + NSPanel skeleton, measured with `ps`/`footprint` on the real M3 after 30+ min idle. If the skeleton idles above ~300MB, fall back to the tiny-native-shell plan (Approach B) before any feature code is written on top.
+
+**Global hotkey & permissions:** primary implementation is Carbon `RegisterEventHotKey` via pyobjc, which does **not** require Accessibility permission. `NSEvent` global monitors (which do require it) are the fallback only. Whatever path ships, the README documents the exact permission prompts expected on first launch (Calendar access for EventKit, Notifications, and Accessibility only if the fallback is used).
+
 Rejected alternatives: Electron/Tauri shell (RAM/complexity), local LLM via Ollama (2–4GB — blows budget), vector DB (unnecessary at brain scale), Swift shell + Python worker (two codebases + IPC for negligible savings), Claude Agent SDK as core (deep Claude coupling; kept as optional pluggable backend since subscription accounts survive July 31).
 
 ## Brain integration
@@ -44,7 +48,7 @@ Rejected alternatives: Electron/Tauri shell (RAM/complexity), local LLM via Olla
 - **Task line format:** `- [ ] invoice Acme !2026-07-10 @acme` — checkbox, optional `!YYYY-MM-DD` due date, optional `@client`/`#tag`. Human-editable, greppable, git-diffable, directly usable by any Claude session.
 - **Reads:** `tasks/*.md`, `projects/*.md` ("Next 3 actions" sections), `areas/`, `inbox.md`, `memories/`.
 - **Writes:** task mutations to `tasks/*.md`; durable chat-learned facts → `memories/`; loose notes → `inbox.md`.
-- **Write safety:** atomic (write temp + rename), re-read file before writing, git commit after each mutation with `agentd:`-prefixed message. Git is the audit trail and conflict backstop (last-write-wins + history).
+- **Write safety:** atomic (write temp + rename), re-read file before writing. Git commits are **debounced, not per-mutation** (per-mutation would flood the brain repo's history): pending changes are committed with an `agentd:`-prefixed summary message at most every 15 minutes, plus on app quit and before the morning digest. Data safety between commits comes from the atomic writes + journal, not from git; git remains the audit trail and conflict backstop.
 - **Convention propagation:** add a `tasks/` section to `~/brain/README.md` and a one-line note to the global CLAUDE.md so all three Claude installs know the format and location.
 - **App config stays out of the brain:** keys in `~/agentic-os/.env` (never inline), runtime state in `~/.config/agentic-os/`. The brain stays pure knowledge.
 
