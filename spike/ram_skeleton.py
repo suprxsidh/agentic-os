@@ -48,6 +48,11 @@ class AppDelegate(NSObject):
             NSWindowCollectionBehaviorCanJoinAllSpaces
             | NSWindowCollectionBehaviorFullScreenAuxiliary
         )
+        # NSPanel defaults hidesOnDeactivate to YES (unlike NSWindow). As an
+        # Accessory-policy app with no real bundle, activateIgnoringOtherApps_
+        # doesn't durably hold activation, so the panel would open then
+        # immediately hide itself, looking like clicks do nothing.
+        self.panel.setHidesOnDeactivate_(False)
 
     def togglePanel_(self, sender):
         if self.panel.isVisible():
@@ -63,6 +68,8 @@ class AppDelegate(NSObject):
         y = btn.origin.y - size.height - 4
         self.panel.setFrameOrigin_((x, y))
         self.panel.makeKeyAndOrderFront_(None)
+        app = NSApplication.sharedApplication()
+        app.activateIgnoringOtherApps_(True)
 
 
 def main():

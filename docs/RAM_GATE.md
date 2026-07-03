@@ -15,6 +15,22 @@ RSS *drops* after launch: macOS compresses the idle process's dirty pages. Stead
 
 **Verdict: GO** — proceed with pyobjc single-daemon architecture (Approach A) for Phase 2.
 
-Caveats / follow-ups for Phase 2:
-- Toggle-leak check not completed: spike v1's panel was unanchored (center-screen, normal level, no all-Spaces behavior) so user clicks showed nothing; fixed in spike v2 (anchored under status item, NSStatusWindowLevel, CanJoinAllSpaces|FullScreenAuxiliary) but not yet click-tested. Re-run: `uv run python spike/ram_skeleton.py`, click ⊙ 10×, confirm panel drops down under the icon, re-measure RSS.
+## Click-test (spike v2 → v3)
+
+v2 (anchored under status item, `NSStatusWindowLevel`, `CanJoinAllSpaces|FullScreenAuxiliary`) still failed: clicks registered (confirmed via debug logging — `togglePanel_` fired, computed on-screen origin correctly) but the panel never visibly appeared.
+
+**Root cause:** `NSPanel.hidesOnDeactivate` defaults to `YES` (unlike `NSWindow`, which defaults to `NO`). This app runs with `NSApplicationActivationPolicyAccessory` and no real `.app` bundle, so `activateIgnoringOtherApps_` doesn't durably hold app activation — the panel opened and then immediately hid itself as if the app had deactivated, indistinguishable from "nothing happens."
+
+**Fix (spike v3):** explicit `self.panel.setHidesOnDeactivate_(False)` after creating the panel. Re-tested: panel now drops down correctly anchored under ⊙, stays open, toggles closed on second click.
+
+| Sample | State | RSS |
+|---|---|---|
+| v3 launch | ~10s | 70.8 MB |
+| v3 post-toggle (panel open) | ~2 min, after repeated clicks | 55.7 MB |
+
+Confirms the fix adds no meaningful memory cost — still ~13× under the 300 MB threshold.
+
+**Verdict: GO, click-test passed.** Phase 2 must carry the `setHidesOnDeactivate_(False)` line — this is not optional boilerplate, it's the fix for a real bug.
+
+## Other follow-ups for Phase 2
 - Wall-clock timers stall across system sleep — Phase 2's digest scheduler must schedule against wall-clock time on wake (compare dates on each timer tick), not rely on elapsed sleep().
