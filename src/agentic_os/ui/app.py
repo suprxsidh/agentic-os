@@ -11,6 +11,7 @@ from Foundation import NSObject
 
 from .hotkey import HotKeyManager
 from .panel import CapturePanel
+from .scheduler import DigestScheduler
 
 HOTKEY_SPEC = "⌥Space"
 
@@ -29,6 +30,9 @@ class AppDelegate(NSObject):
 
         self.hotkeys = HotKeyManager()
         self.hotkeys.register(HOTKEY_SPEC, self.capture_panel.toggle)
+
+        self.scheduler = DigestScheduler.alloc().init()
+        self.scheduler.start()
 
     def togglePanel_(self, sender):
         self.capture_panel.toggle()
