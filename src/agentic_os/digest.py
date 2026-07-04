@@ -14,7 +14,7 @@ def load_last_fired(state_dir: Path) -> date | None:
     try:
         data = json.loads(path.read_text())
         return date.fromisoformat(data["last_fired"])
-    except (json.JSONDecodeError, KeyError, ValueError):
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
 
 
