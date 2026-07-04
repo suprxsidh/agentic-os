@@ -6,9 +6,12 @@ from datetime import date
 
 from .brain import BrainStore
 from .capture import submit_capture
-from .config import brain_root, state_dir
+from .chat import handle_chat_message
+from .config import brain_root, load_env, state_dir
 from .gitops import maybe_commit
 from .plate import build_plate, render_plate
+from .providers.chain import ProviderChain
+from .providers.config import provider_chain_config
 
 
 def _commit(message: str, force: bool = False) -> bool:
@@ -19,6 +22,23 @@ def _fetch_calendar_events(today):
     from .calendar_source import fetch_todays_events
 
     return fetch_todays_events(today)
+
+
+def _events_for_chat(today):
+    try:
+        from .calendar_source import CalendarAccessDenied
+
+        try:
+            return _fetch_calendar_events(today)
+        except CalendarAccessDenied:
+            return []
+    except ImportError:
+        return []
+
+
+def _build_chain():
+    load_env()
+    return ProviderChain(provider_chain_config())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("sync", help="commit pending brain task changes now")
 
     sub.add_parser("plate", help="show what's on your plate today")
+
+    p_chat = sub.add_parser("chat", help="chat with your assistant")
+    p_chat.add_argument("message", nargs="+")
 
     args = ap.parse_args(argv)
     store = BrainStore(brain_root())
@@ -76,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
             events = []
         plate = build_plate(store, brain_root(), events, date.today())
         print(render_plate(plate, date.today()))
+    elif args.cmd == "chat":
+        events = _events_for_chat(date.today())
+        chain = _build_chain()
+        result = handle_chat_message(
+            store, brain_root(), chain, events, " ".join(args.message), date.today()
+        )
+        print(result.reply)
+        for action in result.actions_taken:
+            print(f"  -> {action}")
     return 0
 
 

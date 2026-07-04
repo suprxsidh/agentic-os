@@ -100,3 +100,33 @@ def test_plate_shows_access_not_granted_message(env, capsys, monkeypatch):
     assert "calendar access not granted" in out
     assert "System Settings" in out
     assert "What's on your plate" in out
+
+
+class _FakeChain:
+    def __init__(self, reply):
+        self._reply = reply
+
+    def complete(self, tier, system, messages):
+        return self._reply
+
+
+def test_chat_prints_reply_and_runs_actions(env, capsys, monkeypatch):
+    reply = (
+        "Sure, adding that.\n```actions\n"
+        '[{"action": "add_task", "text": "buy milk"}]\n```'
+    )
+    monkeypatch.setattr(cli, "_events_for_chat", lambda today: [])
+    monkeypatch.setattr(cli, "_build_chain", lambda: _FakeChain(reply))
+    assert cli.main(["chat", "what", "should", "I", "buy?"]) == 0
+    out = capsys.readouterr().out
+    assert "Sure, adding that." in out
+    assert "added to personal: buy milk" in out
+    assert "- [ ] buy milk" in (env / "tasks" / "personal.md").read_text()
+
+
+def test_chat_with_no_actions_prints_reply_only(env, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_events_for_chat", lambda today: [])
+    monkeypatch.setattr(cli, "_build_chain", lambda: _FakeChain("Just an answer, no actions."))
+    assert cli.main(["chat", "hello"]) == 0
+    out = capsys.readouterr().out
+    assert "Just an answer, no actions." in out
