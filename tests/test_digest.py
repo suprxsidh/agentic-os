@@ -102,3 +102,19 @@ def test_send_notification_calls_osascript_with_escaped_strings(monkeypatch):
         'display notification "plain body" with title "Title \\"quoted\\""',
     ]
     assert kwargs == {"check": True, "capture_output": True}
+
+
+def test_send_notification_escapes_backslashes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        digest.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    digest.send_notification("back\\slash", "plain body")
+    assert len(calls) == 1
+    (command,), kwargs = calls[0]
+    assert command == [
+        "osascript",
+        "-e",
+        'display notification "plain body" with title "back\\\\slash"',
+    ]
+    assert kwargs == {"check": True, "capture_output": True}
