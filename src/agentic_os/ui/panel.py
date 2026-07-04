@@ -130,7 +130,7 @@ class CapturePanel(NSObject):
             text = render_plate(plate, date.today())
         except Exception as exc:  # any plate-building failure surfaces to the panel, not a crash
             text = f"error: {exc}"
-        self.performSelectorOnMainThread_withObject_waitUntilDone_("setOutput_", text, False)
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(self.setOutput_, text, False)
 
     def _chat_(self, question: str) -> None:
         from datetime import date
@@ -152,7 +152,7 @@ class CapturePanel(NSObject):
                 text += "\n\n" + "\n".join(result.actions_taken)
         except Exception as exc:  # any provider/config failure surfaces to the panel, not a crash
             text = f"error: {exc}"
-        self.performSelectorOnMainThread_withObject_waitUntilDone_("setOutput_", text, False)
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(self.setOutput_, text, False)
 
     def setOutput_(self, text) -> None:
         self.output_view.setString_(text)

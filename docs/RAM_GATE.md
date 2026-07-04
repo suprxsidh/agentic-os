@@ -61,3 +61,22 @@ One bug found and fixed during the checklist: `parse_capture` (`src/agentic_os/p
 No RSS re-check this phase — `agentic plate` is a one-shot CLI call, not part of the long-lived `agentd` daemon (that wiring is Phase 4).
 
 **Verdict:** GO — Phase 3 core logic (Tasks 1-4) fully tested and code-reviewed; manual smoke test confirms correct behavior for tasks, project actions, and the Reminders/Events distinction. Multi-account calendar display verified by code review only, not against a live multi-account event — tracked as a follow-up, not a blocker.
+
+## Phase 4 chat + provider chain smoke test
+
+Manual smoke checklist (docs/superpowers/plans/2026-07-03-phase4-chat-provider-chain.md, Task 10). Environment: `~/agentic-os/.env` with `PROVIDER_ORDER=anthropic` (Anthropic-only — no second provider key available this session), `ANTHROPIC_MODEL_CHEAP=claude-haiku-4-5`, `ANTHROPIC_MODEL_SMART=claude-sonnet-5` (see model-choice note below).
+
+**CLI smoke checklist:**
+- `agentic chat "what's on my plate today?"` — **pass**: real reply correctly referenced the actual overdue task, due-today section, calendar, and all 4 real project next-actions (agentic-os, eagle-eye-networks, pokemon-tcg, yt-automator) — context pack confirmed working end-to-end against the real brain.
+- `agentic chat "add a task: call the dentist tomorrow #personal"` — **pass**: reply plus `-> added to personal: call the dentist (due 2026-07-05)` action line; confirmed via `agentic list personal` (`personal:8 call the dentist`).
+- `agentic chat "remember that ..."` (save_fact) — **pass, with a caveat** (see below): confirmed `~/brain/memories/chat_facts.md` created with the correct fact line, then cleaned up.
+- `agentic done personal 8` — **pass**: test task cleaned up.
+- Provider fallback (primary key removed/invalid, second provider answers) — **not independently verified**: no Gemini/NVIDIA key was available this session. Already covered end-to-end by Task 5's automated `ProviderChain` tests (config-ordered fallback, last-error-wins, fake adapters). Follow-up tracked in `~/brain/projects/agentic-os.md` to re-test with a real second-provider key once available.
+
+**Model-choice finding (not a code bug):** `claude-haiku-4-5` does not reliably execute the `save_fact` chat action — repeated attempts (including a retry with a deliberately benign, non-sensitive fact) produced a hallucinated reply claiming "the memory system is currently read-only" instead of emitting the `` ```actions `` block `chat.py`'s system prompt instructs it to. `add_task` worked correctly on Haiku in the same session. Swapping `ANTHROPIC_MODEL_SMART` to `claude-sonnet-5` (the tier `chat.py:57` actually calls for chat replies) fixed `save_fact` immediately and reliably, confirmed by re-running the exact same prompt that failed on Haiku. `.env` is left with `ANTHROPIC_MODEL_SMART=claude-sonnet-5` for this reason — higher cost per chat message than Haiku, but Haiku's instruction-following gap makes it unsuitable for the smart tier as currently prompted. Follow-up tracked to retest once a next-generation Haiku model is available.
+
+**Panel smoke checklist:** not yet run — requires manual hotkey (⌥Space) and typed interaction with the live `agentd` panel on a real macOS session, which cannot be driven by an automated agent. Pending user verification of: panel resize/scrollable output view, `/plate` and `?`-chat dispatch, "thinking…" indicator appearing immediately for chat, panel staying responsive (non-blocking) during the network round-trip, and plain capture behavior remaining unchanged.
+
+**Idle/peak RSS:** not yet re-measured — depends on the panel checklist session above (peak RSS must be sampled while `agentd`'s background chat thread is live). Pending user verification against the Phase 2 baseline (108.3 MB idle) and the spec's ~200 MB peak budget.
+
+**Verdict:** PARTIAL GO — all CLI-drivable behavior (chat context pack, add_task, save_fact, cleanup) verified against the real brain with real network calls; provider fallback deferred (no second key, already unit-tested); panel checklist and RSS re-measurement still require manual user verification and are not yet complete.
