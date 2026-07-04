@@ -23,6 +23,9 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - PyObjC: any `NSObject` subclass method taking arguments needs a trailing underscore per argument (`def setup_(self, x)`, not `def setup(self, x)`) or it raises `BadPrototypeError` at import/class-definition time, not at call time. (spike v1 bug, 2026-07-03).
 - Scheduler timing: macOS system sleep stalls `sleep()`/timers — compare wall-clock dates on each tick.
 - Quota: subagents default to model haiku; plan-following phases can run on cheaper session models.
+- EventKit: a denied/timed-out Calendar permission must not look like "no events today." `calendar_source.fetch_todays_events` raises `CalendarAccessDenied` (not `[]`) on denied access; `cli.py`'s `plate` branch catches it separately from `ImportError` (missing `ui` extra) and prints a distinct message.
+- macOS TCC (Calendar/Reminders/etc. permission) grants are per requesting-process identity, not global. Granting access in one terminal app does NOT carry over to a different shell/tool invocation (e.g. an agent's non-interactive subprocess) — each distinct process identity must independently request and be granted access.
+- zsh performs `!`-history expansion on bang-prefixed strings (e.g. `!2026-07-01`, `!today`) even inside single quotes for some patterns — this silently mangled shell arguments during manual CLI testing of `agentic add`. Not an app bug (the app never sees a shell). When testing bang-date capture syntax from an interactive zsh prompt, disable history expansion first (`unsetopt BANG_HISTORY`) or escape as `\!`.
 
 ## Conventions
 
