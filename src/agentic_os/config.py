@@ -12,3 +12,16 @@ def state_dir() -> Path:
     ).expanduser()
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def load_env(path: Path | None = None) -> None:
+    """Load KEY=VALUE lines from .env into os.environ, without overriding real env vars."""
+    env_path = path or (Path.home() / "agentic-os" / ".env")
+    if not env_path.exists():
+        return
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip())
