@@ -1,5 +1,6 @@
 from datetime import date, datetime, time
 
+from agentic_os import digest
 from agentic_os.brain import BrainStore
 from agentic_os.calendar_types import CalendarEvent
 from agentic_os.digest import build_digest_text, load_last_fired, save_last_fired, should_fire
@@ -85,3 +86,19 @@ def test_build_digest_text_no_highlights_is_just_summary(tmp_path):
     store = BrainStore(tmp_path)
     text = build_digest_text(store, tmp_path, events=[], today=TODAY)
     assert text == "0 overdue, 0 due today, 0 events"
+
+
+def test_send_notification_calls_osascript_with_escaped_strings(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        digest.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    digest.send_notification('Title "quoted"', "plain body")
+    assert len(calls) == 1
+    (command,), kwargs = calls[0]
+    assert command == [
+        "osascript",
+        "-e",
+        'display notification "plain body" with title "Title \\"quoted\\""',
+    ]
+    assert kwargs == {"check": True, "capture_output": True}
