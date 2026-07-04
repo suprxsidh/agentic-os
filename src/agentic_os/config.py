@@ -1,4 +1,5 @@
 import os
+from datetime import time
 from pathlib import Path
 
 
@@ -25,3 +26,9 @@ def load_env(path: Path | None = None) -> None:
             continue
         key, _, value = line.partition("=")
         os.environ.setdefault(key.strip(), value.strip())
+
+
+def digest_time() -> time:
+    value = os.environ.get("DIGEST_TIME", "08:00")
+    hour_str, _, minute_str = value.partition(":")
+    return time(int(hour_str), int(minute_str))

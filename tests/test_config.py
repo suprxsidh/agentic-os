@@ -1,4 +1,5 @@
 import os
+from datetime import time
 from pathlib import Path
 
 from agentic_os import config
@@ -41,3 +42,13 @@ def test_load_env_does_not_override_existing_env(tmp_path, monkeypatch):
 
 def test_load_env_missing_file_is_a_noop(tmp_path):
     load_env(tmp_path / "nope.env")
+
+
+def test_digest_time_default(monkeypatch):
+    monkeypatch.delenv("DIGEST_TIME", raising=False)
+    assert config.digest_time() == time(8, 0)
+
+
+def test_digest_time_env_override(monkeypatch):
+    monkeypatch.setenv("DIGEST_TIME", "07:30")
+    assert config.digest_time() == time(7, 30)
