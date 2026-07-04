@@ -66,7 +66,7 @@ def handle_chat_message(
         commands = json.loads(match.group(1))
         for cmd in commands:
             actions_taken.append(_execute_command(store, brain_root, today, cmd))
-    except (KeyError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, json.JSONDecodeError) as exc:
         actions_taken.append(f"error executing action: {exc}")
 
     if actions_taken:

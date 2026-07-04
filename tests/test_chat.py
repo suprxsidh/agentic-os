@@ -82,3 +82,26 @@ def test_malformed_actions_json_reports_error_without_crashing(env):
     result = handle_chat_message(store, env, chain, [], "hi", TODAY)
     assert result.actions_taken
     assert "error" in result.actions_taken[0].lower()
+
+
+def test_complete_task_with_bad_index_reports_error_without_crashing(env):
+    store = BrainStore(env)
+    from agentic_os.task_model import Task
+    store.add(Task(text="buy milk"), "personal")
+    chain = _FakeChain(
+        'Done.\n```actions\n'
+        '[{"action": "complete_task", "category": "personal", "index": 99}]\n```'
+    )
+    result = handle_chat_message(store, env, chain, [], "mark it done", TODAY)
+    assert result.actions_taken
+    assert "error" in result.actions_taken[0].lower()
+
+
+def test_actions_block_bare_object_reports_error_without_crashing(env):
+    store = BrainStore(env)
+    chain = _FakeChain(
+        'Sure.\n```actions\n{"action": "add_task", "text": "buy milk"}\n```'
+    )
+    result = handle_chat_message(store, env, chain, [], "add buy milk", TODAY)
+    assert result.actions_taken
+    assert "error" in result.actions_taken[0].lower()
