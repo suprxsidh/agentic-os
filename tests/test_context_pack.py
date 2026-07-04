@@ -47,3 +47,19 @@ def test_context_pack_skips_git_directory(tmp_path):
     (git_dir / "weird.md").write_text("lunchbox secret\n")
     pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="lunchbox")
     assert "Relevant notes" not in pack
+
+
+def test_context_pack_survives_malformed_utf8_note(tmp_path):
+    store = BrainStore(tmp_path)
+    (tmp_path / "notes.md").write_text("lunchbox item ok\n")
+    (tmp_path / "bad.md").write_bytes(b"lunchbox garbled \xff\xfe bytes\n")
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="lunchbox")
+    assert "Relevant notes" in pack
+    assert "lunchbox item ok" in pack
+
+
+def test_context_pack_strips_punctuation_before_length_check(tmp_path):
+    store = BrainStore(tmp_path)
+    (tmp_path / "notes.md").write_text("yes this is on my mind\n")
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="yes!")
+    assert "Relevant notes" not in pack

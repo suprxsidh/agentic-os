@@ -21,7 +21,9 @@ def build_context_pack(
     plate = build_plate(store, brain_root, events, today)
     parts = [render_plate(plate, today)]
 
-    keywords = {w.strip(".,!?\"'").lower() for w in message.split() if len(w) >= _MIN_KEYWORD_LEN}
+    keywords = {
+        s for w in message.split() if len(s := w.strip(".,!?\"'").lower()) >= _MIN_KEYWORD_LEN
+    }
     if keywords:
         hits = _grep_brain(brain_root, keywords)
         if hits:
@@ -35,7 +37,7 @@ def _grep_brain(brain_root: Path, keywords: set[str]) -> str:
         if ".git" in path.parts:
             continue
         try:
-            text = path.read_text()
+            text = path.read_text(errors="replace")
         except OSError:
             continue
         for line in text.splitlines():
