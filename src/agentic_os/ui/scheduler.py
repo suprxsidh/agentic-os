@@ -8,7 +8,7 @@ from Foundation import NSObject, NSTimer
 
 from .. import config, digest
 from ..brain import BrainStore
-from ..calendar_source import CalendarAccessDenied, fetch_todays_events
+from ..calendar_source import fetch_todays_events
 
 DIGEST_CHECK_INTERVAL_SECONDS = 60.0
 
@@ -34,7 +34,7 @@ class DigestScheduler(NSObject):
         try:
             try:
                 events = fetch_todays_events(today)
-            except CalendarAccessDenied:
+            except Exception:
                 events = []
             store = BrainStore(config.brain_root())
             text = digest.build_digest_text(store, config.brain_root(), events, today)
