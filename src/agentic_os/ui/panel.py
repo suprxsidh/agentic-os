@@ -124,9 +124,12 @@ class CapturePanel(NSObject):
         from ..plate import build_plate, render_plate
 
         events = self._fetch_events()
-        store = BrainStore(brain_root())
-        plate = build_plate(store, brain_root(), events, date.today())
-        text = render_plate(plate, date.today())
+        try:
+            store = BrainStore(brain_root())
+            plate = build_plate(store, brain_root(), events, date.today())
+            text = render_plate(plate, date.today())
+        except Exception as exc:  # any plate-building failure surfaces to the panel, not a crash
+            text = f"error: {exc}"
         self.performSelectorOnMainThread_withObject_waitUntilDone_("setOutput_", text, False)
 
     def _chat_(self, question: str) -> None:
