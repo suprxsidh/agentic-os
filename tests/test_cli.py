@@ -130,3 +130,15 @@ def test_chat_with_no_actions_prints_reply_only(env, capsys, monkeypatch):
     assert cli.main(["chat", "hello"]) == 0
     out = capsys.readouterr().out
     assert "Just an answer, no actions." in out
+
+
+def test_chat_shows_clean_error_when_no_providers_configured(env, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_events_for_chat", lambda today: [])
+
+    def _raise():
+        raise ValueError("no providers configured, set at least one API key in .env")
+
+    monkeypatch.setattr(cli, "_build_chain", _raise)
+    assert cli.main(["chat", "hello"]) == 1
+    out = capsys.readouterr().out
+    assert "error: no providers configured" in out

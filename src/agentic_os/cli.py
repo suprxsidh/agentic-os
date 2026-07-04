@@ -101,7 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         print(render_plate(plate, date.today()))
     elif args.cmd == "chat":
         events = _events_for_chat(date.today())
-        chain = _build_chain()
+        try:
+            chain = _build_chain()
+        except Exception as exc:  # any provider/config failure surfaces cleanly, not a crash
+            print(f"error: {exc}")
+            return 1
         result = handle_chat_message(
             store, brain_root(), chain, events, " ".join(args.message), date.today()
         )
