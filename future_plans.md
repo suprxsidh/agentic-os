@@ -19,6 +19,11 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 - **Vault-level agent rules file** (`agents.md` pattern) — one file in `~/brain/` governing how *any* agent processes the vault. Partially covered by brain README conventions; formalize if more agents start touching the brain.
 - **Raycast extension as alternate frontend** — same brain I/O core exposed as a Raycast command instead of / alongside the menu-bar panel.
 
+## Parked during Phase 5 planning (2026-07-04)
+
+- **UI polish** — user wants the panel/menu-bar UI itself improved in some later phase (not Phase 5, which is scheduler/notifications/launchd only). No specifics given yet; revisit and ask what "improved" means when we get there.
+- **Auto-scheduling layer** — user wants an intelligent layer that actively slots open tasks into the calendar/day for them, not just the passive Phase 5 digest (which only reports state, doesn't decide anything). Likely builds on the already-parked "free-slot nudge" idea above, but goes further — deciding *which* task goes in *which* slot, not just nudging that a slot exists. Needs its own brainstorming pass: does it write calendar events (currently v1 is read-only EventKit, also parked above), just suggest via notification, or something else? Probably an LLM-backed decision (uses the chat/provider-chain infra from Phase 4) rather than pure rules like the free-slot nudge.
+
 ## Explicitly rejected (don't revisit without new evidence)
 
 - Electron/Tauri shell, local LLM (Ollama), vector DB — all blow or threaten the RAM budget for zero v1 benefit.
