@@ -1,6 +1,9 @@
 from datetime import date, datetime, time
 
-from agentic_os.digest import load_last_fired, save_last_fired, should_fire
+from agentic_os.brain import BrainStore
+from agentic_os.calendar_types import CalendarEvent
+from agentic_os.digest import build_digest_text, load_last_fired, save_last_fired, should_fire
+from agentic_os.task_model import Task
 
 
 def test_load_last_fired_missing_file_returns_none(tmp_path):
@@ -46,3 +49,39 @@ def test_should_fire_catches_up_after_overslept_wake():
     # Mac was asleep through 8am and only ticks again at 9am — must still fire once.
     now = datetime(2026, 7, 4, 9, 0)
     assert should_fire(now, time(8, 0), last_fired=date(2026, 7, 3)) is True
+
+
+TODAY = date(2026, 7, 4)
+
+
+def test_build_digest_text_summarizes_counts(tmp_path):
+    store = BrainStore(tmp_path)
+    store.add(Task(text="renew license", due=date(2026, 7, 1)), "personal")
+    store.add(Task(text="standup notes", due=TODAY), "work")
+    text = build_digest_text(store, tmp_path, events=[], today=TODAY)
+    assert text.startswith("1 overdue, 1 due today, 0 events")
+
+
+def test_build_digest_text_includes_task_highlights(tmp_path):
+    store = BrainStore(tmp_path)
+    store.add(Task(text="renew license", due=date(2026, 7, 1)), "personal")
+    text = build_digest_text(store, tmp_path, events=[], today=TODAY)
+    assert "renew license" in text
+
+
+def test_build_digest_text_includes_event_highlights(tmp_path):
+    store = BrainStore(tmp_path)
+    event = CalendarEvent(
+        title="Dentist",
+        start=datetime(2026, 7, 4, 14, 0),
+        end=datetime(2026, 7, 4, 15, 0),
+        calendar_name="Personal",
+    )
+    text = build_digest_text(store, tmp_path, events=[event], today=TODAY)
+    assert "14:00 Dentist" in text
+
+
+def test_build_digest_text_no_highlights_is_just_summary(tmp_path):
+    store = BrainStore(tmp_path)
+    text = build_digest_text(store, tmp_path, events=[], today=TODAY)
+    assert text == "0 overdue, 0 due today, 0 events"

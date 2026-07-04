@@ -4,6 +4,10 @@ import json
 from datetime import date, datetime, time
 from pathlib import Path
 
+from .brain import BrainStore
+from .calendar_types import CalendarEvent
+from .plate import build_plate
+
 DIGEST_STATE_FILENAME = "digest_state.json"
 
 
@@ -27,3 +31,21 @@ def should_fire(now: datetime, digest_time: time, last_fired: date | None) -> bo
     if last_fired is not None and last_fired >= now.date():
         return False
     return now.time() >= digest_time
+
+
+def build_digest_text(
+    store: BrainStore, brain_root: Path, events: list[CalendarEvent], today: date
+) -> str:
+    plate = build_plate(store, brain_root, events, today)
+    summary = (
+        f"{len(plate.overdue)} overdue, {len(plate.due_today)} due today, "
+        f"{len(plate.events)} events"
+    )
+    highlights = (
+        [task.text for _, _, task in plate.overdue[:3]]
+        + [task.text for _, _, task in plate.due_today[:3]]
+        + [f"{event.start:%H:%M} {event.title}" for event in plate.events[:3]]
+    )
+    if not highlights:
+        return summary
+    return summary + " — " + "; ".join(highlights)
