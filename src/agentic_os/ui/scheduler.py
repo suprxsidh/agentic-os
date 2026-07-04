@@ -34,7 +34,8 @@ class DigestScheduler(NSObject):
         try:
             try:
                 events = fetch_todays_events(today)
-            except Exception:
+            except Exception as exc:
+                print(f"calendar fetch failed, continuing without events: {exc}")
                 events = []
             store = BrainStore(config.brain_root())
             text = digest.build_digest_text(store, config.brain_root(), events, today)
