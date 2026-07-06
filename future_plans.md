@@ -19,6 +19,10 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 - **Vault-level agent rules file** (`agents.md` pattern) — one file in `~/brain/` governing how *any* agent processes the vault. Partially covered by brain README conventions; formalize if more agents start touching the brain.
 - **Raycast extension as alternate frontend** — same brain I/O core exposed as a Raycast command instead of / alongside the menu-bar panel.
 
+## Parked during board-UI brainstorming (2026-07-06)
+
+- **Voice input** — user wants to *talk* to the panel in natural language, not just type. Deferred from the board-UI phase to keep it shippable. Interim: macOS system dictation (fn-fn) types into the native input field at zero code/RAM cost — verify it works in the panel during the board smoke test. Real version likely Apple Speech framework (on-device, no heavy deps); needs its own brainstorm (push-to-talk vs wake word, where transcription happens, RAM check).
+
 ## Parked during Phase 5 planning (2026-07-04)
 
 - **UI polish** — user wants the panel/menu-bar UI itself improved in some later phase (not Phase 5, which is scheduler/notifications/launchd only). No specifics given yet; revisit and ask what "improved" means when we get there.
