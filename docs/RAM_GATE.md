@@ -92,3 +92,27 @@ Manual smoke checklist (docs/superpowers/plans/2026-07-04-phase5-digest-schedule
 - Idle RSS (2026-07-06, post-restart with scheduler + launchd code active) — **91.7 MB**, well under the 200 MB budget.
 
 **Verdict:** GO (phase closed per user direction) — digest-fire and no-double-fire fully verified live; calendar-access-denied and launchd auto-start remain open manual follow-ups, tracked in `~/brain/projects/agentic-os.md`, not blocking phase closure.
+
+## Board UI RAM gate + smoke test
+
+RAM gate (2026-07-06, `scripts/spike_webview_ram.py` — standalone NSPanel + WKWebView with a representative board document, sampled once a minute for 30+ minutes idle):
+
+- Spike main process: started ~68MB, settled to a flat **33.6MB** by minute 30 (macOS compacted idle memory).
+- WebKit XPC helpers (separate launchd-spawned processes, not in the main RSS): initially ~77MB combined, reclaimed to **~17MB combined** at the 30-min mark (GPU 8.7MB, Networking 6.6MB, WebContent 1.8MB).
+- Projection: agentd baseline 91.7MB idle + webview delta ≈ **~130MB total**, helpers under 20MB besides.
+
+**Gate verdict: PASS** — proceeded with the WKWebView board (Tasks 4+). Pure-AppKit fallback not needed.
+
+Build verification (all tasks, subagent-driven, 2026-07-06): 145/145 tests passing (128 baseline + 8 board-model + 9 renderer), `CapturePanel` import-time sanity check ok, every reviewer round documented in `.superpowers/sdd/progress.md`. One Important finding caught and fixed in review: a display race where a slow stale board rebuild (e.g. the chat "thinking…" overlay) could overwrite a newer render — fixed with a locked monotonic generation counter; stale payloads are dropped in `setBoardHTML_`.
+
+Manual smoke checklist (user, on return):
+- [ ] ⌥Space opens the panel; board renders with today's real events + tasks
+- [ ] Free gaps visible between events; span covers 08:00–20:00 (stretched if needed)
+- [ ] Clicking a task checkbox completes it in ~/brain and the board refreshes with a "completed: …" strip
+- [ ] Plain capture adds a task and the board shows it immediately with a confirmation strip
+- [ ] `?question` shows "thinking…" strip, then the reply strip; panel stays responsive throughout
+- [ ] `/plate` refreshes the board
+- [ ] Dark and light mode both look right (toggle system appearance)
+- [ ] Panel still shows over a fullscreen app
+- [ ] macOS dictation (fn-fn) types into the input field
+- [ ] agentd idle RSS after 30 min with panel opened at least once: ≤200MB
