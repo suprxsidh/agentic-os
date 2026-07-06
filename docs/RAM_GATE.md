@@ -80,3 +80,15 @@ Manual smoke checklist (docs/superpowers/plans/2026-07-03-phase4-chat-provider-c
 **Idle/peak RSS:** not yet re-measured — depends on the panel checklist session above (peak RSS must be sampled while `agentd`'s background chat thread is live). Pending user verification against the Phase 2 baseline (108.3 MB idle) and the spec's ~200 MB peak budget.
 
 **Verdict:** PARTIAL GO — all CLI-drivable behavior (chat context pack, add_task, save_fact, cleanup) verified against the real brain with real network calls; provider fallback deferred (no second key, already unit-tested); panel checklist and RSS re-measurement still require manual user verification and are not yet complete.
+
+## Phase 5 digest + launchd smoke test
+
+Manual smoke checklist (docs/superpowers/plans/2026-07-04-phase5-digest-scheduler-notifications.md, Task 8). Tasks 1-7 (digest state persistence, wall-clock `should_fire`, `build_digest_text`, `send_notification`, `DigestScheduler` NSTimer wiring, launchd plist + install script) code-reviewed and merged, 128/128 tests passing.
+
+- Digest fire with correct content (2026-07-06) — **pass**: `DIGEST_TIME` set ~2 min out, real `agentd` run, macOS notification banner appeared with text matching `agentic plate`'s real output.
+- No double-fire same day (2026-07-06) — **pass**: `~/.config/agentic-os/digest_state.json` `last_fired` held today's date after the first fire; a second timer tick did not re-notify.
+- Calendar-access-denied path (2026-07-06) — **attempted, inconclusive, deferred by user**: Calendar access was revoked in System Settings → Privacy & Security → Calendars and `agentd` restarted; a notification did fire, but `agentd`'s stdout was redirected to a log file for the test and Python block-buffers stdout when it isn't a TTY, so the `"calendar fetch failed, continuing without events"` print (`ui/scheduler.py:38`) never flushed before the process was killed — there's no log evidence either way on whether the notification actually omitted events (denied path working) or the revoke didn't apply to this process's TCC identity (open question, not resolved). Re-run with `PYTHONUNBUFFERED=1` (or check notification content directly) before relying on this path. Not a blocker for closing the phase — user explicitly deferred it.
+- launchd auto-start (install/kill-respawn/re-login) — **not run, deferred by user**: per the phase 5 plan, this was always intended to run "right before actually relying on the LaunchAgent day-to-day," not as a phase-close gate.
+- Idle RSS (2026-07-06, post-restart with scheduler + launchd code active) — **91.7 MB**, well under the 200 MB budget.
+
+**Verdict:** GO (phase closed per user direction) — digest-fire and no-double-fire fully verified live; calendar-access-denied and launchd auto-start remain open manual follow-ups, tracked in `~/brain/projects/agentic-os.md`, not blocking phase closure.

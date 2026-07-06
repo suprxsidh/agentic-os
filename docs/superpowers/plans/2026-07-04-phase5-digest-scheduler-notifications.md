@@ -599,7 +599,7 @@ git commit -m "feat: add launchd LaunchAgent for auto-starting agentd at login"
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Add `DIGEST_TIME` to the example env file**
+- [x] **Step 1: Add `DIGEST_TIME` to the example env file**
 
 In `.env.example`, append:
 
@@ -608,7 +608,7 @@ In `.env.example`, append:
 DIGEST_TIME=08:00
 ```
 
-- [ ] **Step 2: Run the real manual smoke test (you, not an automated step)**
+- [x] **Step 2: Run the real manual smoke test (you, not an automated step)** — items 1-4, 6 done and passed on 2026-07-06; item 5 (calendar-access-denied) attempted same day but inconclusive (stdout buffering swallowed the confirming log line) and deferred by user — see `docs/RAM_GATE.md` Phase 5 section.
 
 This step has to be done by hand on your Mac — it can't be scripted:
 
@@ -619,14 +619,14 @@ This step has to be done by hand on your Mac — it can't be scripted:
 5. Revoke Calendar access for this app in System Settings → Privacy & Security → Calendars (or test on a day with no prior grant), restart `agentd`, and confirm the notification still fires but omits calendar events rather than crashing `agentd`.
 6. Note the idle RSS (Activity Monitor or `ps -o rss= -p <pid>`) before and after the digest fires.
 
-- [ ] **Step 3: Run the launchd smoke test (you, not an automated step)**
+- [ ] **Step 3: Run the launchd smoke test (you, not an automated step)** — deferred by user; intended to run right before actually relying on the LaunchAgent day-to-day, not as a phase-close gate.
 
 1. `./scripts/install_launchagent.sh`
 2. Confirm the menu-bar icon (⊙) appears without manually running `agentd`.
 3. `kill -9 <agentd pid>` — confirm launchd respawns it within a few seconds (`KeepAlive`).
 4. Log out and back in (or restart) — confirm it starts automatically (`RunAtLoad`).
 
-- [ ] **Step 4: Record the results and close out the phase**
+- [x] **Step 4: Record the results and close out the phase**
 
 In `docs/RAM_GATE.md`, add a "Phase 5 digest + launchd smoke test" section following the same format as the Phase 3/Phase 4 sections already in that file — record what you actually observed in Steps 2-3 above (pass/fail per item, real RSS numbers, any bugs found and fixed).
 
