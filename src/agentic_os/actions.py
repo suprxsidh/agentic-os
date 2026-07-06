@@ -7,10 +7,11 @@ writing a handler and registering it here — chat.py never changes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Literal
 
+from . import calendar_write
 from .brain import BrainStore
 from .capture import submit_capture
 
@@ -54,10 +55,78 @@ def _save_fact(ctx: ActionContext, cmd: dict) -> str:
     return f"saved fact: {cmd['content']}"
 
 
+def _parse_dt(value: str) -> datetime:
+    return datetime.strptime(value, "%Y-%m-%d %H:%M")
+
+
+def _parse_date(value: str) -> date:
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def _parse_time(value: str | None) -> time | None:
+    return None if value is None else datetime.strptime(value, "%H:%M").time()
+
+
+def _create_event(ctx: ActionContext, cmd: dict) -> str:
+    start = _parse_dt(cmd["start"])
+    end = _parse_dt(cmd["end"]) if cmd.get("end") else start + timedelta(hours=1)
+    return calendar_write.create_event(cmd["title"], start, end, cmd.get("calendar"))
+
+
+def _update_changes(cmd: dict) -> str:
+    changes = []
+    if cmd.get("new_title"):
+        changes.append(f"rename to '{cmd['new_title']}'")
+    if cmd.get("new_start"):
+        changes.append(f"move to {cmd['new_start']}")
+    if cmd.get("new_end"):
+        changes.append(f"end at {cmd['new_end']}")
+    if not changes:
+        raise ValueError("update_event needs new_title, new_start, or new_end")
+    return ", ".join(changes)
+
+
+def _propose_update(ctx: ActionContext, cmd: dict) -> str:
+    changes = _update_changes(cmd)  # validate before touching EventKit
+    match = calendar_write.find_event(
+        cmd["title"], _parse_date(cmd["date"]), _parse_time(cmd.get("start_time"))
+    )
+    return f"Update {match.require_one()}: {changes}"
+
+
+def _update_event(ctx: ActionContext, cmd: dict) -> str:
+    new_start = cmd.get("new_start")
+    new_end = cmd.get("new_end")
+    return calendar_write.update_event(
+        cmd["title"],
+        _parse_date(cmd["date"]),
+        start_time=_parse_time(cmd.get("start_time")),
+        new_title=cmd.get("new_title"),
+        new_start=_parse_dt(new_start) if new_start else None,
+        new_end=_parse_dt(new_end) if new_end else None,
+    )
+
+
+def _propose_delete(ctx: ActionContext, cmd: dict) -> str:
+    match = calendar_write.find_event(
+        cmd["title"], _parse_date(cmd["date"]), _parse_time(cmd.get("start_time"))
+    )
+    return f"Cancel {match.require_one()}"
+
+
+def _delete_event(ctx: ActionContext, cmd: dict) -> str:
+    return calendar_write.delete_event(
+        cmd["title"], _parse_date(cmd["date"]), _parse_time(cmd.get("start_time"))
+    )
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
     "save_fact": ActionSpec("immediate", _save_fact),
+    "create_event": ActionSpec("immediate", _create_event),
+    "update_event": ActionSpec("confirm", _update_event, propose=_propose_update),
+    "delete_event": ActionSpec("confirm", _delete_event, propose=_propose_delete),
 }
 
 
