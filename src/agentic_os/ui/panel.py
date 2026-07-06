@@ -76,9 +76,19 @@ class CapturePanel(NSObject):
         self.chat_history: list = []
         self.pending_actions: list = []
 
+        # Guards against a _chat_ call finishing after the panel was closed
+        # (and later reopened for a new conversation): toggle's hide path
+        # bumps this before clearing chat_history/pending_actions, so a
+        # stale in-flight completion can tell it no longer belongs to the
+        # current conversation and skip committing state / rendering.
+        # Same single-user/GIL stance as the rest of the panel's state —
+        # only written on the main thread (toggle), read from workers.
+        self._chat_gen = 0
+
     def toggle(self) -> None:
         if self.panel.isVisible():
             history = self.chat_history
+            self._chat_gen += 1  # invalidate any in-flight _chat_ for this conversation
             self.chat_history = []
             self.pending_actions = []  # confirm must never fire against a stale conversation
             if history:
@@ -220,6 +230,7 @@ class CapturePanel(NSObject):
 
         events, _ = self._fetch_events()
         history = list(self.chat_history)
+        gen = self._chat_gen
         try:
             load_env()
             chain = ProviderChain(provider_chain_config())
@@ -228,6 +239,8 @@ class CapturePanel(NSObject):
                 store, brain_root(), chain, events, question, date.today(),
                 history=history,
             )
+            if gen != self._chat_gen:
+                return  # panel closed/reopened mid-flight — this reply belongs to a dead conversation
             self.chat_history = history + [
                 ChatMessage(role="user", content=question),
                 ChatMessage(role="assistant", content=result.reply),
@@ -237,6 +250,8 @@ class CapturePanel(NSObject):
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
         except Exception as exc:  # provider/config failures surface; history preserved
+            if gen != self._chat_gen:
+                return
             text = f"error: {exc}"
         self._rebuild_and_show(text)
 
