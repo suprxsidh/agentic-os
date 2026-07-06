@@ -62,6 +62,14 @@ class CapturePanel(NSObject):
         # Accessory-policy app's panel opens then immediately hides itself.
         self.panel.setHidesOnDeactivate_(False)
 
+        # Guards against out-of-order board rebuilds: five call sites kick off
+        # background rebuild threads un-sequenced, so whichever finishes last
+        # wins the webview even if it was dispatched first. Each rebuild grabs
+        # a generation number when it starts; setBoardHTML_ drops any payload
+        # whose generation is no longer the latest issued.
+        self._board_gen = 0
+        self._board_gen_lock = threading.Lock()
+
     def toggle(self) -> None:
         if self.panel.isVisible():
             self.panel.orderOut_(None)
@@ -132,6 +140,10 @@ class CapturePanel(NSObject):
             return [], True
 
     def _rebuild_and_show(self, overlay: str | None) -> None:
+        with self._board_gen_lock:
+            self._board_gen += 1
+            gen = self._board_gen
+
         from datetime import date
 
         from ..board import build_board
@@ -155,10 +167,13 @@ class CapturePanel(NSObject):
                 f"{html_mod.escape(str(exc))}</pre></body></html>"
             )
         self.performSelectorOnMainThread_withObject_waitUntilDone_(
-            self.setBoardHTML_, html, False
+            self.setBoardHTML_, (gen, html), False
         )
 
-    def setBoardHTML_(self, html) -> None:
+    def setBoardHTML_(self, payload) -> None:
+        gen, html = payload
+        if gen != self._board_gen:
+            return  # stale render — a newer rebuild was dispatched after this one
         self.webview.loadHTMLString_baseURL_(html, None)
 
     # --- actions ---------------------------------------------------------
@@ -202,12 +217,14 @@ class CapturePanel(NSObject):
         body = message.body()
         try:
             action = body["action"]
-        except (TypeError, KeyError):
+            category = str(body["category"])
+            index = int(body["index"])
+        except (TypeError, KeyError, ValueError):
             return
         if action == "complete_task":
             threading.Thread(
                 target=self._complete_task_,
-                args=(str(body["category"]), int(body["index"])),
+                args=(category, index),
                 daemon=True,
             ).start()
 
