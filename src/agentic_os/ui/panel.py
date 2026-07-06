@@ -8,44 +8,49 @@ from AppKit import (
     NSBackingStoreBuffered,
     NSMakeRect,
     NSPanel,
-    NSScrollView,
     NSStatusWindowLevel,
     NSTextField,
-    NSTextView,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary,
     NSWindowStyleMaskTitled,
 )
 from Foundation import NSObject
+from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
 from .geometry import compute_panel_origin
 
 _NSReturnTextMovement = 0x10
+
+PANEL_WIDTH = 680
+PANEL_HEIGHT = 520
 
 
 class CapturePanel(NSObject):
     def setup_(self, anchor_button) -> None:
         self.anchor_button = anchor_button
         self.panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            NSMakeRect(0, 0, 420, 300),
+            NSMakeRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT),
             NSWindowStyleMaskTitled,
             NSBackingStoreBuffered,
             False,
         )
         self.panel.setTitle_("agentic-os")
 
-        self.input = NSTextField.alloc().initWithFrame_(NSMakeRect(16, 260, 388, 24))
+        self.input = NSTextField.alloc().initWithFrame_(
+            NSMakeRect(16, PANEL_HEIGHT - 40, PANEL_WIDTH - 32, 24)
+        )
         self.input.setPlaceholderString_("capture, /plate, or ?ask a question…")
         self.input.setDelegate_(self)
         self.panel.contentView().addSubview_(self.input)
 
-        self.output_scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(16, 14, 388, 236))
-        self.output_scroll.setHasVerticalScroller_(True)
-        self.output_view = NSTextView.alloc().initWithFrame_(NSMakeRect(0, 0, 388, 236))
-        self.output_view.setEditable_(False)
-        self.output_view.setString_("")
-        self.output_scroll.setDocumentView_(self.output_view)
-        self.panel.contentView().addSubview_(self.output_scroll)
+        controller = WKUserContentController.alloc().init()
+        controller.addScriptMessageHandler_name_(self, "board")
+        config = WKWebViewConfiguration.alloc().init()
+        config.setUserContentController_(controller)
+        self.webview = WKWebView.alloc().initWithFrame_configuration_(
+            NSMakeRect(16, 14, PANEL_WIDTH - 32, PANEL_HEIGHT - 62), config
+        )
+        self.panel.contentView().addSubview_(self.webview)
 
         # Show over maximized/fullscreen apps, on every Space.
         self.panel.setLevel_(NSStatusWindowLevel)
@@ -74,6 +79,9 @@ class CapturePanel(NSObject):
         self.panel.makeKeyAndOrderFront_(None)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         self.panel.makeFirstResponder_(self.input)
+        self.refreshBoard_(None)
+
+    # --- input dispatch -------------------------------------------------
 
     def controlTextDidEndEditing_(self, notification):
         # Only submit on Return — end-of-editing also fires on Tab/click-away,
@@ -86,14 +94,74 @@ class CapturePanel(NSObject):
             return
         self.input.setStringValue_("")
         if raw == "/plate":
-            threading.Thread(target=self._run_plate, daemon=True).start()
+            self.refreshBoard_(None)
         elif raw.startswith("?"):
             question = raw[1:].strip()
             if question:
-                self.output_view.setString_("thinking…")
-                threading.Thread(target=self._chat_, args=(question,), daemon=True).start()
+                self._reload_with_overlay("thinking…")
+                threading.Thread(
+                    target=self._chat_, args=(question,), daemon=True
+                ).start()
         else:
-            self._capture_(raw)
+            threading.Thread(
+                target=self._capture_, args=(raw,), daemon=True
+            ).start()
+
+    # --- board building (background threads) ----------------------------
+
+    def refreshBoard_(self, sender) -> None:
+        threading.Thread(
+            target=self._rebuild_and_show, args=(None,), daemon=True
+        ).start()
+
+    def _reload_with_overlay(self, message: str) -> None:
+        threading.Thread(
+            target=self._rebuild_and_show, args=(message,), daemon=True
+        ).start()
+
+    def _fetch_events(self):
+        """Returns (events, calendar_error). Denied/failed access is a flagged
+        degradation, never a crash and never conflated with an empty day."""
+        try:
+            from datetime import date
+
+            from ..calendar_source import fetch_todays_events
+
+            return fetch_todays_events(date.today()), False
+        except Exception:
+            return [], True
+
+    def _rebuild_and_show(self, overlay: str | None) -> None:
+        from datetime import date
+
+        from ..board import build_board
+        from ..brain import BrainStore
+        from ..config import brain_root
+        from .board_render import render_board
+
+        try:
+            events, calendar_error = self._fetch_events()
+            store = BrainStore(brain_root())
+            model = build_board(
+                store, brain_root(), events, date.today(),
+                calendar_error=calendar_error,
+            )
+            html = render_board(model, date.today(), overlay=overlay)
+        except Exception as exc:  # board failures surface in the panel, not a crash
+            import html as html_mod
+
+            html = (
+                "<!doctype html><html><body><pre>board error: "
+                f"{html_mod.escape(str(exc))}</pre></body></html>"
+            )
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(
+            self.setBoardHTML_, html, False
+        )
+
+    def setBoardHTML_(self, html) -> None:
+        self.webview.loadHTMLString_baseURL_(html, None)
+
+    # --- actions ---------------------------------------------------------
 
     def _capture_(self, raw: str) -> None:
         from ..capture import submit_capture
@@ -102,35 +170,7 @@ class CapturePanel(NSObject):
             message = submit_capture(raw)
         except Exception as exc:  # capture failures surface to the user, not a crash
             message = f"error: {exc}"
-        self.output_view.setString_(message)
-
-    def _fetch_events(self):
-        try:
-            from ..calendar_source import CalendarAccessDenied, fetch_todays_events
-            from datetime import date
-
-            try:
-                return fetch_todays_events(date.today())
-            except CalendarAccessDenied:
-                return []
-        except ImportError:
-            return []
-
-    def _run_plate(self) -> None:
-        from datetime import date
-
-        from ..brain import BrainStore
-        from ..config import brain_root
-        from ..plate import build_plate, render_plate
-
-        events = self._fetch_events()
-        try:
-            store = BrainStore(brain_root())
-            plate = build_plate(store, brain_root(), events, date.today())
-            text = render_plate(plate, date.today())
-        except Exception as exc:  # any plate-building failure surfaces to the panel, not a crash
-            text = f"error: {exc}"
-        self.performSelectorOnMainThread_withObject_waitUntilDone_(self.setOutput_, text, False)
+        self._rebuild_and_show(message)
 
     def _chat_(self, question: str) -> None:
         from datetime import date
@@ -141,18 +181,43 @@ class CapturePanel(NSObject):
         from ..providers.chain import ProviderChain
         from ..providers.config import provider_chain_config
 
-        events = self._fetch_events()
+        events, _ = self._fetch_events()
         try:
             load_env()
             chain = ProviderChain(provider_chain_config())
             store = BrainStore(brain_root())
-            result = handle_chat_message(store, brain_root(), chain, events, question, date.today())
+            result = handle_chat_message(
+                store, brain_root(), chain, events, question, date.today()
+            )
             text = result.reply
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
-        except Exception as exc:  # any provider/config failure surfaces to the panel, not a crash
+        except Exception as exc:  # provider/config failures surface, never crash
             text = f"error: {exc}"
-        self.performSelectorOnMainThread_withObject_waitUntilDone_(self.setOutput_, text, False)
+        self._rebuild_and_show(text)
 
-    def setOutput_(self, text) -> None:
-        self.output_view.setString_(text)
+    # --- WKScriptMessageHandler ------------------------------------------
+
+    def userContentController_didReceiveScriptMessage_(self, controller, message):
+        body = message.body()
+        try:
+            action = body["action"]
+        except (TypeError, KeyError):
+            return
+        if action == "complete_task":
+            threading.Thread(
+                target=self._complete_task_,
+                args=(str(body["category"]), int(body["index"])),
+                daemon=True,
+            ).start()
+
+    def _complete_task_(self, category: str, index: int) -> None:
+        from ..brain import BrainStore
+        from ..config import brain_root
+
+        try:
+            task = BrainStore(brain_root()).complete(category, index)
+            message = f"completed: {task.text}"
+        except Exception as exc:  # stale index / bad category surfaces in overlay
+            message = f"error completing task: {exc}"
+        self._rebuild_and_show(message)
