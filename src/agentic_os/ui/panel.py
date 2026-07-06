@@ -70,8 +70,29 @@ class CapturePanel(NSObject):
         self._board_gen = 0
         self._board_gen_lock = threading.Lock()
 
+        # Conversation state. Touched from worker threads and the main thread;
+        # single-user + GIL makes plain lists safe here (same stance as the
+        # rest of the panel's state).
+        self.chat_history: list = []
+        self.pending_actions: list = []
+
+        # Guards against a _chat_ call finishing after the panel was closed
+        # (and later reopened for a new conversation): toggle's hide path
+        # bumps this before clearing chat_history/pending_actions, so a
+        # stale in-flight completion can tell it no longer belongs to the
+        # current conversation and skip committing state / rendering.
+        # Same single-user/GIL stance as the rest of the panel's state —
+        # only written on the main thread (toggle), read from workers.
+        self._chat_gen = 0
+
     def toggle(self) -> None:
         if self.panel.isVisible():
+            history = self.chat_history
+            self._chat_gen += 1  # invalidate any in-flight _chat_ for this conversation
+            self.chat_history = []
+            self.pending_actions = []  # confirm must never fire against a stale conversation
+            if history:
+                threading.Thread(target=self._distill_, args=(history,), daemon=True).start()
             self.panel.orderOut_(None)
             return
         btn_window = self.anchor_button.window()
@@ -103,6 +124,13 @@ class CapturePanel(NSObject):
         self.input.setStringValue_("")
         if raw == "/plate":
             self.refreshBoard_(None)
+        elif raw.lower() in ("yes", "ok") and self.pending_actions:
+            if len(self.pending_actions) == 1:
+                self._start_confirm(self.pending_actions[0].id)
+            else:
+                self._reload_with_overlay(
+                    "multiple proposals pending — use the Confirm buttons"
+                )
         elif raw.startswith("?"):
             question = raw[1:].strip()
             if question:
@@ -158,7 +186,10 @@ class CapturePanel(NSObject):
                 store, brain_root(), events, date.today(),
                 calendar_error=calendar_error,
             )
-            html = render_board(model, date.today(), overlay=overlay)
+            html = render_board(
+                model, date.today(), overlay=overlay,
+                pending=[(p.id, p.description) for p in self.pending_actions],
+            )
         except Exception as exc:  # board failures surface in the panel, not a crash
             import html as html_mod
 
@@ -193,23 +224,52 @@ class CapturePanel(NSObject):
         from ..brain import BrainStore
         from ..chat import handle_chat_message
         from ..config import brain_root, load_env
+        from ..providers import ChatMessage
         from ..providers.chain import ProviderChain
         from ..providers.config import provider_chain_config
 
         events, _ = self._fetch_events()
+        history = list(self.chat_history)
+        gen = self._chat_gen
         try:
             load_env()
             chain = ProviderChain(provider_chain_config())
             store = BrainStore(brain_root())
             result = handle_chat_message(
-                store, brain_root(), chain, events, question, date.today()
+                store, brain_root(), chain, events, question, date.today(),
+                history=history,
             )
+            if gen != self._chat_gen:
+                return  # panel closed/reopened mid-flight — this reply belongs to a dead conversation
+            self.chat_history = history + [
+                ChatMessage(role="user", content=question),
+                ChatMessage(role="assistant", content=result.reply),
+            ]
+            self.pending_actions = result.pending
             text = result.reply
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
-        except Exception as exc:  # provider/config failures surface, never crash
+        except Exception as exc:  # provider/config failures surface; history preserved
+            if gen != self._chat_gen:
+                return
             text = f"error: {exc}"
         self._rebuild_and_show(text)
+
+    def _distill_(self, history) -> None:
+        # Best-effort by design: never surface anything, never crash the app.
+        try:
+            from datetime import date
+
+            from ..config import brain_root, load_env
+            from ..distill import distill_conversation
+            from ..providers.chain import ProviderChain
+            from ..providers.config import provider_chain_config
+
+            load_env()
+            chain = ProviderChain(provider_chain_config())
+            distill_conversation(chain, brain_root(), history, date.today())
+        except Exception:
+            pass
 
     # --- WKScriptMessageHandler ------------------------------------------
 
@@ -217,16 +277,47 @@ class CapturePanel(NSObject):
         body = message.body()
         try:
             action = body["action"]
-            category = str(body["category"])
-            index = int(body["index"])
-        except (TypeError, KeyError, ValueError):
+        except (TypeError, KeyError):
             return
         if action == "complete_task":
+            try:
+                category = str(body["category"])
+                index = int(body["index"])
+            except (TypeError, KeyError, ValueError):
+                return
             threading.Thread(
-                target=self._complete_task_,
-                args=(category, index),
-                daemon=True,
+                target=self._complete_task_, args=(category, index), daemon=True
             ).start()
+        elif action == "confirm_pending":
+            try:
+                pid = int(body["id"])
+            except (TypeError, KeyError, ValueError):
+                return
+            self._start_confirm(pid)
+
+    def _start_confirm(self, pid: int) -> None:
+        matches = [p for p in self.pending_actions if p.id == pid]
+        if not matches:
+            return  # stale click after panel close/new chat replaced the proposals
+        self.pending_actions = [p for p in self.pending_actions if p.id != pid]
+        threading.Thread(
+            target=self._execute_pending, args=(matches[0],), daemon=True
+        ).start()
+
+    def _execute_pending(self, pending) -> None:
+        from datetime import date
+
+        from ..brain import BrainStore
+        from ..chat import execute_pending
+        from ..config import brain_root
+
+        try:
+            message = execute_pending(
+                BrainStore(brain_root()), brain_root(), date.today(), pending
+            )
+        except Exception as exc:  # belt and braces — execute_pending shouldn't raise
+            message = f"error: {exc}"
+        self._rebuild_and_show(message)
 
     def _complete_task_(self, category: str, index: int) -> None:
         from ..brain import BrainStore

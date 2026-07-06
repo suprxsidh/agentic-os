@@ -116,3 +116,24 @@ Manual smoke checklist (user, on return):
 - [ ] Panel still shows over a fullscreen app
 - [ ] macOS dictation (fn-fn) types into the input field
 - [ ] agentd idle RSS after 30 min with panel opened at least once: ≤200MB
+
+## B1 smart-chat smoke test (run before calling B1 done)
+
+Setup: `DEFAULT_CALENDAR=<name>` set in `.env`. Run the real app (`agentd` or
+`.venv/bin/python -m agentic_os.ui.app`). First calendar write triggers the
+full-access TCC prompt — grant it.
+
+- [ ] ⌥Space → `?create a test event tomorrow 3pm called B1 smoke` → overlay says
+      created, board (tomorrow) would show it, event visible in Calendar.app.
+- [ ] Follow-up in same panel session: `?actually make it 4pm` → proposal strip
+      appears (NOT executed), description names the event and 16:00.
+- [ ] Click Confirm → overlay shows updated; Calendar.app shows 16:00.
+      (History check: "it" resolved via conversation memory.)
+- [ ] `?cancel the B1 smoke event` → proposal; type `yes` → deleted from Calendar.app.
+- [ ] `yes` with nothing pending → captured as a plain note (inbox), not an error.
+- [ ] Close panel (⌥Space), reopen → chat has no memory of the conversation
+      (fresh session), and within ~a minute `~/brain/memories/chat_log.md` gains
+      1-3 bullets under today's header.
+- [ ] Revoke Full Calendar Access in System Settings → `?create another test event
+      tomorrow` → overlay shows the System Settings message; board still renders.
+- [ ] RSS after this session: `ps -o rss= -p <pid>` still well under 200MB.

@@ -91,3 +91,30 @@ def test_free_blocks_render_with_duration_proportional_flex():
     # 8-9 free block = 60 minutes, 10-20 free block = 600 minutes
     assert "flex-grow: 60" in html
     assert "flex-grow: 600" in html
+
+
+def test_pending_rows_render_with_confirm_buttons():
+    html = render_board(_model(), TODAY, overlay="reply text",
+                        pending=[(1, "Move 'standup' to 2026-07-07 14:00")])
+    assert "Move" in html and "standup" in html and "2026-07-07 14:00" in html
+    assert 'data-id="1"' in html
+    assert "confirmPending(this)" in html
+    assert '"confirm_pending"' in html  # the JS posts this action name
+
+
+def test_pending_descriptions_are_escaped():
+    html = render_board(_model(), TODAY, overlay=None,
+                        pending=[(1, "<script>alert(1)</script>")])
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_pending_without_overlay_text_still_shows_strip():
+    html = render_board(_model(), TODAY, overlay=None, pending=[(2, "Cancel 'Dentist'")])
+    assert 'id="overlay"' in html
+    assert 'data-id="2"' in html
+
+
+def test_no_overlay_and_no_pending_renders_no_strip():
+    html = render_board(_model(), TODAY, overlay=None, pending=None)
+    assert 'id="overlay"' not in html

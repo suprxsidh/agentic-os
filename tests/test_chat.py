@@ -1,10 +1,12 @@
 import subprocess
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
+from agentic_os import calendar_write
 from agentic_os.brain import BrainStore
-from agentic_os.chat import handle_chat_message
+from agentic_os.chat import PendingAction, execute_pending, handle_chat_message
+from agentic_os.providers import ChatMessage
 
 TODAY = date(2026, 7, 4)
 
@@ -105,3 +107,138 @@ def test_actions_block_bare_object_reports_error_without_crashing(env):
     result = handle_chat_message(store, env, chain, [], "add buy milk", TODAY)
     assert result.actions_taken
     assert "error" in result.actions_taken[0].lower()
+
+
+class _RecordingChain:
+    def __init__(self, reply):
+        self._reply = reply
+        self.calls = []
+
+    def complete(self, tier, system, messages):
+        self.calls.append((tier, system, list(messages)))
+        return self._reply
+
+
+def test_history_is_threaded_into_provider_call(env):
+    store = BrainStore(env)
+    chain = _RecordingChain("sure")
+    history = [
+        ChatMessage(role="user", content="add dentist tomorrow"),
+        ChatMessage(role="assistant", content="what time?"),
+    ]
+    handle_chat_message(store, env, chain, [], "3pm", TODAY, history=history)
+    tier, system, messages = chain.calls[0]
+    assert tier == "smart"
+    assert [m.content for m in messages] == ["add dentist tomorrow", "what time?", "3pm"]
+    assert messages[-1].role == "user"
+
+
+def test_system_prompt_states_today(env):
+    chain = _RecordingChain("hi")
+    handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    _, system, _ = chain.calls[0]
+    assert "2026-07-04" in system
+
+
+def test_no_history_still_works(env):
+    chain = _RecordingChain("hi")
+    result = handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    assert result.reply == "hi"
+    assert result.pending == []
+
+
+def test_create_event_action_executes_immediately(env, monkeypatch):
+    monkeypatch.setattr(calendar_write, "create_event", lambda *a, **k: "created: Dentist")
+    reply = (
+        'ok\n```actions\n[{"action": "create_event", "title": "Dentist", '
+        '"start": "2026-07-09 15:00"}]\n```'
+    )
+    result = handle_chat_message(BrainStore(env), env, _RecordingChain(reply), [], "x", TODAY)
+    assert result.actions_taken == ["created: Dentist"]
+    assert result.pending == []
+
+
+def test_update_event_action_becomes_pending_not_executed(env, monkeypatch):
+    one = calendar_write.MatchResult(
+        [("Standup", datetime(2026, 7, 7, 9, 30), "'Standup' 2026-07-07 09:30 (Work)", None)]
+    )
+    monkeypatch.setattr(calendar_write, "find_event", lambda *a, **k: one)
+    executed = []
+    monkeypatch.setattr(calendar_write, "update_event", lambda *a, **k: executed.append(1))
+    reply = (
+        'ok\n```actions\n[{"action": "update_event", "title": "standup", '
+        '"date": "2026-07-07", "new_start": "2026-07-07 14:00"}]\n```'
+    )
+    result = handle_chat_message(BrainStore(env), env, _RecordingChain(reply), [], "x", TODAY)
+    assert executed == []  # confirm policy: proposed, never executed inline
+    assert len(result.pending) == 1
+    assert result.pending[0].id == 1
+    assert "'Standup' 2026-07-07 09:30 (Work)" in result.pending[0].description
+    assert result.pending[0].command["action"] == "update_event"
+    assert result.actions_taken == [f"proposed: {result.pending[0].description}"]
+
+
+def test_ambiguous_match_surfaces_error_line(env, monkeypatch):
+    two = calendar_write.MatchResult([
+        ("A standup", datetime(2026, 7, 7, 9, 0), "'A standup' 09:00", None),
+        ("B standup", datetime(2026, 7, 7, 10, 0), "'B standup' 10:00", None),
+    ])
+    monkeypatch.setattr(calendar_write, "find_event", lambda *a, **k: two)
+    reply = (
+        'ok\n```actions\n[{"action": "delete_event", "title": "standup", '
+        '"date": "2026-07-07"}]\n```'
+    )
+    result = handle_chat_message(BrainStore(env), env, _RecordingChain(reply), [], "x", TODAY)
+    assert result.pending == []
+    assert len(result.actions_taken) == 1
+    assert result.actions_taken[0].startswith("error executing action:")
+    assert "2 events match" in result.actions_taken[0]
+
+
+def test_calendar_write_denied_surfaces_friendly_line(env, monkeypatch):
+    def raise_denied(*a, **k):
+        raise calendar_write.CalendarWriteDenied()
+
+    monkeypatch.setattr(calendar_write, "create_event", raise_denied)
+    reply = (
+        'ok\n```actions\n[{"action": "create_event", "title": "X", '
+        '"start": "2026-07-09 15:00"}]\n```'
+    )
+    result = handle_chat_message(BrainStore(env), env, _RecordingChain(reply), [], "x", TODAY)
+    assert result.actions_taken == [
+        "calendar write access needed — grant Full Calendar Access in "
+        "System Settings → Privacy & Security"
+    ]
+
+
+def test_one_bad_action_does_not_kill_the_rest(env, monkeypatch):
+    monkeypatch.setattr(calendar_write, "create_event", lambda *a, **k: "created: Y")
+    reply = (
+        'ok\n```actions\n[{"action": "bogus"}, {"action": "create_event", '
+        '"title": "Y", "start": "2026-07-09 15:00"}]\n```'
+    )
+    result = handle_chat_message(BrainStore(env), env, _RecordingChain(reply), [], "x", TODAY)
+    assert result.actions_taken[0].startswith("error executing action:")
+    assert result.actions_taken[1] == "created: Y"
+
+
+def test_execute_pending_runs_the_command(env, monkeypatch):
+    monkeypatch.setattr(calendar_write, "delete_event", lambda *a, **k: "deleted 'Dentist'")
+    pending = PendingAction(
+        id=1, description="Cancel 'Dentist'",
+        command={"action": "delete_event", "title": "dentist", "date": "2026-07-09"},
+    )
+    assert execute_pending(BrainStore(env), env, TODAY, pending) == "deleted 'Dentist'"
+
+
+def test_execute_pending_surfaces_errors_without_raising(env, monkeypatch):
+    def raise_gone(*a, **k):
+        raise ValueError("no matching event")
+
+    monkeypatch.setattr(calendar_write, "delete_event", raise_gone)
+    pending = PendingAction(
+        id=1, description="Cancel 'Dentist'",
+        command={"action": "delete_event", "title": "dentist", "date": "2026-07-09"},
+    )
+    result = execute_pending(BrainStore(env), env, TODAY, pending)
+    assert result == "error executing action: no matching event"
