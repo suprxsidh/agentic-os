@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from .actions import ActionContext, run_action
 from .brain import BrainStore
 from .calendar_types import CalendarEvent
-from .capture import submit_capture
 from .config import state_dir
 from .context_pack import build_context_pack
 from .gitops import maybe_commit
@@ -61,11 +61,12 @@ def handle_chat_message(
         return ChatResult(reply=reply.strip())
 
     visible_reply = (reply[: match.start()] + reply[match.end() :]).strip()
+    ctx = ActionContext(store=store, brain_root=brain_root, today=today)
     actions_taken: list[str] = []
     try:
         commands = json.loads(match.group(1))
         for cmd in commands:
-            actions_taken.append(_execute_command(store, brain_root, today, cmd))
+            actions_taken.append(run_action(ctx, cmd))
     except (KeyError, ValueError, TypeError, IndexError, json.JSONDecodeError) as exc:
         actions_taken.append(f"error executing action: {exc}")
 
@@ -75,30 +76,3 @@ def handle_chat_message(
             paths=("tasks", "memories"),
         )
     return ChatResult(reply=visible_reply, actions_taken=actions_taken)
-
-
-def _execute_command(store: BrainStore, brain_root: Path, today: date, cmd: dict) -> str:
-    action = cmd["action"]
-    if action == "add_task":
-        # submit_capture() writes via BrainStore(config.brain_root()) — the global brain
-        # root, not the `store`/`brain_root` passed into handle_chat_message. Callers must
-        # ensure AGENTIC_BRAIN points at the same root as `brain_root` (same pre-existing
-        # property as cli.py's `add` command).
-        return submit_capture(cmd["text"], today=today)
-    if action == "complete_task":
-        task = store.complete(cmd["category"], cmd["index"])
-        return f"completed: {task.text}"
-    if action == "save_fact":
-        _save_fact(brain_root, cmd["content"])
-        return f"saved fact: {cmd['content']}"
-    raise ValueError(f"unknown action: {action!r}")
-
-
-def _save_fact(brain_root: Path, content: str) -> None:
-    memories_dir = brain_root / "memories"
-    memories_dir.mkdir(parents=True, exist_ok=True)
-    path = memories_dir / "chat_facts.md"
-    existing = path.read_text() if path.exists() else "# Chat-learned facts\n\n"
-    if not existing.endswith("\n"):
-        existing += "\n"
-    path.write_text(existing + f"- {content}\n")
