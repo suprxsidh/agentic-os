@@ -23,6 +23,15 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 
 - **Voice input** — user wants to *talk* to the panel in natural language, not just type. Deferred from the board-UI phase to keep it shippable. Interim: macOS system dictation (fn-fn) types into the native input field at zero code/RAM cost — verify it works in the panel during the board smoke test. Real version likely Apple Speech framework (on-device, no heavy deps); needs its own brainstorm (push-to-talk vs wake word, where transcription happens, RAM check).
 
+## B1 follow-ups (2026-07-06, from reviews — all triaged non-blocking at merge)
+
+- **Harden `select_matches` against empty needle** — an empty/whitespace `title` from the model matches every event; on a single-event day that proposes mutating it. Mitigated today by the confirm strip showing the real event label before any write. One-line fix: reject empty needle with ValueError + test.
+- **Panel `_execute_pending` lacks a `_chat_gen` staleness guard** — a slow confirm completing after close→reopen paints its result overlay onto the new session's board. Cosmetic only (doesn't touch pending_actions; the mutation was user-authorized).
+- **CLI `agentic chat` proposals dead-end** — edits print `proposed: …` but the CLI has no confirm wiring. Panel is the intended surface; add CLI confirm only if CLI chat gets real use.
+- **`distill.py` day-header check is substring, not line-anchored** — a bullet containing literal `## YYYY-MM-DD` would false-positive. Negligible likelihood; line-anchor if touched again.
+- **`_update_changes` proposal text shows raw datetime strings** — valid/readable, but could format like the executed-result messages do.
+- **Deprecated `requestAccessToEntityType_` still in the READ path** (`calendar_source.py`) — write path now uses modern `requestFullAccessToEventsWithCompletion_`; migrate reads to match (known ledger item since Phase 3).
+
 ## Parked during Phase 5 planning (2026-07-04)
 
 - **UI polish** — user wants the panel/menu-bar UI itself improved in some later phase (not Phase 5, which is scheduler/notifications/launchd only). No specifics given yet; revisit and ask what "improved" means when we get there.
