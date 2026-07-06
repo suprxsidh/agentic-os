@@ -38,8 +38,13 @@ h2:first-child { margin-top: 0; }
   background: color-mix(in srgb, #4a90d9 14%, Canvas);
   border: 1px solid #4a90d9; border-radius: 10px; padding: 9px 34px 9px 12px;
   white-space: pre-wrap; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
-#overlay button { position: absolute; top: 6px; right: 8px; border: none;
+#overlay .close { position: absolute; top: 6px; right: 8px; border: none;
   background: none; color: inherit; font-size: 13px; cursor: pointer; }
+.pending { display: flex; align-items: center; gap: 10px; margin-top: 7px;
+  padding-top: 7px; border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+.pending button { border: 1px solid #4a90d9; background: #4a90d9; color: white;
+  border-radius: 6px; padding: 2px 12px; font-size: 12px; cursor: pointer; }
+.pending button:disabled { opacity: .5; cursor: default; }
 """
 
 _JS = """
@@ -54,6 +59,13 @@ function completeTask(el) {
 function dismissOverlay() {
   var o = document.getElementById("overlay");
   if (o) o.remove();
+}
+function confirmPending(el) {
+  window.webkit.messageHandlers.board.postMessage({
+    action: "confirm_pending",
+    id: parseInt(el.dataset.id, 10)
+  });
+  el.disabled = true;
 }
 """
 
@@ -118,12 +130,27 @@ def _render_tasks(model: BoardModel) -> str:
     return "".join(parts)
 
 
-def render_board(model: BoardModel, today: date, overlay: str | None = None) -> str:
+def _render_pending(pending: list[tuple[int, str]]) -> str:
+    return "".join(
+        f'<div class="pending"><span>{_esc(description)}</span>'
+        f'<button data-id="{pid}" onclick="confirmPending(this)">Confirm</button></div>'
+        for pid, description in pending
+    )
+
+
+def render_board(
+    model: BoardModel,
+    today: date,
+    overlay: str | None = None,
+    pending: list[tuple[int, str]] | None = None,
+) -> str:
+    pending = pending or []
     overlay_html = ""
-    if overlay is not None:
+    if overlay is not None or pending:
+        body = _esc(overlay) if overlay is not None else ""
         overlay_html = (
-            f'<div id="overlay">{_esc(overlay)}'
-            '<button onclick="dismissOverlay()">&times;</button></div>'
+            f'<div id="overlay">{body}{_render_pending(pending)}'
+            '<button class="close" onclick="dismissOverlay()">&times;</button></div>'
         )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>{_CSS}</style>
