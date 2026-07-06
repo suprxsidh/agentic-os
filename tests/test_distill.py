@@ -1,0 +1,64 @@
+from datetime import date
+
+from agentic_os.distill import distill_conversation
+from agentic_os.providers import ChatMessage
+
+TODAY = date(2026, 7, 6)
+
+EXCHANGE = [
+    ChatMessage(role="user", content="move standup to 2"),
+    ChatMessage(role="assistant", content="proposed the move"),
+]
+
+
+class _FakeChain:
+    def __init__(self, reply):
+        self._reply = reply
+        self.calls = []
+
+    def complete(self, tier, system, messages):
+        self.calls.append((tier, list(messages)))
+        return self._reply
+
+
+class _ExplodingChain:
+    def complete(self, tier, system, messages):
+        raise RuntimeError("provider down")
+
+
+def test_distill_appends_under_day_header(tmp_path):
+    chain = _FakeChain("- moved standup to 14:00")
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY)
+    text = (tmp_path / "memories" / "chat_log.md").read_text()
+    assert "## 2026-07-06" in text
+    assert "- moved standup to 14:00" in text
+    assert chain.calls[0][0] == "cheap"
+
+
+def test_distill_reuses_existing_day_header(tmp_path):
+    (tmp_path / "memories").mkdir(parents=True)
+    (tmp_path / "memories" / "chat_log.md").write_text(
+        "# Chat log\n\n## 2026-07-06\n- earlier convo\n"
+    )
+    distill_conversation(_FakeChain("- later convo"), tmp_path, EXCHANGE, TODAY)
+    text = (tmp_path / "memories" / "chat_log.md").read_text()
+    assert text.count("## 2026-07-06") == 1
+    assert text.index("- earlier convo") < text.index("- later convo")
+
+
+def test_no_llm_call_without_a_real_exchange(tmp_path):
+    chain = _FakeChain("- should never appear")
+    distill_conversation(chain, tmp_path, [], TODAY)
+    distill_conversation(chain, tmp_path, [ChatMessage(role="user", content="hi")], TODAY)
+    assert chain.calls == []
+    assert not (tmp_path / "memories" / "chat_log.md").exists()
+
+
+def test_every_failure_is_silent(tmp_path):
+    distill_conversation(_ExplodingChain(), tmp_path, EXCHANGE, TODAY)  # must not raise
+    assert not (tmp_path / "memories" / "chat_log.md").exists()
+
+
+def test_empty_summary_writes_nothing(tmp_path):
+    distill_conversation(_FakeChain("   \n"), tmp_path, EXCHANGE, TODAY)
+    assert not (tmp_path / "memories" / "chat_log.md").exists()
