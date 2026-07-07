@@ -14,6 +14,7 @@ from typing import Callable, Literal
 from . import calendar_write
 from .brain import BrainStore
 from .capture import submit_capture
+from .projects_reader import complete_next_action
 
 
 @dataclass
@@ -42,6 +43,11 @@ def _add_task(ctx: ActionContext, cmd: dict) -> str:
 def _complete_task(ctx: ActionContext, cmd: dict) -> str:
     task = ctx.store.complete(cmd["category"], cmd["index"])
     return f"completed: {task.text}"
+
+
+def _complete_project_action(ctx: ActionContext, cmd: dict) -> str:
+    removed = complete_next_action(ctx.brain_root, cmd["project"], int(cmd["index"]))
+    return f"removed from {cmd['project']} next actions: {removed}"
 
 
 def _save_fact(ctx: ActionContext, cmd: dict) -> str:
@@ -123,6 +129,7 @@ def _delete_event(ctx: ActionContext, cmd: dict) -> str:
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
+    "complete_project_action": ActionSpec("immediate", _complete_project_action),
     "save_fact": ActionSpec("immediate", _save_fact),
     "create_event": ActionSpec("immediate", _create_event),
     "update_event": ActionSpec("confirm", _update_event, propose=_propose_update),

@@ -162,3 +162,28 @@ def test_delete_event_propose_and_handler(env, monkeypatch):
     description = ACTIONS["delete_event"].propose(_ctx(env), cmd)
     assert description.startswith("Cancel ")
     assert run_action(_ctx(env), cmd) == "deleted 'Dentist'"
+
+
+def test_registry_has_complete_project_action_as_immediate():
+    assert ACTIONS["complete_project_action"].execute == "immediate"
+    assert ACTIONS["complete_project_action"].propose is None
+
+
+def test_run_action_complete_project_action_removes_item(env):
+    projects = env / "projects"
+    projects.mkdir()
+    (projects / "blue-ocean.md").write_text("## Next 3 actions\n1. Write Plan 2\n")
+    result = run_action(_ctx(env), {
+        "action": "complete_project_action", "project": "blue-ocean", "index": 1,
+    })
+    assert result == "removed from blue-ocean next actions: Write Plan 2"
+    assert (projects / "blue-ocean.md").read_text().strip().endswith(
+        "1. (update from latest session)"
+    )
+
+
+def test_complete_project_action_unknown_project_raises_value_error(env):
+    with pytest.raises(ValueError, match="no project file"):
+        run_action(_ctx(env), {
+            "action": "complete_project_action", "project": "nope", "index": 1,
+        })
