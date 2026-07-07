@@ -249,6 +249,11 @@ class CapturePanel(NSObject):
             text = result.reply
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
+            if not text.strip():
+                # a reply that is empty after actions-block stripping would
+                # render as a blank overlay bar — indistinguishable from "no
+                # answer at all"
+                text = "(model returned an empty reply — try rephrasing)"
         except Exception as exc:  # provider/config failures surface; history preserved
             if gen != self._chat_gen:
                 return
