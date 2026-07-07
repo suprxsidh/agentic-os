@@ -244,6 +244,38 @@ def test_execute_pending_surfaces_errors_without_raising(env, monkeypatch):
     assert result == "error executing action: no matching event"
 
 
+def test_complete_project_action_edits_project_file_and_strips_block(env):
+    store = BrainStore(env)
+    projects = env / "projects"
+    projects.mkdir()
+    (projects / "blue-ocean.md").write_text("## Next 3 actions\n1. Write Plan 2\n")
+    reply = (
+        "Nice, marking that done.\n```actions\n"
+        '[{"action": "complete_project_action", "project": "blue-ocean", "index": 1}]\n```'
+    )
+    chain = _FakeChain(reply)
+    result = handle_chat_message(store, env, chain, [], "blue-ocean plan 2 is done", TODAY)
+    assert result.reply == "Nice, marking that done."
+    assert result.actions_taken == ["removed from blue-ocean next actions: Write Plan 2"]
+    assert "1. (update from latest session)" in (projects / "blue-ocean.md").read_text()
+
+
+def test_complete_project_action_commits_the_projects_dir(env):
+    store = BrainStore(env)
+    projects = env / "projects"
+    projects.mkdir()
+    (projects / "blue-ocean.md").write_text("## Next 3 actions\n1. Write Plan 2\n")
+    reply = (
+        'ok\n```actions\n'
+        '[{"action": "complete_project_action", "project": "blue-ocean", "index": 1}]\n```'
+    )
+    handle_chat_message(store, env, _FakeChain(reply), [], "done", TODAY)
+    status = subprocess.run(
+        ["git", "-C", str(env), "status", "--porcelain"], capture_output=True, text=True
+    )
+    assert status.stdout.strip() == ""
+
+
 def test_upcoming_events_reach_the_system_prompt(env):
     from agentic_os.calendar_types import CalendarEvent
 

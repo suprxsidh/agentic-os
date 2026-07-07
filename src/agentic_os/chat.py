@@ -18,6 +18,17 @@ from .providers.chain import ProviderChain
 
 _ACTIONS_RE = re.compile(r"```actions\s*\n(.*?)\n```", re.DOTALL)
 
+_COMMIT_PATHS = ("tasks", "memories", "projects")
+
+
+def _existing_commit_paths(brain_root: Path) -> tuple[str, ...]:
+    """git add's pathspec errors out for the *entire* batch if any listed \
+    directory doesn't exist yet (e.g. a brain with no memories/ or \
+    projects/ dir yet) — filter to the subset actually on disk so one \
+    missing dir doesn't silently block committing the others."""
+    return tuple(p for p in _COMMIT_PATHS if (brain_root / p).is_dir())
+
+
 _ACCESS_MSG = (
     "calendar write access needed — grant Full Calendar Access in "
     "System Settings → Privacy & Security"
@@ -36,6 +47,10 @@ Supported commands:
 (!date, @client, #personal|#work|#freelance tags; no tag defaults to personal).
 - {{"action": "complete_task", "category": "personal|work|freelance", "index": 1}} — index \
 is the 1-based number shown for that category in the plate/list view.
+- {{"action": "complete_project_action", "project": "...", "index": 1}} — marks a \
+project's Next 3 actions item done. "project" must be one of the project names shown \
+in context (from the Project next actions block); never invent one. "index" is the \
+1-based number shown for that project.
 - {{"action": "save_fact", "content": "the fact to remember"}}
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
@@ -104,10 +119,12 @@ def handle_chat_message(
         actions_taken.append(f"error executing action: {exc}")
 
     if actions_taken:
-        maybe_commit(
-            brain_root, state_dir() / "last_commit", "agentd: chat actions",
-            paths=("tasks", "memories"),
-        )
+        paths = _existing_commit_paths(brain_root)
+        if paths:
+            maybe_commit(
+                brain_root, state_dir() / "last_commit", "agentd: chat actions",
+                paths=paths,
+            )
     return ChatResult(reply=visible_reply, actions_taken=actions_taken, pending=pending)
 
 
@@ -141,8 +158,10 @@ def execute_pending(
         return _ACCESS_MSG
     except (KeyError, ValueError, TypeError, IndexError) as exc:
         return f"error executing action: {exc}"
-    maybe_commit(
-        brain_root, state_dir() / "last_commit", "agentd: chat actions",
-        paths=("tasks", "memories"),
-    )
+    paths = _existing_commit_paths(brain_root)
+    if paths:
+        maybe_commit(
+            brain_root, state_dir() / "last_commit", "agentd: chat actions",
+            paths=paths,
+        )
     return result
