@@ -22,11 +22,18 @@ _COMMIT_PATHS = ("tasks", "memories", "projects")
 
 
 def _existing_commit_paths(brain_root: Path) -> tuple[str, ...]:
-    """git add's pathspec errors out for the *entire* batch if any listed \
-    directory doesn't exist yet (e.g. a brain with no memories/ or \
-    projects/ dir yet) — filter to the subset actually on disk so one \
-    missing dir doesn't silently block committing the others."""
+    """git add's pathspec errors out for the *entire* batch if any listed directory
+    doesn't exist yet (e.g. a brain with no memories/ or projects/ dir yet) — filter
+    to the subset actually on disk so one missing dir doesn't silently block
+    committing the others."""
     return tuple(p for p in _COMMIT_PATHS if (brain_root / p).is_dir())
+
+
+def _commit_chat_actions(brain_root: Path) -> None:
+    """Commit whichever chat-mutated brain directories currently exist."""
+    paths = _existing_commit_paths(brain_root)
+    if paths:
+        maybe_commit(brain_root, state_dir() / "last_commit", "agentd: chat actions", paths=paths)
 
 
 _ACCESS_MSG = (
@@ -119,12 +126,7 @@ def handle_chat_message(
         actions_taken.append(f"error executing action: {exc}")
 
     if actions_taken:
-        paths = _existing_commit_paths(brain_root)
-        if paths:
-            maybe_commit(
-                brain_root, state_dir() / "last_commit", "agentd: chat actions",
-                paths=paths,
-            )
+        _commit_chat_actions(brain_root)
     return ChatResult(reply=visible_reply, actions_taken=actions_taken, pending=pending)
 
 
@@ -158,10 +160,5 @@ def execute_pending(
         return _ACCESS_MSG
     except (KeyError, ValueError, TypeError, IndexError) as exc:
         return f"error executing action: {exc}"
-    paths = _existing_commit_paths(brain_root)
-    if paths:
-        maybe_commit(
-            brain_root, state_dir() / "last_commit", "agentd: chat actions",
-            paths=paths,
-        )
+    _commit_chat_actions(brain_root)
     return result

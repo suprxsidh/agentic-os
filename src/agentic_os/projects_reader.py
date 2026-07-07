@@ -77,9 +77,12 @@ def complete_next_action(brain_root: Path, project: str, index: int) -> str:
     Raises ValueError on unknown project, missing section,
     or out-of-range index — all caught by chat.py's
     existing per-command error handling."""
+    if project != Path(project).name:
+        raise ValueError(f"invalid project name {project!r}")
+
     path = brain_root / "projects" / f"{project}.md"
     if not path.exists():
-        raise ValueError(f"no project file {project!r}")
+        raise ValueError(f"no project file for {project!r}")
 
     text = path.read_text()
     lines = text.splitlines(keepends=True)
@@ -104,7 +107,14 @@ def complete_next_action(brain_root: Path, project: str, index: int) -> str:
     else:
         new_body = [f"1. {_PLACEHOLDER}\n"]
 
-    new_lines = lines[:start] + new_body + lines[end:]
+    trailing_blank_count = 0
+    i = end - 1
+    while i >= start and lines[i].strip() == "":
+        trailing_blank_count += 1
+        i -= 1
+    trailing_blanks = lines[end - trailing_blank_count : end] if trailing_blank_count else []
+
+    new_lines = lines[:start] + new_body + trailing_blanks + lines[end:]
     path.write_text("".join(new_lines))
 
     return removed_text
