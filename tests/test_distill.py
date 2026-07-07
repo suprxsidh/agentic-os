@@ -62,3 +62,30 @@ def test_every_failure_is_silent(tmp_path):
 def test_empty_summary_writes_nothing(tmp_path):
     distill_conversation(_FakeChain("   \n"), tmp_path, EXCHANGE, TODAY)
     assert not (tmp_path / "memories" / "chat_log.md").exists()
+
+
+def test_distill_filters_out_non_bullet_lines(tmp_path):
+    # the gateway sometimes ignores the system prompt and returns chatter
+    # instead of bullets; only lines matching distill's own contract should
+    # ever reach chat_log.md
+    chain = _FakeChain(
+        "Let me know what you'd like to do!\n"
+        "- moved standup to 14:00\n"
+        "To help you clarify, what calendar system are you using?\n"
+        "- cancelled dentist appointment"
+    )
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY)
+    text = (tmp_path / "memories" / "chat_log.md").read_text()
+    assert "- moved standup to 14:00" in text
+    assert "- cancelled dentist appointment" in text
+    assert "Let me know" not in text
+    assert "what calendar system" not in text
+
+
+def test_distill_writes_nothing_when_no_lines_are_bullets(tmp_path):
+    chain = _FakeChain(
+        "To help you move or create this event, could you clarify:\n"
+        "1. What calendar system are you using?"
+    )
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY)
+    assert not (tmp_path / "memories" / "chat_log.md").exists()
