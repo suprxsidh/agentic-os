@@ -32,6 +32,11 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 - **`_update_changes` proposal text shows raw datetime strings** — valid/readable, but could format like the executed-result messages do.
 - **Deprecated `requestAccessToEntityType_` still in the READ path** (`calendar_source.py`) — write path now uses modern `requestFullAccessToEventsWithCompletion_`; migrate reads to match (known ledger item since Phase 3).
 
+## Parked during live board testing (2026-07-07)
+
+- **No chat action edits project state files** — `actions.py`'s registry only covers `add_task`/`complete_task`/`save_fact`/calendar CRUD; nothing lets the panel chat mark a `~/brain/projects/<name>.md` "Next 3 actions" item done. User told the panel chat that a few blue-ocean items were finished; nothing changed on the board because there's no write path from chat into project files — not a regression, a missing capability. A `update_project`-style confirm-policy action (propose the diff to the project's Current-state/Next-3-actions sections, same confirm strip as calendar writes) would close this. Worth doing before relying on the chat for cross-project bookkeeping.
+- **Distillation silently produces nothing when it should** — `~/brain/memories/chat_log.md` doesn't exist despite live chat testing across sessions. Either the panel was never closed via the hotkey-toggle (only that path fires `_distill_`), or the gateway's known non-bullet-chatter quirk (see `agentic-os/CLAUDE.md`) makes every cheap-tier summary fail the bullet filter, so `distill.py` swallows it and writes nothing (best-effort by design, but currently indistinguishable from "never ran"). Add a debug-level breadcrumb (state dir, not chat_log.md itself) so a silent no-write is diagnosable instead of invisible.
+
 ## Parked during Phase 5 planning (2026-07-04)
 
 - **UI polish** — user wants the panel/menu-bar UI itself improved in some later phase (not Phase 5, which is scheduler/notifications/launchd only). No specifics given yet; revisit and ask what "improved" means when we get there.

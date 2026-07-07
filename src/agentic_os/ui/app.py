@@ -4,6 +4,8 @@ from __future__ import annotations
 from AppKit import (
     NSApplication,
     NSApplicationActivationPolicyAccessory,
+    NSImage,
+    NSImageRight,
     NSMenu,
     NSMenuItem,
     NSStatusBar,
@@ -23,7 +25,31 @@ class AppDelegate(NSObject):
         self.status = NSStatusBar.systemStatusBar().statusItemWithLength_(
             NSVariableStatusItemLength
         )
-        self.status.button().setTitle_("⊙")
+        # Plain unicode glyph titles (previously "⊙") render with uneven side
+        # bearing in the menu bar font, reading as a misplaced icon with an
+        # oversized gap next to neighboring items. A template SF Symbol image
+        # sizes/pads itself the same way system menu bar icons do — but at its
+        # default canvas size it's still wider than other menu bar icons
+        # (measured ~97px to the next item vs ~70px elsewhere), so pin it down
+        # to the standard 16x16pt menu bar glyph size.
+        icon = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+            "target", "agentic-os"
+        )
+        if icon is not None:
+            icon.setSize_((16.0, 16.0))
+            icon.setTemplate_(True)
+            button = self.status.button()
+            button.setImage_(icon)
+            # NSStatusItem has no "shift my icon N points" API — position is
+            # OS-managed. This is the standard workaround: an invisible
+            # spaces-only title placed before the image (imagePosition=Right)
+            # pads the button on the left, pushing the visible glyph right.
+            # ~10 spaces ≈ 0.8cm on a default-scaled Retina MacBook display;
+            # re-tune the space count if your display's scaling differs.
+            button.setImagePosition_(NSImageRight)
+            button.setTitle_(" " * 10)
+        else:
+            self.status.button().setTitle_("⊙")
         self.status.button().setTarget_(self)
         self.status.button().setAction_("togglePanel:")
 
