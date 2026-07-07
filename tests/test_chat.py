@@ -242,3 +242,16 @@ def test_execute_pending_surfaces_errors_without_raising(env, monkeypatch):
     )
     result = execute_pending(BrainStore(env), env, TODAY, pending)
     assert result == "error executing action: no matching event"
+
+
+def test_upcoming_events_reach_the_system_prompt(env):
+    from agentic_os.calendar_types import CalendarEvent
+
+    chain = _RecordingChain("hi")
+    upcoming = [
+        CalendarEvent("B1 smoke", datetime(2026, 7, 5, 15), datetime(2026, 7, 5, 16), "Personal"),
+    ]
+    handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY, upcoming=upcoming)
+    _, system, _ = chain.calls[0]
+    assert "Upcoming events" in system
+    assert "B1 smoke" in system

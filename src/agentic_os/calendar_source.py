@@ -28,12 +28,18 @@ def _request_access(store: EKEventStore, timeout: float) -> bool:
 
 
 def fetch_todays_events(today: date, timeout: float = 30.0) -> list[CalendarEvent]:
+    return fetch_events_range(today, days=1, timeout=timeout)
+
+
+def fetch_events_range(
+    start_date: date, days: int, timeout: float = 30.0
+) -> list[CalendarEvent]:
     store = EKEventStore.alloc().init()
     if not _request_access(store, timeout):
         raise CalendarAccessDenied()
 
-    start = datetime.combine(today, datetime.min.time())
-    end = start + timedelta(days=1)
+    start = datetime.combine(start_date, datetime.min.time())
+    end = start + timedelta(days=days)
     ns_start = NSDate.dateWithTimeIntervalSince1970_(start.timestamp())
     ns_end = NSDate.dateWithTimeIntervalSince1970_(end.timestamp())
 

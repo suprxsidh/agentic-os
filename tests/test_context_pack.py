@@ -63,3 +63,31 @@ def test_context_pack_strips_punctuation_before_length_check(tmp_path):
     (tmp_path / "notes.md").write_text("yes this is on my mind\n")
     pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="yes!")
     assert "Relevant notes" not in pack
+
+
+def test_context_pack_upcoming_events_section(tmp_path):
+    from datetime import datetime
+
+    from agentic_os.calendar_types import CalendarEvent
+
+    store = BrainStore(tmp_path)
+    upcoming = [
+        CalendarEvent("B1 smoke", datetime(2026, 7, 5, 15), datetime(2026, 7, 5, 16), "Personal"),
+        CalendarEvent("Standup", datetime(2026, 7, 6, 9, 30), datetime(2026, 7, 6, 10), "Work"),
+    ]
+    pack = build_context_pack(
+        store, tmp_path, events=[], today=TODAY, message="hello", upcoming=upcoming
+    )
+    assert "Upcoming events" in pack
+    assert "2026-07-05 Sun 15:00-16:00 B1 smoke (Personal)" in pack
+    assert "2026-07-06 Mon 09:30-10:00 Standup (Work)" in pack
+
+
+def test_context_pack_no_upcoming_section_when_absent(tmp_path):
+    store = BrainStore(tmp_path)
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="hello")
+    assert "Upcoming events" not in pack
+    pack2 = build_context_pack(
+        store, tmp_path, events=[], today=TODAY, message="hello", upcoming=[]
+    )
+    assert "Upcoming events" not in pack2

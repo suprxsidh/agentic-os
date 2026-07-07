@@ -229,6 +229,14 @@ class CapturePanel(NSObject):
         from ..providers.config import provider_chain_config
 
         events, _ = self._fetch_events()
+        # A week of events so "move X tomorrow / on Friday" can resolve —
+        # today's list alone made every non-today event invisible to the model.
+        try:
+            from ..calendar_source import fetch_events_range
+
+            upcoming = fetch_events_range(date.today(), days=8)
+        except Exception:
+            upcoming = None
         history = list(self.chat_history)
         gen = self._chat_gen
         try:
@@ -237,7 +245,7 @@ class CapturePanel(NSObject):
             store = BrainStore(brain_root())
             result = handle_chat_message(
                 store, brain_root(), chain, events, question, date.today(),
-                history=history,
+                history=history, upcoming=upcoming,
             )
             if gen != self._chat_gen:
                 return  # panel closed/reopened mid-flight — this reply belongs to a dead conversation

@@ -17,9 +17,17 @@ def build_context_pack(
     events: list[CalendarEvent],
     today: date,
     message: str,
+    upcoming: list[CalendarEvent] | None = None,
 ) -> str:
     plate = build_plate(store, brain_root, events, today)
     parts = [render_plate(plate, today)]
+
+    if upcoming:
+        lines = [
+            f"- {e.start:%Y-%m-%d %a %H:%M}-{e.end:%H:%M} {e.title} ({e.calendar_name})"
+            for e in sorted(upcoming, key=lambda e: e.start)
+        ]
+        parts.append("\nUpcoming events (editable by calendar actions):\n" + "\n".join(lines))
 
     keywords = {
         s for w in message.split() if len(s := w.strip(".,!?\"'").lower()) >= _MIN_KEYWORD_LEN

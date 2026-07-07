@@ -78,8 +78,9 @@ def handle_chat_message(
     message: str,
     today: date,
     history: list[ChatMessage] | None = None,
+    upcoming: list[CalendarEvent] | None = None,
 ) -> ChatResult:
-    context = build_context_pack(store, brain_root, events, today, message)
+    context = build_context_pack(store, brain_root, events, today, message, upcoming=upcoming)
     system = _SYSTEM_TEMPLATE.format(
         context=context, today=today.isoformat(), weekday=today.strftime("%A")
     )
