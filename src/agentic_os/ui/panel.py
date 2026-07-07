@@ -241,11 +241,6 @@ class CapturePanel(NSObject):
             )
             if gen != self._chat_gen:
                 return  # panel closed/reopened mid-flight — this reply belongs to a dead conversation
-            self.chat_history = history + [
-                ChatMessage(role="user", content=question),
-                ChatMessage(role="assistant", content=result.reply),
-            ]
-            self.pending_actions = result.pending
             text = result.reply
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
@@ -254,6 +249,18 @@ class CapturePanel(NSObject):
                 # render as a blank overlay bar — indistinguishable from "no
                 # answer at all"
                 text = "(model returned an empty reply — try rephrasing)"
+            # History stores the full rendered outcome, not just the prose:
+            # action results ("created: …") are how the model learns on the
+            # next turn that its command ran — a create-reply that was only an
+            # actions block would otherwise leave an empty assistant turn and
+            # the model re-creates instead of updating ("actually make it 4pm"
+            # bug, 2026-07-07). Also guarantees non-empty assistant content,
+            # which some providers reject outright.
+            self.chat_history = history + [
+                ChatMessage(role="user", content=question),
+                ChatMessage(role="assistant", content=text),
+            ]
+            self.pending_actions = result.pending
         except Exception as exc:  # provider/config failures surface; history preserved
             if gen != self._chat_gen:
                 return
