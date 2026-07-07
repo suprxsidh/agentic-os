@@ -53,3 +53,73 @@ def test_no_projects_dir_returns_empty(tmp_path):
 def test_project_with_no_next_actions_section_omitted(tmp_path):
     _write(tmp_path, "no-section", "# Title\n\nJust prose, no heading.\n")
     assert read_next_actions(tmp_path) == []
+
+
+def test_complete_removes_and_renumbers_middle_item(tmp_path):
+    from agentic_os.projects_reader import complete_next_action
+
+    _write(
+        tmp_path,
+        "agentic-os",
+        "# Agentic OS\n\n## Next 3 actions\n1. First\n2. Second\n3. Third\n",
+    )
+    removed = complete_next_action(tmp_path, "agentic-os", 2)
+    assert removed == "Second"
+    assert read_next_actions(tmp_path) == [("agentic-os", ["First", "Third"])]
+
+
+def test_complete_last_item_writes_placeholder(tmp_path):
+    from agentic_os.projects_reader import complete_next_action
+
+    _write(tmp_path, "solo", "## Next 3 actions\n1. Only thing\n")
+    removed = complete_next_action(tmp_path, "solo", 1)
+    assert removed == "Only thing"
+    assert read_next_actions(tmp_path) == []
+    text = (tmp_path / "projects" / "solo.md").read_text()
+    assert "1. (update from latest session)" in text
+
+
+def test_complete_unknown_project_raises_value_error(tmp_path):
+    import pytest
+
+    from agentic_os.projects_reader import complete_next_action
+
+    with pytest.raises(ValueError, match="no project file"):
+        complete_next_action(tmp_path, "does-not-exist", 1)
+
+
+def test_complete_index_out_of_range_raises_value_error(tmp_path):
+    import pytest
+
+    from agentic_os.projects_reader import complete_next_action
+
+    _write(tmp_path, "agentic-os", "## Next 3 actions\n1. Only one\n")
+    with pytest.raises(ValueError, match="out of range"):
+        complete_next_action(tmp_path, "agentic-os", 2)
+    with pytest.raises(ValueError, match="out of range"):
+        complete_next_action(tmp_path, "agentic-os", 0)
+
+
+def test_complete_no_section_raises_value_error(tmp_path):
+    import pytest
+
+    from agentic_os.projects_reader import complete_next_action
+
+    _write(tmp_path, "no-section", "# Title\n\nJust prose.\n")
+    with pytest.raises(ValueError, match="no '## Next 3 actions' section"):
+        complete_next_action(tmp_path, "no-section", 1)
+
+
+def test_complete_preserves_surrounding_sections(tmp_path):
+    from agentic_os.projects_reader import complete_next_action
+
+    _write(
+        tmp_path,
+        "kai-2",
+        "## Next 3 actions\n1. Absorb Spotify\n2. Ship UI\n\n"
+        "## Standing constraints\n1. Not a next action\n",
+    )
+    complete_next_action(tmp_path, "kai-2", 1)
+    text = (tmp_path / "projects" / "kai-2.md").read_text()
+    assert "## Standing constraints\n1. Not a next action" in text
+    assert read_next_actions(tmp_path) == [("kai-2", ["Ship UI"])]
