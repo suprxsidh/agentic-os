@@ -159,5 +159,5 @@ forced, log `/tmp/agentd-smoke.log`, branch kai-phase0-phase1 @ 432a256.
       (clear:both under flex body; now grid row spanning full width);
       (2) brief markdown displayed literally (now escaped-then-emphasized, `- `→`•`).
       Fix verified 257/257 tests + rendered-HTML screenshot with today's real brief.
-- [ ] Urgent banner *delivery* unconfirmed (dedup state proves the send call fired; user
-      doesn't remember the banner) — direct send_notification test sent, awaiting user.
+- [x] Urgent banner delivery CONFIRMED — direct send_notification test banner seen by
+      user 2026-07-12 evening. Task 10 smoke complete.
