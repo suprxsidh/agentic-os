@@ -71,7 +71,8 @@ def sync_open_loops(brain_root: Path, items: list[tuple[str, str]]) -> None:
 
 def mute_loop(brain_root: Path, fragment: str) -> str:
     loops = read_loops(brain_root)
-    matches = [l for l in loops if l.status == "open" and fragment.lower() in l.text.lower()]
+    frag = fragment.lower()
+    matches = [l for l in loops if l.status == "open" and (frag in l.key.lower() or frag in l.text.lower())]
     if len(matches) != 1:
         raise ValueError(
             f"mute_loop expected 1 open loop matching {fragment!r}"

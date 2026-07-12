@@ -43,6 +43,12 @@ def test_mute_by_fragment(tmp_path):
     assert read_loops(tmp_path)[0].status == "muted"
 
 
+def test_mute_by_key_only(tmp_path):
+    write_loops(tmp_path, [Loop("creds-rotation", "rotate creds")])
+    assert mute_loop(tmp_path, "creds-rotation") == "rotate creds"
+    assert read_loops(tmp_path)[0].status == "muted"
+
+
 def test_mute_ambiguous_or_missing_raises(tmp_path):
     write_loops(tmp_path, [Loop("a", "vyoma api"), Loop("b", "vyoma docs")])
     with pytest.raises(ValueError):
