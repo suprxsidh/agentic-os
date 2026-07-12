@@ -57,13 +57,9 @@ def _scan_tasks(store, brain_root: Path, today: date) -> list[Finding]:
     plate = build_plate(store, brain_root, [], today)
     findings = []
     for _cat, _idx, task in plate.overdue:
-        score = (today - task.due).days + 1
+        days = (today - task.due).days
         findings.append(
-            Finding(
-                f"task-{_slug(task.text)}",
-                f"{task.text} is {(today - task.due).days} days overdue",
-                float(score),
-            )
+            Finding(f"task-{_slug(task.text)}", f"overdue {days}d: {task.text}", float(days + 1))
         )
     return findings
 
@@ -72,15 +68,14 @@ def _scan_sentinels(now: datetime) -> list[Finding]:
     findings = []
 
     # Work-key death sentinel
-    days_until_death = (WORK_KEY_DEATH - now.date()).days
-    if days_until_death >= 0:
-        urgent = days_until_death <= 7
+    days_left = (WORK_KEY_DEATH - now.date()).days
+    if days_left >= 0:
         findings.append(
             Finding(
                 "work-key-death",
-                f"work key expires {WORK_KEY_DEATH.isoformat()} ({days_until_death} days)",
-                float(days_until_death),
-                urgent=urgent,
+                f"work Anthropic key dies in {days_left} days (2026-07-31) — provider swap must be live",
+                score=float(max(1, 31 - days_left) * 2),
+                urgent=days_left <= 7,
             )
         )
 
