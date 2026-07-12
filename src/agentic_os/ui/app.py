@@ -44,10 +44,12 @@ class AppDelegate(NSObject):
             # OS-managed. This is the standard workaround: an invisible
             # spaces-only title placed before the image (imagePosition=Right)
             # pads the button on the left, pushing the visible glyph right.
-            # ~10 spaces ≈ 0.8cm on a default-scaled Retina MacBook display;
-            # re-tune the space count if your display's scaling differs.
+            # Also widens the button's own clickable frame on the left, so
+            # keep this as small as looks right — went 10 -> 5 -> 3 spaces
+            # as the left side kept extending too far. Re-tune further if
+            # it's still off.
             button.setImagePosition_(NSImageRight)
-            button.setTitle_(" " * 10)
+            button.setTitle_(" " * 3)
         else:
             self.status.button().setTitle_("⊙")
         self.status.button().setTarget_(self)
