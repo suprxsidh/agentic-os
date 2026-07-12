@@ -154,5 +154,10 @@ forced, log `/tmp/agentd-smoke.log`, branch kai-phase0-phase1 @ 432a256.
       next tick (15:54) sent notification, dedup key `event-kai-urgent-path-smoke: 2026-07-12`
       written to kai_state.json. No-repeat verified on following tick via per-day dedup state.
 - [x] **RAM gate: RSS 88624KB (~86MB) at 15:52, ~31 min after launch — PASS (<100MB).**
-- [ ] Panel render check (⌥Space): board timeline/tasks/overlay/refresh + "Kai says" strip
-      (now real brief content) — owed by Suprasidh.
+- [x] Panel render check (⌥Space): PASS with 2 findings, both fixed in 260515f —
+      (1) `#kai` strip rendered as a third flex column crushing the board
+      (clear:both under flex body; now grid row spanning full width);
+      (2) brief markdown displayed literally (now escaped-then-emphasized, `- `→`•`).
+      Fix verified 257/257 tests + rendered-HTML screenshot with today's real brief.
+- [ ] Urgent banner *delivery* unconfirmed (dedup state proves the send call fired; user
+      doesn't remember the banner) — direct send_notification test sent, awaiting user.
