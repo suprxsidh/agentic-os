@@ -73,6 +73,7 @@ class KaiScheduler(NSObject):
             except Exception as exc:
                 print(f"kai: calendar fetch failed, ticking without events: {exc}")
                 events = []
+            config.load_env()
             heartbeat.run_tick(
                 now,
                 store=BrainStore(config.brain_root()),
