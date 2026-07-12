@@ -44,3 +44,42 @@ class DigestScheduler(NSObject):
             print(f"digest error: {exc}")
         finally:
             digest.save_last_fired(state_dir, today)
+
+
+KAI_CHECK_INTERVAL_SECONDS = 60.0
+
+
+class KaiScheduler(NSObject):
+    def start(self) -> None:
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            KAI_CHECK_INTERVAL_SECONDS, self, "checkKai:", None, True
+        )
+
+    def checkKai_(self, timer) -> None:
+        threading.Thread(target=self._maybe_tick, daemon=True).start()
+
+    def _maybe_tick(self) -> None:
+        from .. import heartbeat
+        from ..providers.chain import ProviderChain
+        from ..providers.config import provider_chain_config
+
+        now = datetime.now()
+        state_dir = config.state_dir()
+        if not heartbeat.should_tick(now, heartbeat.load_state(state_dir)):
+            return
+        try:
+            try:
+                events = fetch_todays_events(now.date())
+            except Exception as exc:
+                print(f"kai: calendar fetch failed, ticking without events: {exc}")
+                events = []
+            heartbeat.run_tick(
+                now,
+                store=BrainStore(config.brain_root()),
+                brain_root=config.brain_root(),
+                state_dir=state_dir,
+                chain=ProviderChain(provider_chain_config()),
+                events=events,
+            )
+        except Exception as exc:  # heartbeat failures are logged, never fatal to agentd
+            print(f"kai tick error: {exc}")
