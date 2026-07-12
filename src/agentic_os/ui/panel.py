@@ -280,14 +280,14 @@ class CapturePanel(NSObject):
         try:
             from datetime import date
 
-            from ..config import brain_root, load_env
+            from ..config import brain_root, load_env, state_dir
             from ..distill import distill_conversation
             from ..providers.chain import ProviderChain
             from ..providers.config import provider_chain_config
 
             load_env()
             chain = ProviderChain(provider_chain_config())
-            distill_conversation(chain, brain_root(), history, date.today())
+            distill_conversation(chain, brain_root(), history, date.today(), state_dir())
         except Exception:
             pass
 
