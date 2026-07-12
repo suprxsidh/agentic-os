@@ -13,6 +13,7 @@ from .calendar_write import CalendarWriteDenied
 from .config import state_dir
 from .context_pack import build_context_pack
 from .gitops import maybe_commit
+from .persona import DEFAULT_PERSONA, load_persona
 from .providers import ChatMessage
 from .providers.chain import ProviderChain
 
@@ -41,7 +42,7 @@ _ACCESS_MSG = (
     "System Settings → Privacy & Security"
 )
 
-_SYSTEM_TEMPLATE = """You are Suprasidh's personal assistant, chatting inside his always-on \
+_SYSTEM_TEMPLATE = """{persona} You are chatting inside Suprasidh's always-on \
 menu-bar app. Answer using the context below. Keep replies short. \
 Today is {today} ({weekday}); all times are local.
 
@@ -104,7 +105,10 @@ def handle_chat_message(
 ) -> ChatResult:
     context = build_context_pack(store, brain_root, events, today, message, upcoming=upcoming)
     system = _SYSTEM_TEMPLATE.format(
-        context=context, today=today.isoformat(), weekday=today.strftime("%A")
+        persona=load_persona(brain_root) or DEFAULT_PERSONA,
+        context=context,
+        today=today.isoformat(),
+        weekday=today.strftime("%A"),
     )
     messages = list(history or []) + [ChatMessage(role="user", content=message)]
     reply = chain.complete("smart", system, messages)

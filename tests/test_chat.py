@@ -140,6 +140,22 @@ def test_system_prompt_states_today(env):
     assert "2026-07-04" in system
 
 
+def test_persona_file_reaches_system_prompt(tmp_path, monkeypatch):
+    brain = tmp_path / "brain"
+    (brain / "kai").mkdir(parents=True)
+    (brain / "kai" / "persona.md").write_text("You are my custom persona.")
+    subprocess.run(["git", "init", "-q", str(brain)], check=True)
+    subprocess.run(["git", "-C", str(brain), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(brain), "config", "user.name", "t"], check=True)
+    monkeypatch.setenv("AGENTIC_BRAIN", str(brain))
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+    (tmp_path / "state").mkdir()
+    chain = _RecordingChain("hi")
+    handle_chat_message(BrainStore(brain), brain, chain, [], "hello", TODAY)
+    _, system, _ = chain.calls[0]
+    assert "You are my custom persona." in system
+
+
 def test_no_history_still_works(env):
     chain = _RecordingChain("hi")
     result = handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
