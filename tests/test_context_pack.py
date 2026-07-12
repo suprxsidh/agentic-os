@@ -107,3 +107,17 @@ def test_context_pack_lists_open_loops(tmp_path):
     assert "vyoma blocked" in pack
     assert "blue ocean" in pack
     assert "proj-done" not in pack
+
+
+def test_context_pack_excludes_muted_loops_from_grep(tmp_path):
+    from agentic_os.loops import Loop, write_loops
+
+    write_loops(tmp_path, [
+        Loop("proj-vyoma", "vyoma blocked on api schema details", "muted"),
+    ])
+    store = BrainStore(tmp_path)
+    # Message contains keyword from the muted loop
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="vyoma")
+    # Muted loop's text must not appear in "Relevant notes" section via grep
+    # (kai/loops.md must be excluded from _grep_brain)
+    assert "vyoma blocked on api schema details" not in pack

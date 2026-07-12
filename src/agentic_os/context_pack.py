@@ -52,6 +52,8 @@ def _grep_brain(brain_root: Path, keywords: set[str]) -> str:
     for path in sorted(brain_root.rglob("*.md")):
         if ".git" in path.parts:
             continue
+        if path.relative_to(brain_root) == Path("kai") / "loops.md":
+            continue
         try:
             text = path.read_text(errors="replace")
         except OSError:
