@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import uuid
 from datetime import date
 
 from .brain import BrainStore
@@ -63,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     p_chat = sub.add_parser("chat", help="chat with your assistant")
     p_chat.add_argument("message", nargs="+")
 
+    sub.add_parser("canary", help="check configured provider health")
+
     args = ap.parse_args(argv)
     store = BrainStore(brain_root())
 
@@ -119,6 +122,22 @@ def main(argv: list[str] | None = None) -> int:
         print(result.reply)
         for action in result.actions_taken:
             print(f"  -> {action}")
+    elif args.cmd == "canary":
+        from .canary import run_canary
+        from .providers.chain import _ADAPTERS
+        from .providers.config import provider_chain_config
+
+        load_env()
+        configs = provider_chain_config()
+        if not configs:
+            print("no providers configured — set at least one API key in .env")
+            return 1
+        adapters = {c.name: _ADAPTERS[c.name](c) for c in configs}
+        results = run_canary(adapters, nonce=uuid.uuid4().hex[:12])
+        for r in results:
+            status = "PASS" if r.passed else f"FAIL ({r.detail})"
+            print(f"{r.provider:14s} {r.check:11s} {status}")
+        return 0 if all(r.passed for r in results) else 1
     return 0
 
 
