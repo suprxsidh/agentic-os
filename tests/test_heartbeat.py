@@ -20,6 +20,16 @@ def test_brief_window_default_and_override(monkeypatch):
     assert in_brief_window(NOON)
 
 
+def test_brief_window_falls_back_to_default_on_malformed_env(monkeypatch):
+    monkeypatch.setenv("KAI_BRIEF_WINDOW", "garbage")
+    assert in_brief_window(EVENING)
+    assert not in_brief_window(NOON)
+
+
+def test_should_tick_treats_corrupt_last_tick_as_no_last_tick():
+    assert should_tick(NOON, {"last_tick": "not-a-date"})
+
+
 def test_state_roundtrip(tmp_path):
     save_state(tmp_path, {"last_brief": "2026-07-12"})
     assert load_state(tmp_path)["last_brief"] == "2026-07-12"

@@ -36,7 +36,11 @@ def should_tick(now: datetime, state: dict) -> bool:
     last = state.get("last_tick")
     if not last:
         return True
-    return now - datetime.fromisoformat(last) >= timedelta(minutes=TICK_MINUTES)
+    try:
+        last_dt = datetime.fromisoformat(last)
+    except (ValueError, TypeError):
+        return True
+    return now - last_dt >= timedelta(minutes=TICK_MINUTES)
 
 
 def _parse_hhmm(value: str) -> time:
@@ -47,7 +51,12 @@ def _parse_hhmm(value: str) -> time:
 def in_brief_window(now: datetime) -> bool:
     raw = os.environ.get("KAI_BRIEF_WINDOW", _DEFAULT_WINDOW)
     start_s, _, end_s = raw.partition("-")
-    return _parse_hhmm(start_s) <= now.time() <= _parse_hhmm(end_s)
+    try:
+        start, end = _parse_hhmm(start_s), _parse_hhmm(end_s)
+    except (ValueError, AttributeError):
+        start_s, _, end_s = _DEFAULT_WINDOW.partition("-")
+        start, end = _parse_hhmm(start_s), _parse_hhmm(end_s)
+    return start <= now.time() <= end
 
 
 def run_tick(now: datetime, store, brain_root: Path, state_dir: Path, chain, events=()) -> None:
