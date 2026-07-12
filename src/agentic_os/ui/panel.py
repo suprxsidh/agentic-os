@@ -186,9 +186,21 @@ class CapturePanel(NSObject):
                 store, brain_root(), events, date.today(),
                 calendar_error=calendar_error,
             )
+            kai_brief = None
+            try:
+                import json as json_mod
+
+                from ..config import state_dir
+
+                payload = json_mod.loads((state_dir() / "latest_brief.json").read_text())
+                if payload.get("date") == date.today().isoformat():
+                    kai_brief = payload.get("text")
+            except (OSError, ValueError):
+                pass
             html = render_board(
                 model, date.today(), overlay=overlay,
                 pending=[(p.id, p.description) for p in self.pending_actions],
+                kai_brief=kai_brief,
             )
         except Exception as exc:  # board failures surface in the panel, not a crash
             import html as html_mod

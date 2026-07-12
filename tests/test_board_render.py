@@ -11,6 +11,18 @@ def _dt(h, m=0):
     return datetime(2026, 7, 6, h, m)
 
 
+def _empty_model():
+    return BoardModel(
+        timeline=[],
+        span_start=_dt(8),
+        span_end=_dt(20),
+        calendar_error=False,
+        overdue=[],
+        due_today=[],
+        project_actions=[],
+    )
+
+
 def _model(**overrides):
     base = dict(
         timeline=[
@@ -118,3 +130,14 @@ def test_pending_without_overlay_text_still_shows_strip():
 def test_no_overlay_and_no_pending_renders_no_strip():
     html = render_board(_model(), TODAY, overlay=None, pending=None)
     assert 'id="overlay"' not in html
+
+
+def test_kai_strip_rendered_and_escaped():
+    html = render_board(_empty_model(), date(2026, 7, 12), kai_brief="- open <vyoma> tonight")
+    assert 'id="kai"' in html
+    assert "&lt;vyoma&gt;" in html
+
+
+def test_no_strip_without_brief():
+    html = render_board(_empty_model(), date(2026, 7, 12))
+    assert 'id="kai"' not in html

@@ -45,6 +45,9 @@ h2:first-child { margin-top: 0; }
 .pending button { border: 1px solid #4a90d9; background: #4a90d9; color: white;
   border-radius: 6px; padding: 2px 12px; font-size: 12px; cursor: pointer; }
 .pending button:disabled { opacity: .5; cursor: default; }
+#kai { clear: both; margin: 8px; padding: 8px 10px; border-radius: 8px;
+       background: rgba(120, 90, 200, 0.12); font-size: 12px; }
+#kai .kai-label { font-weight: 600; margin-right: 6px; }
 """
 
 _JS = """
@@ -143,6 +146,7 @@ def render_board(
     today: date,
     overlay: str | None = None,
     pending: list[tuple[int, str]] | None = None,
+    kai_brief: str | None = None,
 ) -> str:
     pending = pending or []
     overlay_html = ""
@@ -152,11 +156,18 @@ def render_board(
             f'<div id="overlay">{body}{_render_pending(pending)}'
             '<button class="close" onclick="dismissOverlay()">&times;</button></div>'
         )
+
+    kai_html = ""
+    if kai_brief:
+        lines = "".join(f"<div>{_esc(line)}</div>" for line in kai_brief.splitlines())
+        kai_html = f'<div id="kai"><span class="kai-label">Kai says</span>{lines}</div>'
+
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><style>{_CSS}</style>
 <script>{_JS}</script></head>
 <body>
 <div id="schedule" class="col">{_render_timeline(model)}</div>
 <div id="tasks" class="col">{_render_tasks(model)}</div>
+{kai_html}
 {overlay_html}
 </body></html>"""
