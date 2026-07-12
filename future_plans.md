@@ -34,15 +34,34 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 
 ## Parked during live board testing (2026-07-07)
 
-- **No chat action edits project state files** — `actions.py`'s registry only covers `add_task`/`complete_task`/`save_fact`/calendar CRUD; nothing lets the panel chat mark a `~/brain/projects/<name>.md` "Next 3 actions" item done. User told the panel chat that a few blue-ocean items were finished; nothing changed on the board because there's no write path from chat into project files — not a regression, a missing capability. A `update_project`-style confirm-policy action (propose the diff to the project's Current-state/Next-3-actions sections, same confirm strip as calendar writes) would close this. Worth doing before relying on the chat for cross-project bookkeeping.
-- **Distillation silently produces nothing when it should** — `~/brain/memories/chat_log.md` doesn't exist despite live chat testing across sessions. Either the panel was never closed via the hotkey-toggle (only that path fires `_distill_`), or the gateway's known non-bullet-chatter quirk (see `agentic-os/CLAUDE.md`) makes every cheap-tier summary fail the bullet filter, so `distill.py` swallows it and writes nothing (best-effort by design, but currently indistinguishable from "never ran"). Add a debug-level breadcrumb (state dir, not chat_log.md itself) so a silent no-write is diagnosable instead of invisible.
+**Both items below are now resolved — kept here as a dated record, not open work.**
+
+- ~~No chat action edits project state files~~ — closed 2026-07-07 evening via `complete_project_action` (registered in `actions.py`, wired into `chat.py`'s system prompt, `maybe_commit` widened to cover `projects/`; commits `e2e8390`, `0bad202`, `6751704`). Executes immediately (like `save_fact`/`add_task`) rather than through a confirm strip — no confirm-policy variant was needed in practice.
+- ~~Distillation silently produces nothing when it should~~ — closed 2026-07-07 via a `distill_status.json` breadcrumb in `state_dir()` recording every outcome (`written`/`no_exchange`/`empty`/`no_bullets`/`error: ...`), so a silent no-write is now diagnosable instead of indistinguishable from "never ran."
 
 ## Parked during Phase 5 planning (2026-07-04)
 
 - **UI polish** — user wants the panel/menu-bar UI itself improved in some later phase (not Phase 5, which is scheduler/notifications/launchd only). No specifics given yet; revisit and ask what "improved" means when we get there.
 - **Auto-scheduling layer** — user wants an intelligent layer that actively slots open tasks into the calendar/day for them, not just the passive Phase 5 digest (which only reports state, doesn't decide anything). Likely builds on the already-parked "free-slot nudge" idea above, but goes further — deciding *which* task goes in *which* slot, not just nudging that a slot exists. Needs its own brainstorming pass: does it write calendar events (currently v1 is read-only EventKit, also parked above), just suggest via notification, or something else? Probably an LLM-backed decision (uses the chat/provider-chain infra from Phase 4) rather than pure rules like the free-slot nudge.
 
+## Parked during B2 pause (2026-07-08)
+
+- **Futuristic visualization** — user wants some kind of forward-looking visual treatment, no specifics given yet. Likely related to the existing "UI polish" idea above and/or the Board UI (WKWebView timeline). Revisit and ask what "futuristic" means concretely (visual style? new view, e.g. 3D/timeline-graph? animation?) before brainstorming.
+- **B2 auto-scheduling** — design paused mid-flow at user's request, not rejected. Section 1 (data flow) is drafted and grounded against real code — see `BUILD_PLAN.md` item 12 for the current state to resume from.
+
 ## Explicitly rejected (don't revisit without new evidence)
 
 - Electron/Tauri shell, local LLM (Ollama), vector DB — all blow or threaten the RAM budget for zero v1 benefit.
 - Per-mutation git commits — floods brain history; debounced commits instead.
+
+## Kai ability ideas (2026-07-12, mid-Phase-1 ideation — user asked "what other useful abilities")
+
+Already staged by the spec (no new decisions needed): Phase 2 journal writing; Phase 3 dispatches (visible iTerm executor); Phase 5 = B2 auto-scheduling (decisions locked).
+
+New, cheap, ambient-ethos (candidate noticer sentinels, brainstorm after Task 10):
+- Masters watcher: sentinel over ~/Masters 27/ + @masters-tagged tasks -> deadlines in briefs/urgent pings. User asked for this explicitly 2026-07-12 ("she shd look at masters n stuff").
+- Stale-project resurrection: sentinel for project file untouched N days -> un-forgets Vyoma/boardom (kai-vision line made real).
+- Morning brief: second window on the same brief pipeline ("here is your day").
+
+Bigger, needs real brainstorm: inbox/calendar triage in brief (needs Gmail path in daemon, heavy); evidence-based arguing in chat (persona + context-pack work, do after Phase 2 journal exists).
+- Brief cache-poisoning workaround idea (2026-07-12 smoke finding): gateway quirk #2 replays a bad first cheap-tier answer for the identical brief prompt all day (confirmed live: 2x no_bullets on same text, nonce-d probe got 3/3 bullets). Possible fix: cache-busting nonce/timestamp line in brief prompt. NOT coded — resolves anyway via Task 2 provider swap; decide only if swap slips.

@@ -137,3 +137,22 @@ full-access TCC prompt — grant it.
 - [ ] Revoke Full Calendar Access in System Settings → `?create another test event
       tomorrow` → overlay shows the System Settings message; board still renders.
 - [ ] RSS after this session: `ps -o rss= -p <pid>` still well under 200MB.
+
+## Kai Phase 1 heartbeat smoke test
+
+Setup (2026-07-12): `uv run --extra ui agentd` (PID 9579), `KAI_BRIEF_WINDOW=00:00-23:59`
+forced, log `/tmp/agentd-smoke.log`, branch kai-phase0-phase1 @ 432a256.
+
+- [x] Heartbeat tick live — fresh `last_tick` advancing on 30-min cadence.
+- [x] Corrupt `last_tick` self-repair proven live (garbage written, re-tick + rewrite <60s).
+- [x] `uv run agentic canary` 2/2 PASS.
+- [x] Noticer/loops roster real — 15 findings in `~/brain/kai/loops.md` incl. work-key sentinel.
+- [x] Ambient brief ran inside forced window (15:54 tick): real `latest_brief.json` written
+      (`last_brief: 2026-07-12`), bullet gate passed. (Earlier same-day no_bullets runs were
+      gateway cache poisoning, not app behavior — see project CLAUDE.md.)
+- [x] Urgent path: Calendar.app event created ~1h out ("Kai urgent-path smoke" 16:45) →
+      next tick (15:54) sent notification, dedup key `event-kai-urgent-path-smoke: 2026-07-12`
+      written to kai_state.json. No-repeat verified on following tick via per-day dedup state.
+- [x] **RAM gate: RSS 88624KB (~86MB) at 15:52, ~31 min after launch — PASS (<100MB).**
+- [ ] Panel render check (⌥Space): board timeline/tasks/overlay/refresh + "Kai says" strip
+      (now real brief content) — owed by Suprasidh.
