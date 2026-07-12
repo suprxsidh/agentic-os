@@ -141,3 +141,37 @@ def test_kai_strip_rendered_and_escaped():
 def test_no_strip_without_brief():
     html = render_board(_empty_model(), date(2026, 7, 12))
     assert 'id="kai"' not in html
+
+
+def test_kai_brief_inline_markdown_rendered():
+    html = render_board(
+        _empty_model(), date(2026, 7, 12),
+        kai_brief="- **key dies** in *19* days",
+    )
+    assert "<strong>key dies</strong>" in html
+    assert "<em>19</em>" in html
+    assert "**" not in html
+
+
+def test_kai_brief_markdown_does_not_bypass_escaping():
+    html = render_board(
+        _empty_model(), date(2026, 7, 12),
+        kai_brief="**<b>bold</b>**",
+    )
+    assert "<strong>&lt;b&gt;bold&lt;/b&gt;</strong>" in html
+    assert "<b>" not in html
+
+
+def test_kai_brief_leading_dash_becomes_bullet():
+    html = render_board(
+        _empty_model(), date(2026, 7, 12),
+        kai_brief="- first thing\n- second - with dash",
+    )
+    assert "<div>• first thing</div>" in html
+    assert "<div>• second - with dash</div>" in html
+
+
+def test_kai_strip_spans_full_width_not_flex_column():
+    html = render_board(_empty_model(), date(2026, 7, 12), kai_brief="- x")
+    assert "grid-column: 1 / -1" in html
+    assert "clear: both" not in html

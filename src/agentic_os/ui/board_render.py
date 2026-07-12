@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_mod
+import re
 from datetime import date
 
 from ..board import BoardModel
@@ -13,12 +14,13 @@ _CSS = """
 * { box-sizing: border-box; }
 body {
   font: 13px/1.45 -apple-system, sans-serif;
-  margin: 0; display: flex; height: 100vh; overflow: hidden;
+  margin: 0; display: grid; height: 100vh; overflow: hidden;
+  grid-template-columns: 44% 56%; grid-template-rows: minmax(0, 1fr) auto;
   background: Canvas; color: CanvasText;
 }
-.col { padding: 10px 12px; overflow-y: auto; }
-#schedule { width: 44%; display: flex; flex-direction: column; }
-#tasks { width: 56%; border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+.col { padding: 10px 12px; overflow-y: auto; min-height: 0; }
+#schedule { display: flex; flex-direction: column; }
+#tasks { border-left: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
 .entry { border-radius: 8px; padding: 5px 9px; margin: 2px 0; min-height: 22px;
          display: flex; flex-direction: column; justify-content: center; }
 .event { background: color-mix(in srgb, #4a90d9 22%, Canvas);
@@ -45,7 +47,7 @@ h2:first-child { margin-top: 0; }
 .pending button { border: 1px solid #4a90d9; background: #4a90d9; color: white;
   border-radius: 6px; padding: 2px 12px; font-size: 12px; cursor: pointer; }
 .pending button:disabled { opacity: .5; cursor: default; }
-#kai { clear: both; margin: 8px; padding: 8px 10px; border-radius: 8px;
+#kai { grid-column: 1 / -1; margin: 8px; padding: 8px 10px; border-radius: 8px;
        background: rgba(120, 90, 200, 0.12); font-size: 12px; }
 #kai .kai-label { font-weight: 600; margin-right: 6px; }
 """
@@ -75,6 +77,20 @@ function confirmPending(el) {
 
 def _esc(text: str) -> str:
     return html_mod.escape(str(text))
+
+
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_EM_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
+
+
+def _brief_line(line: str) -> str:
+    # brief text arrives as markdown bullets; escape first, then restore
+    # inline emphasis so ** / * never display literally
+    escaped = _esc(line)
+    if escaped.startswith("- "):
+        escaped = "• " + escaped[2:]
+    escaped = _BOLD_RE.sub(r"<strong>\1</strong>", escaped)
+    return _EM_RE.sub(r"<em>\1</em>", escaped)
 
 
 def _minutes(entry) -> int:
@@ -159,7 +175,9 @@ def render_board(
 
     kai_html = ""
     if kai_brief:
-        lines = "".join(f"<div>{_esc(line)}</div>" for line in kai_brief.splitlines())
+        lines = "".join(
+            f"<div>{_brief_line(line)}</div>" for line in kai_brief.splitlines()
+        )
         kai_html = f'<div id="kai"><span class="kai-label">Kai says</span>{lines}</div>'
 
     return f"""<!doctype html>
