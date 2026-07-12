@@ -58,3 +58,18 @@ def test_error_check_records_provider_error():
     assert "boom" in echo.detail
     assert not plain.passed
     assert "boom" in plain.detail
+
+
+def test_all_pass_end_to_end():
+    results = run_canary({"a": EchoAdapter(), "b": EchoAdapter()}, nonce="KIWI555")
+    assert len(results) == 4  # 2 providers x 2 checks
+    assert all(r.passed for r in results)
+    # Verify provider/check pairing
+    pairs = {(r.provider, r.check) for r in results}
+    expected_pairs = {
+        ("a", "echo"),
+        ("a", "plain_text"),
+        ("b", "echo"),
+        ("b", "plain_text"),
+    }
+    assert pairs == expected_pairs
