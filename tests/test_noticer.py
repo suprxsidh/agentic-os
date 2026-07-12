@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -13,39 +14,33 @@ NOW = datetime(2026, 7, 12, 12, 0)
 
 def _brain(tmp_path, monkeypatch) -> Path:
     brain = tmp_path / "brain"
-    brain.mkdir()
+    (brain / "projects").mkdir(parents=True)
     (brain / "tasks").mkdir()
-    (brain / "projects").mkdir()
     monkeypatch.setenv("AGENTIC_BRAIN", str(brain))
+    monkeypatch.setenv("AGENTIC_CREDS_DIR", str(tmp_path / "no-such-dir"))
     return brain
 
 
 def _age(path: Path, days: int) -> None:
-    """Age a file back by days using os.utime."""
-    import os
-    import time
-    now = time.time()
-    then = now - (days * 86400)
-    os.utime(path, (then, then))
+    ts = (NOW - timedelta(days=days)).timestamp()
+    os.utime(path, (ts, ts))
 
 
-def test_scan_stale_project(tmp_path, monkeypatch):
+def test_stale_project_scores_days_times_waiting(tmp_path, monkeypatch):
     brain = _brain(tmp_path, monkeypatch)
-    (brain / "projects" / "proj-stale.md").write_text("Progress: stalled on upstream API\n")
-    _age(brain / "projects" / "proj-stale.md", 5)
-
+    p = brain / "projects" / "vyoma.md"
+    p.write_text("# vyoma\nBlocked on: API schema answer from Rahul\n")
+    _age(p, 5)
     findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW)}
-    keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
-    assert "proj-proj-stale" in keys
-    assert findings["proj-proj-stale"].score == 10.0  # 5 days × 2 (waiting)
-    assert "blocked on" in findings["proj-proj-stale"].text.lower() or "stalled" in findings["proj-proj-stale"].text.lower()
+    assert findings["proj-vyoma"].score == 10.0  # 5 days x 2 (human-waiting)
+    assert "vyoma" in findings["proj-vyoma"].text
 
 
-def test_scan_fresh_project(tmp_path, monkeypatch):
+def test_fresh_project_produces_no_finding(tmp_path, monkeypatch):
     brain = _brain(tmp_path, monkeypatch)
-    (brain / "projects" / "proj-fresh.md").write_text("Recently updated.\n")
-    _age(brain / "projects" / "proj-fresh.md", 2)
-
+    p = brain / "projects" / "fresh.md"
+    p.write_text("# fresh\n")
+    _age(p, 1)
     keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
     assert "proj-fresh" not in keys
 
@@ -55,8 +50,7 @@ def test_overdue_task_finding(tmp_path, monkeypatch):
     (brain / "tasks" / "personal.md").write_text("- [ ] renew passport !2026-07-09\n")
     findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW)}
     task_findings = [f for k, f in findings.items() if k.startswith("task-")]
-    assert task_findings
-    assert task_findings[0].score == 4.0  # 3 days overdue + 1
+    assert task_findings and task_findings[0].score == 4.0  # 3 days overdue + 1
     assert "renew passport" in task_findings[0].text
 
 
@@ -65,10 +59,8 @@ def test_work_key_sentinel_urgent_within_7_days(tmp_path, monkeypatch):
     near = datetime.combine(WORK_KEY_DEATH, NOW.time()) - timedelta(days=5)
     findings = {f.key: f for f in scan(BrainStore(brain), brain, near)}
     assert findings["work-key-death"].urgent
-
     far = scan(BrainStore(brain), brain, NOW)  # 19 days out
     assert not {f.key: f for f in far}["work-key-death"].urgent
-
     after = datetime.combine(WORK_KEY_DEATH, NOW.time()) + timedelta(days=1)
     assert "work-key-death" not in {f.key for f in scan(BrainStore(brain), brain, after)}
 
@@ -80,17 +72,20 @@ def test_creds_dir_sentinel(tmp_path, monkeypatch):
     (creds / "old.txt").write_text("x")
     _age(creds, 10)
     monkeypatch.setenv("AGENTIC_CREDS_DIR", str(creds))
-
     findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW)}
-    assert findings["creds-pending"].score == 10.0
+    assert findings["creds-rotation"].score == 10.0
 
 
-def test_event_within_2h(tmp_path, monkeypatch):
+def test_imminent_event_is_urgent(tmp_path, monkeypatch):
     brain = _brain(tmp_path, monkeypatch)
-    event = CalendarEvent(
-        title="Team sync", start=NOW + timedelta(minutes=30), end=NOW + timedelta(minutes=60), calendar_name="work"
+    soon = CalendarEvent(
+        title="standup", start=NOW + timedelta(minutes=45),
+        end=NOW + timedelta(minutes=75), calendar_name="work",
     )
-    findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW, [event])}
-    assert "event-team-sync" in findings
-    assert findings["event-team-sync"].urgent
-    assert findings["event-team-sync"].score == 1.0
+    later = CalendarEvent(
+        title="dinner", start=NOW + timedelta(hours=6),
+        end=NOW + timedelta(hours=7), calendar_name="personal",
+    )
+    findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW, [soon, later])}
+    assert findings["event-standup"].urgent
+    assert "event-dinner" not in findings

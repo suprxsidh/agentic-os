@@ -1,3 +1,10 @@
+"""The un-forgetter: pure-Python, zero-LLM scan producing scored Findings.
+Sources (spec §1.3): project-file staleness (mtime; human-waiting doubles),
+overdue tasks (via build_plate), hard sentinels (work-key death 2026-07-31,
+CREDS-PENDING-ROTATION age), imminent calendar events. dispatches.json is
+Phase 3. Writers (loops.md sync, notifications) live in heartbeat.py —
+scan() never mutates anything.
+"""
 from __future__ import annotations
 
 import os
@@ -10,7 +17,7 @@ from .plate import build_plate
 
 
 WORK_KEY_DEATH = date(2026, 7, 31)
-_WAITING_RE = re.compile(r"blocked on|waiting (?:on|for)|stalled", re.IGNORECASE)
+_WAITING_RE = re.compile(r"blocked on|waiting (?:on|for)", re.IGNORECASE)
 _STALE_DAYS_MIN = 3
 _EVENT_HORIZON = timedelta(hours=2)
 
@@ -37,10 +44,9 @@ def _scan_projects(brain_root: Path, today: date) -> list[Finding]:
         if days < _STALE_DAYS_MIN:
             continue
         text = p.read_text(errors="replace")
-        match = _WAITING_RE.search(text)
-        waiting = bool(match)
+        waiting = bool(_WAITING_RE.search(text))
         score = float(days) * (2.0 if waiting else 1.0)
-        suffix = f" ({match.group()})" if waiting and match else ""
+        suffix = " (someone is waiting on him)" if waiting else ""
         findings.append(
             Finding(f"proj-{p.stem}", f"{p.stem} untouched {days} days{suffix}", score)
         )
@@ -83,13 +89,12 @@ def _scan_sentinels(now: datetime) -> list[Finding]:
     if creds_dir_str:
         creds_dir = Path(creds_dir_str)
         if creds_dir.exists() and any(creds_dir.iterdir()):
-            age_seconds = datetime.now().timestamp() - creds_dir.stat().st_mtime
-            age_days = int(age_seconds / 86400)
+            age = (now.date() - date.fromtimestamp(creds_dir.stat().st_mtime)).days
             findings.append(
                 Finding(
-                    "creds-pending",
-                    f"CREDS-PENDING-ROTATION is {age_days} days old",
-                    float(age_days),
+                    "creds-rotation",
+                    f"CREDS-PENDING-ROTATION is {age} days old",
+                    float(age),
                 )
             )
 
