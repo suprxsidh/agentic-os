@@ -91,3 +91,19 @@ def test_context_pack_no_upcoming_section_when_absent(tmp_path):
         store, tmp_path, events=[], today=TODAY, message="hello", upcoming=[]
     )
     assert "Upcoming events" not in pack2
+
+
+def test_context_pack_lists_open_loops(tmp_path):
+    from agentic_os.loops import Loop, write_loops
+
+    write_loops(tmp_path, [
+        Loop("proj-vyoma", "vyoma blocked on API schema", "open"),
+        Loop("proj-blue-ocean", "blue ocean waiting for Q4", "open"),
+        Loop("proj-done", "this was done", "done"),
+    ])
+    store = BrainStore(tmp_path)
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="hello")
+    assert "Open loops" in pack
+    assert "vyoma blocked" in pack
+    assert "blue ocean" in pack
+    assert "proj-done" not in pack

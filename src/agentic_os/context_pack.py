@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .brain import BrainStore
 from .calendar_types import CalendarEvent
+from .loops import read_loops
 from .plate import build_plate, render_plate
 
 _MAX_GREP_HITS = 20
@@ -28,6 +29,13 @@ def build_context_pack(
             for e in sorted(upcoming, key=lambda e: e.start)
         ]
         parts.append("\nUpcoming events (editable by calendar actions):\n" + "\n".join(lines))
+
+    open_loops = [l for l in read_loops(brain_root) if l.status == "open"]
+    if open_loops:
+        parts.append(
+            "\nOpen loops (mute via mute_loop):\n"
+            + "\n".join(f"- {l.key}: {l.text}" for l in open_loops)
+        )
 
     keywords = {
         s for w in message.split() if len(s := w.strip(".,!?\"'").lower()) >= _MIN_KEYWORD_LEN

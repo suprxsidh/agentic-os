@@ -187,3 +187,13 @@ def test_complete_project_action_unknown_project_raises_value_error(env):
         run_action(_ctx(env), {
             "action": "complete_project_action", "project": "nope", "index": 1,
         })
+
+
+def test_mute_loop_action(env):
+    from agentic_os.loops import Loop, read_loops, write_loops
+
+    write_loops(env, [Loop("proj-vyoma", "vyoma blocked on API schema")])
+    ctx = _ctx(env)
+    result = run_action(ctx, {"action": "mute_loop", "key": "vyoma"})
+    assert "muted" in result and "vyoma" in result
+    assert read_loops(env)[0].status == "muted"

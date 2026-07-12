@@ -19,7 +19,7 @@ from .providers.chain import ProviderChain
 
 _ACTIONS_RE = re.compile(r"```actions\s*\n(.*?)\n```", re.DOTALL)
 
-_COMMIT_PATHS = ("tasks", "memories", "projects")
+_COMMIT_PATHS = ("tasks", "memories", "projects", "kai")
 
 
 def _existing_commit_paths(brain_root: Path) -> tuple[str, ...]:
@@ -60,6 +60,8 @@ project's Next 3 actions item done. "project" must be one of the project names s
 in context (from the Project next actions block); never invent one. "index" is the \
 1-based number shown for that project.
 - {{"action": "save_fact", "content": "the fact to remember"}}
+- {{"action": "mute_loop", "key": "words loop"}} — use when user says "drop it" / "stop reminding me" \
+about open loop shown in context; "key" words from loop's key or text, enough to match exactly one.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.

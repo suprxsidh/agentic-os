@@ -14,6 +14,7 @@ from typing import Callable, Literal
 from . import calendar_write
 from .brain import BrainStore
 from .capture import submit_capture
+from .loops import mute_loop
 from .projects_reader import complete_next_action
 
 
@@ -126,6 +127,11 @@ def _delete_event(ctx: ActionContext, cmd: dict) -> str:
     )
 
 
+def _mute_loop(ctx: ActionContext, cmd: dict) -> str:
+    text = mute_loop(ctx.brain_root, cmd["key"])
+    return f"muted: {text}"
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
@@ -134,6 +140,7 @@ ACTIONS: dict[str, ActionSpec] = {
     "create_event": ActionSpec("immediate", _create_event),
     "update_event": ActionSpec("confirm", _update_event, propose=_propose_update),
     "delete_event": ActionSpec("confirm", _delete_event, propose=_propose_delete),
+    "mute_loop": ActionSpec("immediate", _mute_loop),
 }
 
 
