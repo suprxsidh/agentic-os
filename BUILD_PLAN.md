@@ -39,6 +39,16 @@ NOT imported so grep retrieval stays clean; DB stays in ~/Kai 2.0 for the
 Phase 4 archive. Plan: `docs/superpowers/plans/2026-07-15-kai-phase2-memory.md`.
 Tests: 264/264. Branch `kai-phase2` merged to main locally (not pushed).
 
+**Live e2e check already run (2026-07-15):** distill driven against the real
+provider twice (reworded between runs) — gateway ate both (`no_bullets`, then
+`empty`, the two documented quirks); filter + breadcrumbs behaved exactly as
+designed, journal stayed clean. CONSEQUENCE: until the provider swap, most
+automated journal entries will be gateway-eaten — check
+`state_dir/distill_status.json` before suspecting code. Today's journal entry
+was hand-seeded (`~/brain/kai/journal/2026-07-15.md`) so the citation smoke
+works tomorrow. This upgrades the free-key paste from deadline-driven to
+functionally urgent: Kai's episodic memory barely works on the work key.
+
 **Live smoke (needs Suprasidh, ~20 min + a week of ambient):**
 - [ ] Persona voice session: chat with her, iterate persona.md wording until
       the JARVIS energy lands (address mixing, roast level).
