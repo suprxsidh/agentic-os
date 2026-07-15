@@ -1,24 +1,27 @@
 # src/agentic_os/distill.py
-"""End-of-conversation distillation into the brain's chat log.
+"""End-of-conversation distillation into Kai's episodic journal.
 
-Best-effort by design: any failure (no provider, network, quota, disk) is
-swallowed. Never called when no real exchange happened, so capture/board
-stay zero-LLM. The context pack's existing brain grep covers retrieval —
-there is no new read path. Every outcome (written/no_exchange/empty/
-no_bullets/error) is recorded to state_dir/distill_status.json so a silent
-no-write is diagnosable instead of indistinguishable from "never ran"."""
+Best-effort by design: any failure (no provider, network, quota, disk, git)
+is swallowed. Never called when no real exchange happened, so capture/board
+stay zero-LLM. Journal entries are what lets Kai cite him back ("you said on
+Tuesday…"): read by brief._journal_slice and context_pack's recent-journal
+section. Every outcome (written/no_exchange/empty/no_bullets/error) is
+recorded to state_dir/distill_status.json so a silent no-write is
+diagnosable instead of indistinguishable from "never ran"."""
 from __future__ import annotations
 
 import json
 from datetime import date
 from pathlib import Path
 
+from .gitops import maybe_commit
 from .providers import ChatMessage
 
 _SYSTEM = (
-    "Summarize this chat between Suprasidh and his assistant into 1-3 short "
-    "bullet lines: decisions made, tasks/events touched, open threads. Output "
-    "only the bullet lines, each starting with '- '."
+    "Distill this chat between Suprasidh and Kai into 1-4 short journal "
+    "bullet lines: what he said, decided, or committed to; tasks/events "
+    "touched; open threads. Past tense, refer to him as 'he'. Output only "
+    "the bullet lines, each starting with '- '."
 )
 
 
@@ -48,19 +51,23 @@ def distill_conversation(
             return
         # The gateway sometimes ignores _SYSTEM and returns generic assistant
         # chatter instead of bullets — keep only lines matching the contract
-        # we asked for, so junk never reaches (and later pollutes) chat_log.md.
+        # we asked for, so junk never reaches (and later pollutes) the journal.
         bullets = [line for line in raw.splitlines() if line.strip().startswith("- ")]
         if not bullets:
             _record_outcome(state_dir, today, "no_bullets")
             return
         summary = "\n".join(bullets)
-        path = brain_root / "memories" / "chat_log.md"
+        path = brain_root / "kai" / "journal" / f"{today.isoformat()}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing = path.read_text() if path.exists() else "# Chat log\n"
-        header = f"## {today.isoformat()}"
-        if header not in existing:
-            existing = existing.rstrip("\n") + f"\n\n{header}\n"
+        header = f"# {today.isoformat()} ({today:%A})"
+        existing = path.read_text() if path.exists() else f"{header}\n"
         path.write_text(existing.rstrip("\n") + "\n" + summary + "\n")
+        try:
+            maybe_commit(
+                brain_root, state_dir / "last_commit", "agentd: kai journal", paths=("kai",)
+            )
+        except Exception:
+            pass  # journal on disk is the deliverable; the commit is a bonus
         _record_outcome(state_dir, today, "written")
     except Exception as exc:
         _record_outcome(state_dir, today, f"error: {exc}")
