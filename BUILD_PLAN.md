@@ -25,6 +25,29 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
     - Voice input (the other feature the user picked, item #3 from the post-B1 options) is queued to be brainstormed after B2 — not started.
 13. 🟢 **KAI — Active Companion: design APPROVED 2026-07-12** (all 3 decisions ruled: anti-nag = roster rotation, no hard surface cap, "drop it" mutes — NOT surface-twice-then-park; dispatch v1 = visible iTerm terminals as specced; provider = keep existing work key for now, NO personal-key spend — Phase 0 is now free-provider fallback readiness (Gemini/NVIDIA NIM canary-tested, swap = PROVIDER_ORDER .env edit) with hard deadline before the key dies 2026-07-31). This is the umbrella vision that reframes everything post-v1: agentic-os becomes Kai's body (`kai-integration-vision` made concrete). Spec (approved, decisions folded in): `docs/superpowers/specs/2026-07-12-kai-active-design.md` — read it before doing ANY Kai work; do not re-derive or re-present the design. Spec self-review done 2026-07-12. **Implementation plan WRITTEN: `docs/superpowers/plans/2026-07-12-kai-phase0-phase1.md`** (10 tasks, TDD, Phase 0 = Tasks 1-2 canary + live swap proof, Phase 1 = Tasks 3-10 persona/loops/noticer/mute/brief/heartbeat/panel-strip/live-smoke). **Execution mode chosen: subagent-driven-development** (fresh subagent per task, review between tasks, ONE at a time per portfolio rule). Next concrete step: dispatch Task 1 (canary module + CLI). Task 10 bundles the never-run Board UI smoke checklist (item 9). Kai's Phase 5 = resuming B2 (item 12 above) unchanged; B2's locked decisions stand. Vision context (companion-first, "she argues and remembers", dreamer/executor split, secret glasses step-2 → mind must stay portable in ~/brain) is in the spec's Vision section and in Claude's auto-memory `kai-vision`.
 
+### Kai panel v2 — chat-default + aurora UI: ALL 7 TASKS DONE (2026-07-15, branch `kai-panel-v2` @ 4238c99), smoke round 1 PASSED — merge decision next
+
+Task 7 smoke run 2026-07-15 with Suprasidh: verdict "fine", continuous testing
+deliberately deferred to next phase's round (his call). RAM gate 117.9/117.8 MB
+PASS. 4 smoke findings fixed in-branch same session (col scroll ff7ed7d,
+Upcoming section + collapsible Projects 4d4e872, H1 display titles 0e346d7,
+octal-escape arrow glyph 4238c99); emojis added to all 22 brain project H1s.
+Suite 270/270. Full record: docs/RAM_GATE.md "Kai panel v2". distill still
+gateway-eaten (work-key quirk). NEXT: finishing-a-development-branch (merge/PR),
+then next-phase testing round.
+
+#### (superseded 2026-07-15 by the section above — original Task 1-6 record follows)
+Executed inline (executing-plans, user-chosen over SDD). Commits c623f8c, dce089d, 4e0332d, e0823bf, 9d4b1d0, 72762a0. Suite 262/262 green (board_render + its 20 tests deleted by design). PyObjC import check ok. Deviation from plan: `_dispatch` renamed `_dispatch_input` (NSObject has a private 0-arg `_dispatch` selector — BadPrototypeError at import); plan's shell test wanted double-quoted "ready"/"say" so the JS post() calls use double quotes. Browser-verified: shader renders, applyState populates all regions, Enter posts {action:say}. NEXT: Task 7 with Suprasidh — restart agentd on branch code, live checklist, RAM gate, then finishing-a-development-branch (merge decision).
+
+First live persona session ran (Phase 2 smoke, partial). Suprasidh's verbatim feedback: replies render raw markdown; persona "slightly overbearing n annoying"; never addressed by name; `?`-before-chat annoying — wants to text her directly. Then: **"can we have the fancy glowing interface triggered with opt+space" = v5-r3 verdict CLOSED, aurora ships as the real panel** (mockup: `.superpowers/brainstorm/25377-1783851094/content/aurora-panel-v5-full.html`).
+
+- Spec (approved + committed `3072676`): `docs/superpowers/specs/2026-07-15-kai-chat-default-aurora-panel-design.md`
+- Plan (committed `39f7b5b`, 7 tasks, full code): `docs/superpowers/plans/2026-07-15-kai-chat-default-aurora-panel.md` — (1) `looks_like_capture` (2) `route_input` chat-default (3) shared md renderer (4) DEFAULT_PERSONA tone (5) `aurora_render.py` shell+state (6) panel rewire: shell loads ONCE, data via `applyState()` JSON so shader never restarts (7) live smoke + RAM gate (needs Suprasidh).
+- **`~/brain/kai/persona.md` tone-down ALREADY LANDED** (warm-first, wit rationed, opinions only deadlines/money/sleep, name-address every other reply). Loaded fresh per chat message — live now. DEFAULT_PERSONA (code fallback) is plan Task 4, NOT yet done.
+- NOTHING from the plan implemented yet. Awaiting: SDD (~1.8M tokens at measured 300k/task) vs inline executing-plans (~200-400k, recommended). Ask, don't assume.
+- Root cause of raw markdown: chat replies go through overlay path (`board_render.py:170`, `_esc` only); `#kai` brief strip already had escape-then-emphasize. Fixed properly in plan Tasks 3/5/6.
+- Key design locks: capture needs explicit grammar (`!date`/`@client`/`#tag` — bare "tomorrow" must NOT capture); `?`-prefix kept as backcompat; greeting-on-open = today's brief text, deliberately NOT an LLM call; nudge lines replaced with calm generic ones; board_render.py gets DELETED in Task 6.
+
 ### Kai Phase 2 — She Remembers: BUILT (2026-07-15), awaiting live smoke
 
 Distill now writes `~/brain/kai/journal/YYYY-MM-DD.md` (episodic, weekday

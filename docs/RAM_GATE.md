@@ -161,3 +161,26 @@ forced, log `/tmp/agentd-smoke.log`, branch kai-phase0-phase1 @ 432a256.
       Fix verified 257/257 tests + rendered-HTML screenshot with today's real brief.
 - [x] Urgent banner delivery CONFIRMED — direct send_notification test banner seen by
       user 2026-07-12 evening. Task 10 smoke complete.
+
+## Kai panel v2 smoke (chat-default + aurora)
+
+Setup (2026-07-15): branch kai-panel-v2 @ 4238c99, agentd restarted per fix
+round (final PID 67535), log /tmp/agentd.log. Suite 270/270 at time of smoke.
+
+- [x] Live checklist (10 items: panel/shader, chat + markdown, `!date` instant
+      capture, un-markered add via Kai, calendar confirm button + `yes`, task
+      checkbox, 40s idle nudge, close/reopen fresh, name-address/tone):
+      run by Suprasidh, verdict "fine" — items not individually recorded;
+      continuous testing deliberately deferred to next phase's round.
+- [x] Smoke found 4 issues, all fixed + committed in-branch same session:
+      (1) columns clipped at viewport, not scrollable → ff7ed7d;
+      (2) future tasks invisible → Upcoming next-7-days section, 4d4e872;
+      (3) Projects ate the column → collapsed header+count rows, 4d4e872;
+      (4) collapse arrow rendered as control char + "B8" (Python octal escape
+      ate CSS \25B8) → literal ▸ + control-char regression test, 4238c99.
+      Also: panel shows project H1 titles (emoji-capable), stems stay
+      canonical for Kai completes, 0e346d7; emojis added to all 22
+      ~/brain/projects H1s (data change, rides gitops).
+- [x] **RAM gate: 117.9 MB post-chat, 117.8 MB panel toggled — PASS (<200MB).**
+- [x] distill_status.json 2026-07-15: `empty` (gateway-eaten, documented
+      work-key quirk — not code; unchanged expectation until key swap).
