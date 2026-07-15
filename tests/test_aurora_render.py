@@ -65,3 +65,10 @@ def test_projects_render_collapsed_with_count_and_toggle(minimal_model):
     shell = render_shell()
     assert "function toggleProj" in shell
     assert ".proj.collapsed" in shell
+
+
+def test_shell_has_no_stray_control_chars():
+    # regression: CSS "\25B8" was eaten by Python's octal escape -> U+0015 + "B8"
+    shell = render_shell()
+    assert "\x15" not in shell
+    assert "▸" in shell  # the collapse arrow, as a real character

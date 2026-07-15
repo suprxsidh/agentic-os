@@ -42,7 +42,7 @@ _CSS = """
   .proj strong { font-weight: 600; color: rgba(235,238,245,.92); }
   .proj .cat { display: block; }
   .proj-head { display: flex; align-items: baseline; gap: 7px; cursor: pointer; }
-  .proj-head::before { content: "\25B8"; font-size: 9px; color: rgba(235,238,245,.4);
+  .proj-head::before { content: "▸"; font-size: 9px; color: rgba(235,238,245,.4);
          transition: transform .2s ease; }
   .proj:not(.collapsed) .proj-head::before { transform: rotate(90deg); }
   .cnt { font: 10.5px "SF Mono", ui-monospace, monospace; color: rgba(235,238,245,.35); }
