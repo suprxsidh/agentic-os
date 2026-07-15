@@ -18,11 +18,23 @@ from .gitops import maybe_commit
 from .providers import ChatMessage
 
 _SYSTEM = (
-    "Distill this chat between Suprasidh and Kai into 1-4 short journal "
-    "bullet lines: what he said, decided, or committed to; tasks/events "
-    "touched; open threads. Past tense, refer to him as 'he'. Output only "
-    "the bullet lines, each starting with '- '."
+    "You summarize chat transcripts. Distill the transcript between "
+    "Suprasidh and Kai into 1-4 short journal bullet lines: what he said, "
+    "decided, or committed to; tasks/events touched; open threads. Past "
+    "tense, refer to him as 'he'. Output only the bullet lines, each "
+    "starting with '- '."
 )
+
+
+def _as_transcript(history: list[ChatMessage]) -> ChatMessage:
+    """Serialize the exchange into one user message. Passing the history as
+    real user/assistant turns made models continue the conversation instead
+    of distilling it (reproduced live on both the gateway and Gemini)."""
+    who = {"user": "Suprasidh", "assistant": "Kai"}
+    lines = [f"{who.get(m.role, m.role)}: {m.content}" for m in history]
+    return ChatMessage(
+        role="user", content="TRANSCRIPT:\n" + "\n".join(lines)
+    )
 
 
 def _record_outcome(state_dir: Path, today: date, outcome: str) -> None:
@@ -45,7 +57,7 @@ def distill_conversation(
         if not {"user", "assistant"} <= roles:
             _record_outcome(state_dir, today, "no_exchange")
             return  # no real exchange — make no LLM call at all
-        raw = chain.complete("cheap", _SYSTEM, list(history)).strip()
+        raw = chain.complete("cheap", _SYSTEM, [_as_transcript(history)]).strip()
         if not raw:
             _record_outcome(state_dir, today, "empty")
             return

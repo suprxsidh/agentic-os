@@ -164,3 +164,16 @@ def test_breadcrumb_records_error_outcome(tmp_path):
     status = _read_status(state_dir)
     assert status["date"] == "2026-07-06"
     assert status["outcome"].startswith("error: ")
+
+
+def test_distill_sends_transcript_as_single_user_message(tmp_path):
+    # regression: history passed as real turns made models continue the
+    # roleplay instead of distilling (reproduced live on gemini 2026-07-15)
+    chain = _FakeChain("- did a thing\n")
+    distill_conversation(chain, tmp_path, EXCHANGE, date(2026, 7, 15), tmp_path)
+    tier, messages = chain.calls[0]
+    assert len(messages) == 1
+    assert messages[0].role == "user"
+    assert "TRANSCRIPT" in messages[0].content
+    assert "Suprasidh:" in messages[0].content
+    assert "Kai:" in messages[0].content
