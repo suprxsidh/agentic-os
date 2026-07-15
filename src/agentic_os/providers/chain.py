@@ -26,10 +26,18 @@ class ProviderChain:
         return chain
 
     def complete(self, tier: str, system: str, messages: list[ChatMessage]) -> str:
+        from agentic_os.obs import get_logger
+
+        log = get_logger()
         last_error: ProviderError | None = None
         for adapter in self._adapters:
+            name = getattr(getattr(adapter, "_config", None), "name", type(adapter).__name__)
             try:
-                return adapter.complete(tier, system, messages)
+                result = adapter.complete(tier, system, messages)
+                log.info("provider ok: %s (tier=%s)", name, tier)
+                return result
             except ProviderError as exc:
                 last_error = exc
+                log.warning("provider failover: %s (tier=%s): %s", name, tier, exc)
+        log.error("provider chain exhausted (tier=%s): %s", tier, last_error)
         raise last_error

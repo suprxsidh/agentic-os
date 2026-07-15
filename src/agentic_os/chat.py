@@ -10,9 +10,9 @@ from .actions import ActionContext, get_spec, run_action
 from .brain import BrainStore
 from .calendar_types import CalendarEvent
 from .calendar_write import CalendarWriteDenied
-from .config import state_dir
 from .context_pack import build_context_pack
-from .gitops import maybe_commit
+from .gitops import commit_files, porcelain_files
+from .obs import get_logger
 from .persona import DEFAULT_PERSONA, load_persona
 from .providers import ChatMessage
 from .providers.chain import ProviderChain
@@ -30,11 +30,20 @@ def _existing_commit_paths(brain_root: Path) -> tuple[str, ...]:
     return tuple(p for p in _COMMIT_PATHS if (brain_root / p).is_dir())
 
 
-def _commit_chat_actions(brain_root: Path) -> None:
-    """Commit whichever chat-mutated brain directories currently exist."""
-    paths = _existing_commit_paths(brain_root)
-    if paths:
-        maybe_commit(brain_root, state_dir() / "last_commit", "agentd: chat actions", paths=paths)
+def _brain_snapshot(brain_root: Path) -> set[str]:
+    """Files git already sees as dirty, scoped to the chat-mutable dirs — the
+    baseline we diff against so a commit never sweeps in unrelated edits a
+    background session left in the tree (root cause of the 2026-07-15 2030-line
+    over-commit)."""
+    return porcelain_files(brain_root, _existing_commit_paths(brain_root))
+
+
+def _commit_chat_actions(brain_root: Path, before: set[str]) -> None:
+    """Commit only files this turn's actions newly touched, computed as the
+    diff against the pre-action snapshot."""
+    touched = sorted(porcelain_files(brain_root, _existing_commit_paths(brain_root)) - before)
+    if touched:
+        commit_files(brain_root, "agentd: chat actions", touched)
 
 
 _ACCESS_MSG = (
@@ -71,7 +80,13 @@ for a 1-hour event; omit "calendar" unless the user names one.
 existing event. Include only the new_* fields that change; include "start_time" only to \
 disambiguate. This is PROPOSED to the user for confirmation, not executed.
 - {{"action": "delete_event", "title": "...", "date": "YYYY-MM-DD", "start_time": "HH:MM"}} \
-— cancels an existing event. Also proposed for confirmation, not executed.
+— cancels ONE occurrence of an existing event. Proposed for confirmation, not executed.
+- {{"action": "cancel_upcoming_events", "title": "..."}} — cancels ALL upcoming events \
+whose title contains "title", including every future occurrence of recurring events. Use \
+this (never a pile of delete_event calls) when the user wants a recurring commitment gone \
+going forward — e.g. a class they've finished, a standup they've left. "title" is just the \
+matching text (a course code like "GN5008" is enough); you do NOT need to see each \
+occurrence in the context to use it. Proposed for confirmation, not executed.
 Refer to existing events by titles from the context — never invent them. If the request \
 is ambiguous, ask instead of acting. Omit the ```actions block entirely when no action \
 is requested.
@@ -121,6 +136,7 @@ def handle_chat_message(
 
     visible_reply = (reply[: match.start()] + reply[match.end() :]).strip()
     ctx = ActionContext(store=store, brain_root=brain_root, today=today)
+    before = _brain_snapshot(brain_root)
     actions_taken: list[str] = []
     pending: list[PendingAction] = []
     try:
@@ -129,16 +145,19 @@ def handle_chat_message(
             actions_taken.append(_dispatch(ctx, cmd, pending))
     except (KeyError, ValueError, TypeError, IndexError, json.JSONDecodeError) as exc:
         # malformed JSON / non-list payload — same catch-all as Phase 4
+        get_logger().warning("chat action batch malformed: %s", exc)
         actions_taken.append(f"error executing action: {exc}")
 
     if actions_taken:
-        _commit_chat_actions(brain_root)
+        _commit_chat_actions(brain_root, before)
     return ChatResult(reply=visible_reply, actions_taken=actions_taken, pending=pending)
 
 
 def _dispatch(ctx: ActionContext, cmd: dict, pending: list[PendingAction]) -> str:
     """One command's outcome line. Errors are per-command: one bad action
     must not kill the rest of the batch."""
+    log = get_logger()
+    action = cmd.get("action") if isinstance(cmd, dict) else None
     try:
         spec = get_spec(cmd)
         if spec.execute == "confirm":
@@ -146,11 +165,16 @@ def _dispatch(ctx: ActionContext, cmd: dict, pending: list[PendingAction]) -> st
             pending.append(
                 PendingAction(id=len(pending) + 1, description=description, command=cmd)
             )
+            log.info("action proposed: %s — %s", action, description)
             return f"proposed: {description}"
-        return spec.handler(ctx, cmd)
+        result = spec.handler(ctx, cmd)
+        log.info("action executed: %s — %s", action, result)
+        return result
     except CalendarWriteDenied:
+        log.warning("action denied (calendar access): %s", action)
         return _ACCESS_MSG
     except (KeyError, ValueError, TypeError, IndexError) as exc:
+        log.warning("action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
 
 
@@ -159,12 +183,18 @@ def execute_pending(
 ) -> str:
     """Run a user-confirmed proposal. Never raises — matching is re-run at
     execute time, so the event may have changed since the proposal."""
+    log = get_logger()
     ctx = ActionContext(store=store, brain_root=brain_root, today=today)
+    before = _brain_snapshot(brain_root)
+    action = pending.command.get("action") if isinstance(pending.command, dict) else None
     try:
         result = run_action(ctx, pending.command)
     except CalendarWriteDenied:
+        log.warning("confirmed action denied (calendar access): %s", action)
         return _ACCESS_MSG
     except (KeyError, ValueError, TypeError, IndexError) as exc:
+        log.warning("confirmed action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
-    _commit_chat_actions(brain_root)
+    log.info("confirmed action executed: %s — %s", action, result)
+    _commit_chat_actions(brain_root, before)
     return result

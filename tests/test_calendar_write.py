@@ -2,7 +2,12 @@ from datetime import datetime, time
 
 import pytest
 
-from agentic_os.calendar_write import MatchResult, select_matches
+from agentic_os.calendar_write import (
+    MatchResult,
+    plan_bulk_cancel,
+    select_matches,
+    select_upcoming_matches,
+)
 
 
 def _cand(title, start_str):
@@ -67,3 +72,46 @@ def test_module_import_does_not_touch_eventkit():
     import agentic_os.calendar_write  # noqa: F401
 
     assert "agentic_os.calendar_write" in sys.modules
+
+
+# --- bulk cancel (series-aware) -------------------------------------------
+
+def _bulk_cand(title, start_str, series_id=None):
+    start = datetime.strptime(start_str, "%Y-%m-%d %H:%M")
+    label = f"'{title}' {start:%Y-%m-%d %H:%M}"
+    return (title, start, label, object(), series_id)
+
+
+BULK = [
+    _bulk_cand("GN5008 Lecture", "2026-07-22 14:00", series_id="gn-series"),
+    _bulk_cand("GN5008 Lecture", "2026-07-29 14:00", series_id="gn-series"),
+    _bulk_cand("CH5002 Lab", "2026-07-16 10:00", series_id="ch-series"),
+    _bulk_cand("One-off review", "2026-07-18 11:00", series_id=None),
+    _bulk_cand("GN5008 makeup", "2026-07-20 09:00", series_id=None),
+]
+
+
+def test_select_upcoming_matches_returns_all_and_sorts():
+    hits = select_upcoming_matches(BULK, "gn5008")
+    assert [h[1].strftime("%m-%d") for h in hits] == ["07-20", "07-22", "07-29"]
+
+
+def test_plan_bulk_cancel_collapses_recurring_series_to_first_occurrence():
+    # two GN5008 lecture occurrences share a series -> ONE future-span removal,
+    # earliest first; the standalone makeup is a separate single-span removal
+    plan = plan_bulk_cancel(select_upcoming_matches(BULK, "gn5008"))
+    spans = [(label.split()[0], span) for label, _event, span in plan]
+    assert ("'GN5008", "this") in spans        # the 07-20 one-off makeup
+    assert ("'GN5008", "future") in spans      # the recurring lecture series
+    # only ONE future removal for the 2-occurrence lecture series
+    assert sum(1 for _l, _e, s in plan if s == "future") == 1
+    assert len(plan) == 2
+
+
+def test_plan_bulk_cancel_single_events_use_this_span():
+    plan = plan_bulk_cancel(select_upcoming_matches(BULK, "one-off"))
+    assert [(l.split("'")[1][:6], s) for l, _e, s in plan] == [("One-of", "this")]
+
+
+def test_plan_bulk_cancel_empty():
+    assert plan_bulk_cancel(select_upcoming_matches(BULK, "nonexistent")) == []

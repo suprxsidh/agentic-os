@@ -127,6 +127,24 @@ def _delete_event(ctx: ActionContext, cmd: dict) -> str:
     )
 
 
+def _propose_cancel_upcoming(ctx: ActionContext, cmd: dict) -> str:
+    planned = calendar_write.find_upcoming_events(cmd["title"], datetime.now())
+    if not planned:
+        raise ValueError(f"no upcoming events matching {cmd['title']!r}")
+    lines = [
+        label + (" and all later occurrences" if span == "future" else "")
+        for label, _event, span in planned
+    ]
+    preview = "; ".join(lines[:4])
+    more = "" if len(lines) <= 4 else f" (+{len(lines) - 4} more)"
+    return f"Cancel all upcoming '{cmd['title']}' ({len(lines)}): {preview}{more}"
+
+
+def _cancel_upcoming(ctx: ActionContext, cmd: dict) -> str:
+    removed = calendar_write.cancel_upcoming_events(cmd["title"], datetime.now())
+    return f"cancelled {len(removed)} upcoming '{cmd['title']}' event(s)/series"
+
+
 def _mute_loop(ctx: ActionContext, cmd: dict) -> str:
     text = mute_loop(ctx.brain_root, cmd["key"])
     return f"muted: {text}"
@@ -140,6 +158,9 @@ ACTIONS: dict[str, ActionSpec] = {
     "create_event": ActionSpec("immediate", _create_event),
     "update_event": ActionSpec("confirm", _update_event, propose=_propose_update),
     "delete_event": ActionSpec("confirm", _delete_event, propose=_propose_delete),
+    "cancel_upcoming_events": ActionSpec(
+        "confirm", _cancel_upcoming, propose=_propose_cancel_upcoming
+    ),
     "mute_loop": ActionSpec("immediate", _mute_loop),
 }
 

@@ -281,6 +281,11 @@ def test_complete_project_action_commits_the_projects_dir(env):
     projects = env / "projects"
     projects.mkdir()
     (projects / "blue-ocean.md").write_text("## Next 3 actions\n1. Write Plan 2\n")
+    # commit the seed file first — in the real brain repo project files are
+    # tracked and clean when a chat turn starts, so the action's edit is the
+    # only delta the before/after snapshot sees.
+    subprocess.run(["git", "-C", str(env), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(env), "commit", "-q", "-m", "seed"], check=True)
     reply = (
         'ok\n```actions\n'
         '[{"action": "complete_project_action", "project": "blue-ocean", "index": 1}]\n```'
@@ -288,8 +293,15 @@ def test_complete_project_action_commits_the_projects_dir(env):
     handle_chat_message(store, env, _FakeChain(reply), [], "done", TODAY)
     status = subprocess.run(
         ["git", "-C", str(env), "status", "--porcelain"], capture_output=True, text=True
-    )
-    assert status.stdout.strip() == ""
+    ).stdout
+    # the edited project file was committed (no longer dirty)...
+    assert "projects/blue-ocean.md" not in status
+    # ...but an unrelated untracked dir the action never touched is NOT swept in
+    assert "tasks/" in status
+    log = subprocess.run(
+        ["git", "-C", str(env), "log", "--oneline"], capture_output=True, text=True
+    ).stdout
+    assert "agentd: chat actions" in log
 
 
 def test_upcoming_events_reach_the_system_prompt(env):

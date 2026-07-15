@@ -38,6 +38,39 @@ def select_matches(
     return sorted(hits, key=lambda c: c[1])
 
 
+def select_upcoming_matches(candidates: list[tuple], title: str) -> list[tuple]:
+    """All candidates whose title contains `title` (case-insensitive), earliest first.
+
+    Bulk counterpart to select_matches: no start-time narrowing, and it returns
+    every match rather than requiring exactly one.
+    """
+    needle = title.strip().lower()
+    hits = [c for c in candidates if needle in c[0].lower()]
+    return sorted(hits, key=lambda c: c[1])
+
+
+def plan_bulk_cancel(matches: list[tuple]) -> list[tuple]:
+    """Decide what to remove from a set of upcoming matches — pure, so testable.
+
+    Each match is (title, start, label, event, series_id). For a recurring
+    series only the first (earliest) future occurrence is acted on, with span
+    "future" (EKSpanFutureEvents) so that occurrence and every later one go
+    while past occurrences are preserved. Non-recurring events (series_id None)
+    are removed individually with span "this". Returns (label, event, span).
+    """
+    planned: list[tuple] = []
+    seen_series: set = set()
+    for _title, _start, label, event, series_id in matches:
+        if series_id is not None:
+            if series_id in seen_series:
+                continue
+            seen_series.add(series_id)
+            planned.append((label, event, "future"))
+        else:
+            planned.append((label, event, "this"))
+    return planned
+
+
 @dataclass
 class MatchResult:
     candidates: list[tuple]
@@ -114,6 +147,52 @@ def _candidates_on(store, on_date: date) -> list[tuple]:
         label = f"'{e_title}' {e_start:%Y-%m-%d %H:%M} ({e.calendar().title()})"
         out.append((e_title, e_start, label, e))
     return out
+
+
+def _candidates_in_range(store, from_dt: datetime, days: int) -> list[tuple]:
+    """Events overlapping [from_dt, from_dt + days), each as a bulk-cancel tuple
+    (title, start, label, event, series_id) where series_id identifies a
+    recurring series (None for one-off events)."""
+    end = from_dt + timedelta(days=days)
+    predicate = store.predicateForEventsWithStartDate_endDate_calendars_(
+        _ns_date(from_dt), _ns_date(end), None
+    )
+    out = []
+    for e in store.eventsMatchingPredicate_(predicate):
+        e_title = e.title() or "(untitled)"
+        e_start = datetime.fromtimestamp(e.startDate().timeIntervalSince1970())
+        label = f"'{e_title}' {e_start:%Y-%m-%d %H:%M} ({e.calendar().title()})"
+        series_id = e.calendarItemIdentifier() if e.hasRecurrenceRules() else None
+        out.append((e_title, e_start, label, e, series_id))
+    return out
+
+
+def find_upcoming_events(title: str, from_dt: datetime, days: int = 400) -> list[tuple]:
+    """Preview the bulk-cancel plan for the confirm strip, without deleting."""
+    store = _writable_store()
+    matches = select_upcoming_matches(_candidates_in_range(store, from_dt, days), title)
+    return plan_bulk_cancel(matches)
+
+
+def cancel_upcoming_events(title: str, from_dt: datetime, days: int = 400) -> list[str]:
+    """Remove every upcoming event whose title contains `title` — recurring
+    series via EKSpanFutureEvents (one call kills all future occurrences),
+    one-offs individually. Returns the labels removed."""
+    from EventKit import EKSpanFutureEvents, EKSpanThisEvent
+
+    store = _writable_store()
+    matches = select_upcoming_matches(_candidates_in_range(store, from_dt, days), title)
+    planned = plan_bulk_cancel(matches)
+    if not planned:
+        raise ValueError(f"no upcoming events matching {title!r}")
+    removed: list[str] = []
+    for label, event, span in planned:
+        ek_span = EKSpanFutureEvents if span == "future" else EKSpanThisEvent
+        ok, error = store.removeEvent_span_error_(event, ek_span, None)
+        if not ok:
+            raise ValueError(f"calendar delete failed for {label}: {error}")
+        removed.append(label)
+    return removed
 
 
 def _save(store, event) -> None:

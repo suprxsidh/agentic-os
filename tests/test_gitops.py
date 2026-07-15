@@ -72,3 +72,49 @@ def test_not_a_repo_returns_false(tmp_path):
     (plain / "tasks").mkdir(parents=True)
     state = tmp_path / "last_commit"
     assert maybe_commit(plain, state, "agentd: nope", now=1000.0) is False
+
+
+# --- file-scoped commit (the before/after-diff path chat.py uses) ---------
+
+from agentic_os.gitops import commit_files, porcelain_files  # noqa: E402
+
+
+def test_porcelain_files_lists_dirty_paths(repo):
+    (repo / "tasks" / "personal.md").write_text("# Personal tasks\n- [ ] x\n")
+    (repo / "tasks" / "work.md").write_text("# Work\n")
+    files = porcelain_files(repo, ("tasks",))
+    assert "tasks/personal.md" in files
+    assert "tasks/work.md" in files
+
+
+def test_commit_files_commits_only_named_files(repo):
+    # this is the fix: an unrelated dirty file (a background session's edit)
+    # must NOT ride along in a chat-action commit
+    (repo / "tasks" / "personal.md").write_text("# Personal tasks\n- [ ] mine\n")
+    (repo / "unrelated.md").write_text("someone else's uncommitted work\n")
+    assert commit_files(repo, "agentd: chat actions", ["tasks/personal.md"]) is True
+    status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    assert "unrelated.md" in status  # untouched
+    assert "personal.md" not in status  # committed
+    assert len(_log(repo)) == 1
+
+
+def test_before_after_diff_ignores_preexisting_dirty(repo):
+    # simulate chat.py: snapshot -> action writes -> commit only the delta
+    (repo / "tasks" / "stale.md").write_text("left dirty by another session\n")
+    before = porcelain_files(repo, ("tasks",))
+    (repo / "tasks" / "freelance.md").write_text("# Freelance\n- [ ] new from chat\n")
+    touched = sorted(porcelain_files(repo, ("tasks",)) - before)
+    assert touched == ["tasks/freelance.md"]
+    commit_files(repo, "agentd: chat actions", touched)
+    status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    assert "tasks/stale.md" in status  # the other session's edit survives, uncommitted
+
+
+def test_commit_files_empty_is_noop(repo):
+    assert commit_files(repo, "agentd: nothing", []) is False
+    assert _log(repo) == []
