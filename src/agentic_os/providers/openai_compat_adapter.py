@@ -1,6 +1,12 @@
 import httpx
 
-from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError
+from agentic_os.providers import (
+    ChatMessage,
+    ProviderAuthError,
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+)
 from agentic_os.providers.config import ProviderConfig
 
 
@@ -21,10 +27,16 @@ class OpenAICompatAdapter:
             )
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(str(exc)) from exc
         if response.status_code == 401:
             raise ProviderAuthError(response.text)
         if response.status_code == 429:
             raise ProviderRateLimitError(response.text)
-        response.raise_for_status()
-        data = response.json()
-        return data["choices"][0]["message"]["content"]
+        if response.status_code >= 400:
+            raise ProviderError(f"HTTP {response.status_code}: {response.text[:500]}")
+        try:
+            data = response.json()
+            return data["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise ProviderError(f"unexpected response shape: {response.text[:500]}") from exc

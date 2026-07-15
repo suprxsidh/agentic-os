@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError
+from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from agentic_os.providers import gemini_adapter as mod
 from agentic_os.providers.config import ProviderConfig
 
@@ -69,3 +69,32 @@ def test_timeout_maps_to_provider_timeout_error(monkeypatch):
     adapter = mod.GeminiAdapter(_config())
     with pytest.raises(ProviderTimeoutError):
         adapter.complete("smart", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_503_maps_to_provider_error_for_chain_failover(monkeypatch):
+    # live 2026-07-15: Gemini 503 escaped as httpx.HTTPStatusError, so the
+    # chain never fell back to NIM and the raw error reached the panel
+    monkeypatch.setattr(mod.httpx, "post", lambda url, **kw: _response(503, {"error": "overloaded"}))
+    adapter = mod.GeminiAdapter(_config())
+    with pytest.raises(ProviderError):
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_error_message_never_contains_api_key(monkeypatch):
+    # httpx embeds the full URL (with ?key=...) in its exception messages
+    def fake_post(url, **kw):
+        raise httpx.ConnectError(f"failed for url {url}?key=g-test")
+
+    monkeypatch.setattr(mod.httpx, "post", fake_post)
+    adapter = mod.GeminiAdapter(_config())
+    with pytest.raises(ProviderError) as excinfo:
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])
+    assert "g-test" not in str(excinfo.value)
+
+
+def test_malformed_success_body_maps_to_provider_error(monkeypatch):
+    # e.g. safety-blocked candidate: 200 with no content/parts
+    monkeypatch.setattr(mod.httpx, "post", lambda url, **kw: _response(200, {"candidates": []}))
+    adapter = mod.GeminiAdapter(_config())
+    with pytest.raises(ProviderError):
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])

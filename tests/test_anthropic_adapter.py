@@ -2,7 +2,7 @@ import httpx
 import pytest
 import anthropic
 
-from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError
+from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from agentic_os.providers.anthropic_adapter import AnthropicAdapter
 from agentic_os.providers.config import ProviderConfig
 
@@ -90,8 +90,18 @@ def test_timeout_maps_to_provider_timeout_error(monkeypatch):
         adapter.complete("smart", "system", [ChatMessage(role="user", content="hi")])
 
 
-def test_other_status_error_propagates_unmapped(monkeypatch):
+def test_other_status_error_maps_to_provider_error(monkeypatch):
+    # 5xx must become ProviderError so the chain fails over (2026-07-15 panel 503 bug)
     adapter = AnthropicAdapter(_config())
     monkeypatch.setattr(adapter, "_client", _FakeClient(_status_error(500)))
-    with pytest.raises(anthropic.APIStatusError):
+    with pytest.raises(ProviderError):
+        adapter.complete("smart", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_connection_error_maps_to_provider_error(monkeypatch):
+    adapter = AnthropicAdapter(_config())
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    err = anthropic.APIConnectionError(message="boom", request=request)
+    monkeypatch.setattr(adapter, "_client", _FakeClient(err))
+    with pytest.raises(ProviderError):
         adapter.complete("smart", "system", [ChatMessage(role="user", content="hi")])

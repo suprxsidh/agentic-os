@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError
+from agentic_os.providers import ChatMessage, ProviderAuthError, ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from agentic_os.providers import openai_compat_adapter as mod
 from agentic_os.providers.config import ProviderConfig
 
@@ -60,3 +60,27 @@ def test_timeout_maps_to_provider_timeout_error(monkeypatch):
     adapter = mod.OpenAICompatAdapter(_config())
     with pytest.raises(ProviderTimeoutError):
         adapter.complete("smart", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_503_maps_to_provider_error_for_chain_failover(monkeypatch):
+    monkeypatch.setattr(mod.httpx, "post", lambda url, **kw: _response(503, {"error": "overloaded"}))
+    adapter = mod.OpenAICompatAdapter(_config())
+    with pytest.raises(ProviderError):
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_connect_error_maps_to_provider_error(monkeypatch):
+    def fake_post(url, **kw):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(mod.httpx, "post", fake_post)
+    adapter = mod.OpenAICompatAdapter(_config())
+    with pytest.raises(ProviderError):
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])
+
+
+def test_malformed_success_body_maps_to_provider_error(monkeypatch):
+    monkeypatch.setattr(mod.httpx, "post", lambda url, **kw: _response(200, {"choices": []}))
+    adapter = mod.OpenAICompatAdapter(_config())
+    with pytest.raises(ProviderError):
+        adapter.complete("cheap", "system", [ChatMessage(role="user", content="hi")])

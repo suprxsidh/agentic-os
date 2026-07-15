@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import anthropic
 
-from . import ChatMessage, ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError
+from . import ChatMessage, ProviderAuthError, ProviderError, ProviderRateLimitError, ProviderTimeoutError
 from .config import ProviderConfig
 
 
@@ -27,5 +27,7 @@ class AnthropicAdapter:
                 raise ProviderAuthError(str(exc)) from exc
             if exc.status_code == 429:
                 raise ProviderRateLimitError(str(exc)) from exc
-            raise
+            raise ProviderError(str(exc)) from exc
+        except anthropic.APIConnectionError as exc:
+            raise ProviderError(str(exc)) from exc
         return "".join(block.text for block in response.content if block.type == "text")
