@@ -19,7 +19,7 @@ _CSS = """
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
   }
   .cols { position: absolute; inset: 0; z-index: 2; display: flex; justify-content: space-between; padding: 30px 26px; pointer-events: none; }
-  .col { width: 24%; min-width: 220px; padding: 16px 18px; overflow: hidden; pointer-events: auto;
+  .col { width: 24%; min-width: 220px; padding: 16px 18px; max-height: 100%; overflow-y: auto; pointer-events: auto;
          align-self: flex-start; background: rgba(5,5,10,.38);
          border: 1px solid rgba(255,255,255,.055); border-radius: 14px;
          backdrop-filter: blur(18px) saturate(130%);

@@ -37,3 +37,12 @@ def test_pending_renders_confirm_button(minimal_model):
     assert 'data-id="7"' in state["pending_html"]
     assert "confirmPending" in state["pending_html"]
     assert "move standup to 4pm" in state["pending_html"]
+
+
+def test_columns_scroll_when_content_overflows():
+    # live smoke 2026-07-15: long task lists were clipped at the viewport
+    shell = render_shell()
+    col_rule = shell.split(".col {", 1)[1].split("}", 1)[0]
+    assert "max-height: 100%" in col_rule, col_rule
+    assert "overflow-y: auto" in col_rule, col_rule
+    assert "overflow: hidden" not in col_rule, col_rule
