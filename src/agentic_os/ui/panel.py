@@ -9,7 +9,6 @@ from AppKit import (
     NSMakeRect,
     NSPanel,
     NSStatusWindowLevel,
-    NSTextField,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary,
     NSWindowStyleMaskTitled,
@@ -19,10 +18,8 @@ from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
 from .geometry import compute_panel_origin
 
-_NSReturnTextMovement = 0x10
-
-PANEL_WIDTH = 680
-PANEL_HEIGHT = 520
+PANEL_WIDTH = 1040
+PANEL_HEIGHT = 640
 
 
 class CapturePanel(NSObject):
@@ -36,21 +33,20 @@ class CapturePanel(NSObject):
         )
         self.panel.setTitle_("agentic-os")
 
-        self.input = NSTextField.alloc().initWithFrame_(
-            NSMakeRect(16, PANEL_HEIGHT - 40, PANEL_WIDTH - 32, 24)
-        )
-        self.input.setPlaceholderString_("talk to me — !date @client #tag saves a task")
-        self.input.setDelegate_(self)
-        self.panel.contentView().addSubview_(self.input)
-
         controller = WKUserContentController.alloc().init()
         controller.addScriptMessageHandler_name_(self, "board")
         config = WKWebViewConfiguration.alloc().init()
         config.setUserContentController_(controller)
         self.webview = WKWebView.alloc().initWithFrame_configuration_(
-            NSMakeRect(16, 14, PANEL_WIDTH - 32, PANEL_HEIGHT - 62), config
+            NSMakeRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT), config
         )
         self.panel.contentView().addSubview_(self.webview)
+
+        from .aurora_render import render_shell
+
+        # The shell loads exactly once; every later update is an applyState()
+        # push, so the WebGL aurora never restarts mid-conversation.
+        self.webview.loadHTMLString_baseURL_(render_shell(), None)
 
         # Show over maximized/fullscreen apps, on every Space.
         self.panel.setLevel_(NSStatusWindowLevel)
@@ -65,7 +61,7 @@ class CapturePanel(NSObject):
         # Guards against out-of-order board rebuilds: five call sites kick off
         # background rebuild threads un-sequenced, so whichever finishes last
         # wins the webview even if it was dispatched first. Each rebuild grabs
-        # a generation number when it starts; setBoardHTML_ drops any payload
+        # a generation number when it starts; applyState_ drops any payload
         # whose generation is no longer the latest issued.
         self._board_gen = 0
         self._board_gen_lock = threading.Lock()
@@ -87,6 +83,7 @@ class CapturePanel(NSObject):
 
     def toggle(self) -> None:
         if self.panel.isVisible():
+            self.webview.evaluateJavaScript_completionHandler_("pauseShader()", None)
             history = self.chat_history
             self._chat_gen += 1  # invalidate any in-flight _chat_ for this conversation
             self.chat_history = []
@@ -107,22 +104,17 @@ class CapturePanel(NSObject):
         self.panel.setFrameOrigin_((x, y))
         self.panel.makeKeyAndOrderFront_(None)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        self.panel.makeFirstResponder_(self.input)
+        self.panel.makeFirstResponder_(self.webview)
+        self.webview.evaluateJavaScript_completionHandler_(
+            "resumeShader(); focusSay();", None
+        )
         self.refreshBoard_(None)
 
     # --- input dispatch -------------------------------------------------
 
-    def controlTextDidEndEditing_(self, notification):
-        # Only submit on Return — end-of-editing also fires on Tab/click-away,
-        # which would otherwise resubmit stale text when the panel hides.
-        movement = notification.userInfo().get("NSTextMovement")
-        if movement != _NSReturnTextMovement:
-            return
-        raw = self.input.stringValue()
-        self.input.setStringValue_("")
-        self._dispatch(raw)
-
-    def _dispatch(self, raw: str) -> None:
+    # Not "_dispatch": NSObject already responds to a private 0-arg
+    # `_dispatch` selector, and PyObjC rejects the override at import time.
+    def _dispatch_input(self, raw: str) -> None:
         from ..routing import route_input
 
         kind, payload = route_input(raw, len(self.pending_actions))
@@ -131,15 +123,13 @@ class CapturePanel(NSObject):
         elif kind == "confirm":
             self._start_confirm(self.pending_actions[0].id)
         elif kind == "confirm_ambiguous":
-            self._reload_with_overlay(
-                "multiple proposals pending — use the Confirm buttons"
-            )
+            self._say_line("multiple proposals pending — use the Confirm buttons")
         elif kind == "capture":
             threading.Thread(
                 target=self._capture_, args=(payload,), daemon=True
             ).start()
         elif kind == "chat":
-            self._reload_with_overlay("thinking…")
+            self.webview.evaluateJavaScript_completionHandler_("showThinking()", None)
             threading.Thread(
                 target=self._chat_, args=(payload,), daemon=True
             ).start()
@@ -148,13 +138,30 @@ class CapturePanel(NSObject):
 
     def refreshBoard_(self, sender) -> None:
         threading.Thread(
-            target=self._rebuild_and_show, args=(None,), daemon=True
+            target=self._rebuild_and_push, args=(None,), daemon=True
         ).start()
 
-    def _reload_with_overlay(self, message: str) -> None:
+    def _say_line(self, message: str) -> None:
         threading.Thread(
-            target=self._rebuild_and_show, args=(message,), daemon=True
+            target=self._rebuild_and_push, args=(message,), daemon=True
         ).start()
+
+    def _greeting_line(self) -> str:
+        """Kai's opening line: today's real brief if there is one, else a
+        quiet default. Deliberately not an LLM call — no per-open latency
+        or gateway roulette."""
+        try:
+            import json as json_mod
+            from datetime import date
+
+            from ..config import state_dir
+
+            payload = json_mod.loads((state_dir() / "latest_brief.json").read_text())
+            if payload.get("date") == date.today().isoformat() and payload.get("text"):
+                return payload["text"]
+        except (OSError, ValueError):
+            pass
+        return "You're here. What are we doing tonight?"
 
     def _fetch_events(self):
         """Returns (events, calendar_error). Denied/failed access is a flagged
@@ -168,17 +175,22 @@ class CapturePanel(NSObject):
         except Exception:
             return [], True
 
-    def _rebuild_and_show(self, overlay: str | None) -> None:
+    def _rebuild_and_push(self, line_text: str | None) -> None:
+        """Build the board and push it into the live shell as JSON.
+        line_text None = leave Kai's line alone — unless the conversation
+        hasn't started, in which case she greets."""
         with self._board_gen_lock:
             self._board_gen += 1
             gen = self._board_gen
 
+        import json as json_mod
         from datetime import date
 
         from ..board import build_board
         from ..brain import BrainStore
         from ..config import brain_root
-        from .board_render import render_board
+        from .aurora_render import render_state
+        from .text_render import render_md_block
 
         try:
             events, calendar_error = self._fetch_events()
@@ -187,38 +199,32 @@ class CapturePanel(NSObject):
                 store, brain_root(), events, date.today(),
                 calendar_error=calendar_error,
             )
-            kai_brief = None
-            try:
-                import json as json_mod
-
-                from ..config import state_dir
-
-                payload = json_mod.loads((state_dir() / "latest_brief.json").read_text())
-                if payload.get("date") == date.today().isoformat():
-                    kai_brief = payload.get("text")
-            except (OSError, ValueError):
-                pass
-            html = render_board(
-                model, date.today(), overlay=overlay,
-                pending=[(p.id, p.description) for p in self.pending_actions],
-                kai_brief=kai_brief,
+            if line_text is None and not self.chat_history:
+                line_text = self._greeting_line()
+            line_html = render_md_block(line_text) if line_text is not None else None
+            state = render_state(
+                model, line_html,
+                [(p.id, p.description) for p in self.pending_actions],
             )
-        except Exception as exc:  # board failures surface in the panel, not a crash
-            import html as html_mod
-
-            html = (
-                "<!doctype html><html><body><pre>board error: "
-                f"{html_mod.escape(str(exc))}</pre></body></html>"
-            )
+        except Exception as exc:  # board failures surface in her line, not a crash
+            state = {
+                "schedule_html": "", "tasks_html": "",
+                "line_html": render_md_block(f"board error: {exc}"),
+                "pending_html": "",
+            }
         self.performSelectorOnMainThread_withObject_waitUntilDone_(
-            self.setBoardHTML_, (gen, html), False
+            self.applyState_, (gen, json_mod.dumps(state)), False
         )
 
-    def setBoardHTML_(self, payload) -> None:
-        gen, html = payload
+    def applyState_(self, payload) -> None:
+        gen, state_json = payload
         if gen != self._board_gen:
-            return  # stale render — a newer rebuild was dispatched after this one
-        self.webview.loadHTMLString_baseURL_(html, None)
+            return  # stale push — a newer rebuild was dispatched after this one
+        # json.dumps default ensure_ascii=True keeps the payload safe to
+        # inline into a JS call — no U+2028/29 hazards.
+        self.webview.evaluateJavaScript_completionHandler_(
+            f"applyState({state_json})", None
+        )
 
     # --- actions ---------------------------------------------------------
 
@@ -229,7 +235,7 @@ class CapturePanel(NSObject):
             message = submit_capture(raw)
         except Exception as exc:  # capture failures surface to the user, not a crash
             message = f"error: {exc}"
-        self._rebuild_and_show(message)
+        self._rebuild_and_push(message)
 
     def _chat_(self, question: str) -> None:
         from datetime import date
@@ -286,7 +292,7 @@ class CapturePanel(NSObject):
             if gen != self._chat_gen:
                 return
             text = f"error: {exc}"
-        self._rebuild_and_show(text)
+        self._rebuild_and_push(text)
 
     def _distill_(self, history) -> None:
         # Best-effort by design: never surface anything, never crash the app.
@@ -312,7 +318,15 @@ class CapturePanel(NSObject):
             action = body["action"]
         except (TypeError, KeyError):
             return
-        if action == "complete_task":
+        if action == "say":
+            try:
+                text = str(body["text"])
+            except (TypeError, KeyError):
+                return
+            self._dispatch_input(text)
+        elif action == "ready":
+            self.refreshBoard_(None)
+        elif action == "complete_task":
             try:
                 category = str(body["category"])
                 index = int(body["index"])
@@ -350,7 +364,7 @@ class CapturePanel(NSObject):
             )
         except Exception as exc:  # belt and braces — execute_pending shouldn't raise
             message = f"error: {exc}"
-        self._rebuild_and_show(message)
+        self._rebuild_and_push(message)
 
     def _complete_task_(self, category: str, index: int) -> None:
         from ..brain import BrainStore
@@ -359,6 +373,6 @@ class CapturePanel(NSObject):
         try:
             task = BrainStore(brain_root()).complete(category, index)
             message = f"completed: {task.text}"
-        except Exception as exc:  # stale index / bad category surfaces in overlay
+        except Exception as exc:  # stale index / bad category surfaces in her line
             message = f"error completing task: {exc}"
-        self._rebuild_and_show(message)
+        self._rebuild_and_push(message)
