@@ -54,3 +54,18 @@ def parse_capture(raw: str, today: date) -> tuple[Task, str]:
 
     text = re.sub(r"\s+", " ", body).strip(" ,.")
     return Task(text=text, due=due, clients=clients, tags=tags), category
+
+
+_CAPTURE_MARKER_RE = re.compile(
+    r"!(\d{4}-\d{2}-\d{2}|today|tonight|tomorrow"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
+    r"|[@#][\w-]+",
+    re.I,
+)
+
+
+def looks_like_capture(raw: str) -> bool:
+    """True iff the text carries explicit capture grammar: a !date token,
+    @client, or #tag. Bare date words don't count — as a router signal they
+    would hijack ordinary sentences ("what's on tomorrow")."""
+    return bool(_CAPTURE_MARKER_RE.search(raw))

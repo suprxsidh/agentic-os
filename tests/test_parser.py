@@ -1,6 +1,6 @@
 from datetime import date
 
-from agentic_os.parser import parse_capture
+from agentic_os.parser import looks_like_capture, parse_capture
 
 # 2026-07-01 is a Wednesday
 WED = date(2026, 7, 1)
@@ -69,3 +69,28 @@ def test_bang_prefixed_relative_dates_strip_the_bang():
     task3, _ = parse_capture("pay rent !friday", today=WED)
     assert task3.due == date(2026, 7, 3)
     assert task3.text == "pay rent"
+
+
+def test_looks_like_capture_bang_dates():
+    assert looks_like_capture("rotate creds !2026-07-31")
+    assert looks_like_capture("call mom !today")
+    assert looks_like_capture("gym !tonight")
+    assert looks_like_capture("submit SOP !tomorrow")
+    assert looks_like_capture("standup notes !friday")
+    assert looks_like_capture("PAY RENT !Monday")  # case-insensitive
+
+
+def test_looks_like_capture_client_and_tag():
+    assert looks_like_capture("send invoice @acme")
+    assert looks_like_capture("draft outline #work")
+    assert looks_like_capture("ship it @acme #freelance !friday")
+
+
+def test_looks_like_capture_rejects_plain_chat():
+    assert not looks_like_capture("buy milk")
+    assert not looks_like_capture("what's on tomorrow")  # bare word, no bang
+    assert not looks_like_capture("remind me to sleep today")  # bare word, no bang
+    assert not looks_like_capture("how are you?")
+    assert not looks_like_capture("")
+    assert not looks_like_capture("!notadate")  # bang without a recognized token
+    assert not looks_like_capture("email 100! done")  # bang not prefixing a token
