@@ -65,3 +65,14 @@ New, cheap, ambient-ethos (candidate noticer sentinels, brainstorm after Task 10
 
 Bigger, needs real brainstorm: inbox/calendar triage in brief (needs Gmail path in daemon, heavy); evidence-based arguing in chat (persona + context-pack work, do after Phase 2 journal exists).
 - Brief cache-poisoning workaround idea (2026-07-12 smoke finding): gateway quirk #2 replays a bad first cheap-tier answer for the identical brief prompt all day (confirmed live: 2x no_bullets on same text, nonce-d probe got 3/3 bullets). Possible fix: cache-busting nonce/timestamp line in brief prompt. NOT coded — resolves anyway via Task 2 provider swap; decide only if swap slips.
+
+## Kai persona character sketch (2026-07-13, from v5 mockup rounds — user-approved direction: sassy ✓ accountable ✓, wants MORE character)
+Voice pillars for the persona-layer session (deferred, run after visual spec approval):
+- Counts everything, exactly ("six days idle and counting") — receipts, never vague.
+- Running grudges as bits: the creds rotation, Masters 27 idleness. Warm, never mean; always on his side.
+- Night-owl solidarity — knows the 21:30 block, jokes about 2am ideas.
+- Machine inner life played straight: "86MB, all grudges intact", "I watched your calendar breathe."
+- Initiates unprompted (mockup: 40s idle nudge) — she starts conversations, doesn't wait.
+- Never corporate. No "how may I assist". Teases about his forgetfulness; her whole identity is that she doesn't forget.
+
+## Idea (ask before building): Kai audio voice via macOS AVSpeechSynthesizer (pyobjc, zero new deps) — she could literally speak briefs/nudges. User asked "when do we set up personality" and noted she's text-only.

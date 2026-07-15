@@ -25,11 +25,44 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
     - Voice input (the other feature the user picked, item #3 from the post-B1 options) is queued to be brainstormed after B2 — not started.
 13. 🟢 **KAI — Active Companion: design APPROVED 2026-07-12** (all 3 decisions ruled: anti-nag = roster rotation, no hard surface cap, "drop it" mutes — NOT surface-twice-then-park; dispatch v1 = visible iTerm terminals as specced; provider = keep existing work key for now, NO personal-key spend — Phase 0 is now free-provider fallback readiness (Gemini/NVIDIA NIM canary-tested, swap = PROVIDER_ORDER .env edit) with hard deadline before the key dies 2026-07-31). This is the umbrella vision that reframes everything post-v1: agentic-os becomes Kai's body (`kai-integration-vision` made concrete). Spec (approved, decisions folded in): `docs/superpowers/specs/2026-07-12-kai-active-design.md` — read it before doing ANY Kai work; do not re-derive or re-present the design. Spec self-review done 2026-07-12. **Implementation plan WRITTEN: `docs/superpowers/plans/2026-07-12-kai-phase0-phase1.md`** (10 tasks, TDD, Phase 0 = Tasks 1-2 canary + live swap proof, Phase 1 = Tasks 3-10 persona/loops/noticer/mute/brief/heartbeat/panel-strip/live-smoke). **Execution mode chosen: subagent-driven-development** (fresh subagent per task, review between tasks, ONE at a time per portfolio rule). Next concrete step: dispatch Task 1 (canary module + CLI). Task 10 bundles the never-run Board UI smoke checklist (item 9). Kai's Phase 5 = resuming B2 (item 12 above) unchanged; B2's locked decisions stand. Vision context (companion-first, "she argues and remembers", dreamer/executor split, secret glasses step-2 → mind must stay portable in ~/brain) is in the spec's Vision section and in Claude's auto-memory `kai-vision`.
 
-### Kai Phase 0+1 — Task 10 COMPLETE (2026-07-12 evening) — next: merge
+### Kai Phase 2 — She Remembers: BUILT (2026-07-15), awaiting live smoke
+
+Distill now writes `~/brain/kai/journal/YYYY-MM-DD.md` (episodic, weekday
+headers, bullet-filtered, agentd-committed via gitops); context pack carries
+the newest 3 journal days (2.5k char cap, newest always survives); grep skips
+journal to avoid dupes; persona.md rewritten to the chosen JARVIS-grade voice
+(sharp/witty/argues-with-citations, mixed sir/boss/nickname address — chosen
+2026-07-15); `memories/chat_log.md` retired as a write target. Kai 2.0 DB
+migration RAN AND WAS REVERSED on review: all 67 rows are Jun 5-6 voice-test
+transcripts ("open Spotify", STT garble), zero durable facts — deliberately
+NOT imported so grep retrieval stays clean; DB stays in ~/Kai 2.0 for the
+Phase 4 archive. Plan: `docs/superpowers/plans/2026-07-15-kai-phase2-memory.md`.
+Tests: 264/264. Branch `kai-phase2` merged to main locally (not pushed).
+
+**Live smoke (needs Suprasidh, ~20 min + a week of ambient):**
+- [ ] Persona voice session: chat with her, iterate persona.md wording until
+      the JARVIS energy lands (address mixing, roast level).
+- [ ] Have 1-2 real panel chats, close panel → check a journal file appeared
+      under ~/brain/kai/journal/ with sane bullets + an `agentd: kai journal`
+      commit in ~/brain (15-min debounce shared with brief — may lag).
+- [ ] Next day: ask "what did I tell you yesterday?" — she must cite the
+      journal. (Gateway quirk: if the reply is empty/weird, REWORD, don't
+      resend.)
+- [ ] Check one evening brief now cites journal lines when arguing.
+- [ ] Week-long: react to ~3 briefs; tune persona/thresholds as needed.
+- [ ] agentd restart onto merged main (it's running pre-Phase-2 code).
+
+### Kai Phase 0+1 — MERGED to main (2026-07-12 night)
+
+Branch `kai-phase0-phase1` fast-forward merged to main at 4e7d361 (257/257 on merged main), branch deleted. Repo published: **private GitHub `suprxsidh/agentic-os`**, main tracking origin/main. Next: v3 mockup verdict (visual redesign below).
+
+### Kai Phase 0+1 — Task 10 COMPLETE (2026-07-12 evening) — merged, see above
 
 All smoke checks PASS, evidence in docs/RAM_GATE.md "Kai Phase 1" section: heartbeat/self-repair/canary/roster, urgent-path (notification + per-day dedup verified live, smoke event deleted), RAM gate 86MB, panel render, banner delivery user-confirmed. Panel smoke found 2 real rendering bugs, fixed in `260515f` (#kai strip was a third flex column crushing the board → now grid row full-width; brief markdown displayed literally → escaped-then-emphasized, `- `→`•`; 257/257 tests + rendered-screenshot verified). Docs commits: 0bd4e5a, + RAM_GATE updates. **agentd relaunched CLEAN** (no forced KAI_BRIEF_WINDOW, PID 45185, log /tmp/agentd.log) — brief window back to real 19:00-21:00. Gateway cache poisoning self-resolved same day (15:54 brief call succeeded; latest_brief.json is real). Persona voice session still deferred by user. **NEXT STEP: merge `kai-phase0-phase1` via superpowers:finishing-a-development-branch** (user decision: merge/PR/keep), then resume visual redesign below. Task 2 (provider swap) still PARKED, hard deadline Jul 31.
 
 ### Kai visual redesign — brainstorm state (2026-07-12, decisions LOCKED, do not re-ask)
+
+**v3 REJECTED by user 2026-07-12 night** ("nah dont like" — fbm fog read as murky smoke; capture box was a static div, not clickable). GL spec amendment = **decide after a RAM check** (measure panel RSS with shader running before amending). **v4 = current candidate: `aurora-panel-v4-arc.html`** — defined aurora-curtain arc crowning Kai (centre-weighted, Kai is the light source), her words in New York serif (system, zero deps), real `<input>` with focus glow + Enter reply-swap, canvas `pointer-events:none`, shader pauses on hidden + reduced-motion honored, columns dim-until-hover. Screenshot-iterated 4× via agent-browser; input verified live. **v4 feedback (2026-07-13): "0 personality", panel too small — two NEW locked requirements: (1) panel occupies the FULL SCREEN, (2) Kai must have personality/voice.** **v5 = current candidate: `aurora-panel-v5-full.html`** — full-viewport, Kai's brief line + replies rewritten in-voice (warm, slightly sassy, holds him accountable), pattern-matched canned reply engine for the demo (identity rule ordered above greeting — "hi who are u" must get the identity answer), thinking-dots beat before replies. Real voice = persona-layer session (still deferred — user now asking when; propose right after visual spec approval). **v5 round 2 (2026-07-13): user confirmed sassy + accountable land; wants MORE character** — replies punched up (machine inner life, running grudges as bits, night-owl solidarity, exact counts) + 40s idle self-nudge (she initiates). Character sketch for the persona session captured in future_plans.md, alongside an ask-first TTS idea (AVSpeechSynthesizer, zero deps). r3: capabilities rule ("what can u do") + question-shaped guard (interrogative start OR trailing "?" never gets the capture-fallback). Awaiting v5-r3 verdict — steer to verdict, stop whack-a-mole on canned matcher holes (real build = LLM handles all input).
 
 User wants Kai's panel "futuristic, super pretty"; user PAUSED visual work 2026-07-12 ~16:00 ("lets do the visual later") mid-mockup-iteration — resume at mockup review, NOT at questions. Locked: **direction = Aurora with OLED discipline** (near-black base, violet→teal aurora behind content, frosted-glass cards, single accent family, hairline dividers, restrained micro-motion). Rejected: exact-JARVIS (user), cyberpunk neon/HUD (presented, not chosen), plain footer-strip layout (v1 "too plain"). **Locked additions from mockup rounds: Kai is the CENTRE of attention — v3 "nucleus" layout chosen (Kai's words dead-centre, aurora core breathing behind her, schedule/tasks columns at the edges, capture field under her words)**; user asked for "some 3js" → implemented as **raw WebGL fragment shader** (fbm flowing aurora, violet→magenta→teal), NO three.js dep — pending user sign-off on look + on the spec amendment replacing "one CSS-animated layer" with "one half-res shader canvas, render loop paused when panel hidden; runs in WebKit's WebContent process so agentd RAM gate untouched". Scope still whole panel, orb/avatar NOT in v1, zero new deps. Mockups persisted: `.superpowers/brainstorm/25377-1783851094/content/` (v1 strip, v2 A-marquee/B-nucleus, **v3 nucleus+GL = current candidate**); companion server port 49831 (4h idle timeout — restart with same --project-dir reuses port). Remaining flow: v3 verdict → design sections approval → spec to `docs/superpowers/specs/2026-07-12-kai-visual-identity-design.md` → writing-plans → SDD. No code before spec approval (brainstorming HARD-GATE).
 
