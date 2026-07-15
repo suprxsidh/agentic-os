@@ -39,7 +39,7 @@ class CapturePanel(NSObject):
         self.input = NSTextField.alloc().initWithFrame_(
             NSMakeRect(16, PANEL_HEIGHT - 40, PANEL_WIDTH - 32, 24)
         )
-        self.input.setPlaceholderString_("capture, /plate, or ?ask a question…")
+        self.input.setPlaceholderString_("talk to me — !date @client #tag saves a task")
         self.input.setDelegate_(self)
         self.panel.contentView().addSubview_(self.input)
 
@@ -118,29 +118,30 @@ class CapturePanel(NSObject):
         movement = notification.userInfo().get("NSTextMovement")
         if movement != _NSReturnTextMovement:
             return
-        raw = self.input.stringValue().strip()
-        if not raw:
-            return
+        raw = self.input.stringValue()
         self.input.setStringValue_("")
-        if raw == "/plate":
+        self._dispatch(raw)
+
+    def _dispatch(self, raw: str) -> None:
+        from ..routing import route_input
+
+        kind, payload = route_input(raw, len(self.pending_actions))
+        if kind == "plate":
             self.refreshBoard_(None)
-        elif raw.lower() in ("yes", "ok") and self.pending_actions:
-            if len(self.pending_actions) == 1:
-                self._start_confirm(self.pending_actions[0].id)
-            else:
-                self._reload_with_overlay(
-                    "multiple proposals pending — use the Confirm buttons"
-                )
-        elif raw.startswith("?"):
-            question = raw[1:].strip()
-            if question:
-                self._reload_with_overlay("thinking…")
-                threading.Thread(
-                    target=self._chat_, args=(question,), daemon=True
-                ).start()
-        else:
+        elif kind == "confirm":
+            self._start_confirm(self.pending_actions[0].id)
+        elif kind == "confirm_ambiguous":
+            self._reload_with_overlay(
+                "multiple proposals pending — use the Confirm buttons"
+            )
+        elif kind == "capture":
             threading.Thread(
-                target=self._capture_, args=(raw,), daemon=True
+                target=self._capture_, args=(payload,), daemon=True
+            ).start()
+        elif kind == "chat":
+            self._reload_with_overlay("thinking…")
+            threading.Thread(
+                target=self._chat_, args=(payload,), daemon=True
             ).start()
 
     # --- board building (background threads) ----------------------------
