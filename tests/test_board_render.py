@@ -175,3 +175,10 @@ def test_kai_strip_spans_full_width_not_flex_column():
     html = render_board(_empty_model(), date(2026, 7, 12), kai_brief="- x")
     assert "grid-column: 1 / -1" in html
     assert "clear: both" not in html
+
+
+def test_overlay_renders_markdown_not_raw():
+    html = render_board(_model(), TODAY, overlay="**done** and *noted*")
+    assert "<strong>done</strong>" in html
+    assert "<em>noted</em>" in html
+    assert "**" not in html

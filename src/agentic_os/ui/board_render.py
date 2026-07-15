@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import html as html_mod
-import re
 from datetime import date
 
 from ..board import BoardModel
 from ..task_model import Task
+from .text_render import render_md_block, render_md_line
 
 _CSS = """
 :root { color-scheme: light dark; }
@@ -77,20 +77,6 @@ function confirmPending(el) {
 
 def _esc(text: str) -> str:
     return html_mod.escape(str(text))
-
-
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
-_EM_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
-
-
-def _brief_line(line: str) -> str:
-    # brief text arrives as markdown bullets; escape first, then restore
-    # inline emphasis so ** / * never display literally
-    escaped = _esc(line)
-    if escaped.startswith("- "):
-        escaped = "• " + escaped[2:]
-    escaped = _BOLD_RE.sub(r"<strong>\1</strong>", escaped)
-    return _EM_RE.sub(r"<em>\1</em>", escaped)
 
 
 def _minutes(entry) -> int:
@@ -167,7 +153,7 @@ def render_board(
     pending = pending or []
     overlay_html = ""
     if overlay is not None or pending:
-        body = _esc(overlay) if overlay is not None else ""
+        body = render_md_block(overlay) if overlay is not None else ""
         overlay_html = (
             f'<div id="overlay">{body}{_render_pending(pending)}'
             '<button class="close" onclick="dismissOverlay()">&times;</button></div>'
@@ -176,7 +162,7 @@ def render_board(
     kai_html = ""
     if kai_brief:
         lines = "".join(
-            f"<div>{_brief_line(line)}</div>" for line in kai_brief.splitlines()
+            f"<div>{render_md_line(line)}</div>" for line in kai_brief.splitlines()
         )
         kai_html = f'<div id="kai"><span class="kai-label">Kai says</span>{lines}</div>'
 
