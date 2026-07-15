@@ -110,3 +110,13 @@ def test_upcoming_bucket_next_seven_days_sorted(tmp_path):
     store.add(Task(text="today thing", due=TODAY), "personal")
     model = build_board(store, tmp_path / "brain", [], TODAY)
     assert [t.text for _, _, t in model.upcoming] == ["tomorrow thing", "later in week"]
+
+
+def test_project_actions_carry_display_title(tmp_path):
+    projects = tmp_path / "brain" / "projects"
+    projects.mkdir(parents=True)
+    (projects / "agentic-os.md").write_text(
+        "# 🚀 Agentic OS\n\n## Next 3 actions\n1. Merge the PR\n"
+    )
+    model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY)
+    assert model.project_actions == [("🚀 Agentic OS", ["Merge the PR"])]

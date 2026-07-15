@@ -94,5 +94,8 @@ def build_board(
         overdue=overdue,
         due_today=due_today,
         upcoming=upcoming,
-        project_actions=read_next_actions(brain_root),
+        project_actions=[
+            (title, actions)
+            for _stem, title, actions in read_next_actions(brain_root)
+        ],
     )

@@ -57,16 +57,27 @@ def _extract_next_actions(text: str) -> list[str]:
     return [text for _, text in items]
 
 
-def read_next_actions(brain_root: Path) -> list[tuple[str, list[str]]]:
+def _extract_title(text: str, fallback: str) -> str:
+    for line in text.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip() or fallback
+    return fallback
+
+
+def read_next_actions(brain_root: Path) -> list[tuple[str, str, list[str]]]:
+    """(stem, display_title, actions) per project. The stem is the canonical
+    key (complete_next_action looks files up by it); the title is the file's
+    H1 and is display-only."""
     projects_dir = brain_root / "projects"
     if not projects_dir.exists():
         return []
 
     out = []
     for p in sorted(projects_dir.glob("*.md")):
-        actions = _extract_next_actions(p.read_text())
+        text = p.read_text()
+        actions = _extract_next_actions(text)
         if actions:
-            out.append((p.stem, actions))
+            out.append((p.stem, _extract_title(text, p.stem), actions))
 
     return out
 

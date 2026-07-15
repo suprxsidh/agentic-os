@@ -17,7 +17,7 @@ def test_extracts_numbered_items_under_heading(tmp_path):
         "## Next 3 actions\n1. Merge the PR\n2. Start Phase 4\n3. Write docs\n",
     )
     assert read_next_actions(tmp_path) == [
-        ("agentic-os", ["Merge the PR", "Start Phase 4", "Write docs"])
+        ("agentic-os", "Agentic OS", ["Merge the PR", "Start Phase 4", "Write docs"])
     ]
 
 
@@ -36,15 +36,15 @@ def test_stops_at_next_heading(tmp_path):
         "kai-2",
         "## Next 3 actions\n1. Absorb Spotify\n\n## Standing constraints\n1. Not a next action\n",
     )
-    assert read_next_actions(tmp_path) == [("kai-2", ["Absorb Spotify"])]
+    assert read_next_actions(tmp_path) == [("kai-2", "kai-2", ["Absorb Spotify"])]
 
 
 def test_multiple_projects_sorted_by_filename(tmp_path):
     _write(tmp_path, "zzz-project", "## Next 3 actions\n1. Z action\n")
     _write(tmp_path, "aaa-project", "## Next 3 actions\n1. A action\n")
     assert read_next_actions(tmp_path) == [
-        ("aaa-project", ["A action"]),
-        ("zzz-project", ["Z action"]),
+        ("aaa-project", "aaa-project", ["A action"]),
+        ("zzz-project", "zzz-project", ["Z action"]),
     ]
 
 
@@ -65,7 +65,7 @@ def test_complete_removes_and_renumbers_middle_item(tmp_path):
     )
     removed = complete_next_action(tmp_path, "agentic-os", 2)
     assert removed == "Second"
-    assert read_next_actions(tmp_path) == [("agentic-os", ["First", "Third"])]
+    assert read_next_actions(tmp_path) == [("agentic-os", "Agentic OS", ["First", "Third"])]
 
 
 def test_complete_last_item_writes_placeholder(tmp_path):
@@ -106,7 +106,7 @@ def test_complete_preserves_surrounding_sections(tmp_path):
     complete_next_action(tmp_path, "kai-2", 1)
     text = (tmp_path / "projects" / "kai-2.md").read_text()
     assert "## Standing constraints\n1. Not a next action" in text
-    assert read_next_actions(tmp_path) == [("kai-2", ["Ship UI"])]
+    assert read_next_actions(tmp_path) == [("kai-2", "kai-2", ["Ship UI"])]
 
 
 def test_complete_rejects_path_traversal_in_project_name(tmp_path):
@@ -124,3 +124,19 @@ def test_complete_preserves_blank_line_before_next_heading(tmp_path):
     complete_next_action(tmp_path, "kai-2", 1)
     text = (tmp_path / "projects" / "kai-2.md").read_text()
     assert text == "## Next 3 actions\n1. Ship UI\n\n## Standing constraints\n1. X\n"
+
+
+def test_reader_returns_h1_title_with_emoji(tmp_path):
+    _write(
+        tmp_path,
+        "agentic-os",
+        "# 🚀 Agentic OS\n\n## Next 3 actions\n1. Merge the PR\n",
+    )
+    assert read_next_actions(tmp_path) == [
+        ("agentic-os", "🚀 Agentic OS", ["Merge the PR"])
+    ]
+
+
+def test_reader_title_falls_back_to_stem_without_h1(tmp_path):
+    _write(tmp_path, "deck", "## Next 3 actions\n1. Ship it\n")
+    assert read_next_actions(tmp_path) == [("deck", "deck", ["Ship it"])]

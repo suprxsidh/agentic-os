@@ -34,7 +34,10 @@ def build_plate(
             due_today.append((cat, idx, task))
 
     sorted_events = sorted(events, key=lambda e: e.start)
-    project_actions = read_next_actions(brain_root)
+    # keep stems here: Kai completes project actions by stem (file lookup)
+    project_actions = [
+        (stem, actions) for stem, _title, actions in read_next_actions(brain_root)
+    ]
 
     return Plate(
         overdue=overdue,
