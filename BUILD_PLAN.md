@@ -25,6 +25,25 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
     - Voice input (the other feature the user picked, item #3 from the post-B1 options) is queued to be brainstormed after B2 — not started.
 13. 🟢 **KAI — Active Companion: design APPROVED 2026-07-12** (all 3 decisions ruled: anti-nag = roster rotation, no hard surface cap, "drop it" mutes — NOT surface-twice-then-park; dispatch v1 = visible iTerm terminals as specced; provider = keep existing work key for now, NO personal-key spend — Phase 0 is now free-provider fallback readiness (Gemini/NVIDIA NIM canary-tested, swap = PROVIDER_ORDER .env edit) with hard deadline before the key dies 2026-07-31). This is the umbrella vision that reframes everything post-v1: agentic-os becomes Kai's body (`kai-integration-vision` made concrete). Spec (approved, decisions folded in): `docs/superpowers/specs/2026-07-12-kai-active-design.md` — read it before doing ANY Kai work; do not re-derive or re-present the design. Spec self-review done 2026-07-12. **Implementation plan WRITTEN: `docs/superpowers/plans/2026-07-12-kai-phase0-phase1.md`** (10 tasks, TDD, Phase 0 = Tasks 1-2 canary + live swap proof, Phase 1 = Tasks 3-10 persona/loops/noticer/mute/brief/heartbeat/panel-strip/live-smoke). **Execution mode chosen: subagent-driven-development** (fresh subagent per task, review between tasks, ONE at a time per portfolio rule). Next concrete step: dispatch Task 1 (canary module + CLI). Task 10 bundles the never-run Board UI smoke checklist (item 9). Kai's Phase 5 = resuming B2 (item 12 above) unchanged; B2's locked decisions stand. Vision context (companion-first, "she argues and remembers", dreamer/executor split, secret glasses step-2 → mind must stay portable in ~/brain) is in the spec's Vision section and in Claude's auto-memory `kai-vision`.
 
+### Provider swap DONE + distill root-cause fixed (2026-07-15 evening)
+
+Task 2 (parked since Phase 4) CLOSED. Free keys live in .env (gitignored, verified):
+Gemini `AQ.`-format auth key (works via ?key= param, no adapter change) + NVIDIA
+nvapi (expires 2027-07). Canary 6/6 PASS. PROVIDER_ORDER=gemini,openai_compat,anthropic
+— work key demoted to last resort until it dies Jul 31.
+- CONSTRAINT: meta/llama-3.3-70b-instruct LISTED but TIMES OUT on NIM serverless
+  (verified 3x, 45-90s). Both NIM slots run nvidia/llama-3.3-nemotron-super-49b-v1.5
+  (0.6s). llama-3.1-8b fails the echo canary (instruction-following) — don't use.
+- DISTILL ROOT CAUSE (dd0e6d8, local-only NOT pushed): "gateway-eaten"
+  no_bullets/empty outcomes were largely OUR bug — history passed as live
+  user/assistant turns made models CONTINUE the roleplay instead of distilling;
+  reproduced live on Gemini. Fix: _as_transcript() serializes to one TRANSCRIPT
+  user message. Live e2e via Gemini: outcome "written", clean bullets. 271/271.
+- agentd PID 94458 on current main. Live-e2e distill runs must use scratch dirs
+  (permission classifier blocks synthetic writes to the real journal — rightly).
+- NEXT: push dd0e6d8 (ask first), watch distill_status.json for "written" from
+  real chats, next-phase continuous testing round + persona voice session.
+
 ### Kai panel v2 — chat-default + aurora UI: ALL 7 TASKS DONE (2026-07-15, branch `kai-panel-v2` @ 4238c99), smoke round 1 PASSED — merge decision next
 
 Task 7 smoke run 2026-07-15 with Suprasidh: verdict "fine", continuous testing
