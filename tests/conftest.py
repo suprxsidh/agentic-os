@@ -1,0 +1,30 @@
+from datetime import date, datetime
+
+import pytest
+
+from agentic_os.board import BoardModel, TimelineEntry
+from agentic_os.task_model import Task
+
+
+def _dt(h, m=0):
+    return datetime(2026, 7, 6, h, m)
+
+
+@pytest.fixture
+def minimal_model():
+    # one task text carries <script> so escaping tests are meaningful
+    return BoardModel(
+        timeline=[
+            TimelineEntry("free", _dt(8), _dt(9), "", ""),
+            TimelineEntry("event", _dt(9), _dt(10), "standup", "Work"),
+            TimelineEntry("free", _dt(10), _dt(20), "", ""),
+        ],
+        span_start=_dt(8),
+        span_end=_dt(20),
+        calendar_error=False,
+        overdue=[
+            ("work", 1, Task(text="fix <script>alert(1)</script>", due=date(2026, 7, 1)))
+        ],
+        due_today=[("personal", 2, Task(text="call dentist", due=date(2026, 7, 6)))],
+        project_actions=[("agentic-os", ["board UI"])],
+    )
