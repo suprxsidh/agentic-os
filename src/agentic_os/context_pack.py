@@ -10,6 +10,8 @@ from .plate import build_plate, render_plate
 
 _MAX_GREP_HITS = 20
 _MIN_KEYWORD_LEN = 4
+_JOURNAL_FILES = 3
+_JOURNAL_CHAR_CAP = 2500
 
 
 def build_context_pack(
@@ -37,6 +39,10 @@ def build_context_pack(
             + "\n".join(f"- {l.key}: {l.text}" for l in open_loops)
         )
 
+    journal = _recent_journal(brain_root)
+    if journal:
+        parts.append("\nRecent journal (Kai's episodic memory):\n" + journal)
+
     keywords = {
         s for w in message.split() if len(s := w.strip(".,!?\"'").lower()) >= _MIN_KEYWORD_LEN
     }
@@ -47,12 +53,34 @@ def build_context_pack(
     return "".join(parts)
 
 
+def _recent_journal(brain_root: Path) -> str:
+    journal_dir = brain_root / "kai" / "journal"
+    if not journal_dir.is_dir():
+        return ""
+    chunks: list[str] = []
+    total = 0
+    # newest first so the cap always sacrifices older days, then restore order.
+    # `if chunks and ...` guarantees the newest file is always included even
+    # when it alone exceeds the cap — an oversized day must not blank the section.
+    for path in sorted(journal_dir.glob("*.md"))[-_JOURNAL_FILES:][::-1]:
+        try:
+            text = path.read_text(errors="replace").strip()
+        except OSError:
+            continue
+        if chunks and total + len(text) > _JOURNAL_CHAR_CAP:
+            break
+        chunks.append(text)
+        total += len(text)
+    return "\n\n".join(reversed(chunks))
+
+
 def _grep_brain(brain_root: Path, keywords: set[str]) -> str:
     hits: list[str] = []
     for path in sorted(brain_root.rglob("*.md")):
         if ".git" in path.parts:
             continue
-        if path.relative_to(brain_root) == Path("kai") / "loops.md":
+        rel = path.relative_to(brain_root)
+        if rel == Path("kai") / "loops.md" or rel.parts[:2] == ("kai", "journal"):
             continue
         try:
             text = path.read_text(errors="replace")

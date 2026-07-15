@@ -121,3 +121,44 @@ def test_context_pack_excludes_muted_loops_from_grep(tmp_path):
     # Muted loop's text must not appear in "Relevant notes" section via grep
     # (kai/loops.md must be excluded from _grep_brain)
     assert "vyoma blocked on api schema details" not in pack
+
+
+def _write_journal(brain_root, name, text):
+    d = brain_root / "kai" / "journal"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(text)
+
+
+def test_context_pack_includes_recent_journal(tmp_path):
+    _write_journal(
+        tmp_path, "2026-07-14.md", "# 2026-07-14 (Tuesday)\n- he said vyoma ships this week\n"
+    )
+    pack = build_context_pack(BrainStore(tmp_path), tmp_path, events=[], today=TODAY, message="hello there")
+    assert "Recent journal" in pack
+    assert "2026-07-14 (Tuesday)" in pack
+    assert "he said vyoma ships this week" in pack
+
+
+def test_context_pack_journal_keeps_only_newest_three_days(tmp_path):
+    for day in ("2026-07-10", "2026-07-11", "2026-07-12", "2026-07-13"):
+        _write_journal(tmp_path, f"{day}.md", f"# {day}\n- entry for {day}\n")
+    pack = build_context_pack(BrainStore(tmp_path), tmp_path, events=[], today=TODAY, message="hello there")
+    assert "entry for 2026-07-10" not in pack
+    assert all(f"entry for {d}" in pack for d in ("2026-07-11", "2026-07-12", "2026-07-13"))
+
+
+def test_context_pack_journal_char_cap_prefers_newest(tmp_path):
+    _write_journal(tmp_path, "2026-07-12.md", "# 2026-07-12\n" + "- old filler line\n" * 200)
+    _write_journal(tmp_path, "2026-07-13.md", "# 2026-07-13\n- newest important line\n")
+    pack = build_context_pack(BrainStore(tmp_path), tmp_path, events=[], today=TODAY, message="hello there")
+    assert "newest important line" in pack
+    assert "old filler line" not in pack  # 200 lines blow the cap; whole old file dropped
+
+
+def test_context_pack_grep_skips_journal_files(tmp_path):
+    _write_journal(tmp_path, "2026-07-13.md", "# 2026-07-13\n- gravbox needs a demo\n")
+    pack = build_context_pack(
+        BrainStore(tmp_path), tmp_path, events=[], today=TODAY, message="tell me about gravbox"
+    )
+    # the journal line appears once (journal section), not again as a grep hit
+    assert pack.count("gravbox needs a demo") == 1
