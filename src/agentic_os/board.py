@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from .brain import BrainStore
@@ -31,6 +31,7 @@ class BoardModel:
     calendar_error: bool
     overdue: list[tuple[str, int, Task]]
     due_today: list[tuple[str, int, Task]]
+    upcoming: list[tuple[str, int, Task]]   # due within the next 7 days
     project_actions: list[tuple[str, list[str]]]
 
 
@@ -76,6 +77,14 @@ def build_board(
         (cat, idx, t) for cat, idx, t in open_tasks
         if t.due is not None and t.due == today
     ]
+    horizon = today + timedelta(days=7)
+    upcoming = sorted(
+        (
+            (cat, idx, t) for cat, idx, t in open_tasks
+            if t.due is not None and today < t.due <= horizon
+        ),
+        key=lambda item: item[2].due,
+    )
     timeline, span_start, span_end = _build_timeline(events, today)
     return BoardModel(
         timeline=timeline,
@@ -84,5 +93,6 @@ def build_board(
         calendar_error=calendar_error,
         overdue=overdue,
         due_today=due_today,
+        upcoming=upcoming,
         project_actions=read_next_actions(brain_root),
     )

@@ -46,3 +46,22 @@ def test_columns_scroll_when_content_overflows():
     assert "max-height: 100%" in col_rule, col_rule
     assert "overflow-y: auto" in col_rule, col_rule
     assert "overflow: hidden" not in col_rule, col_rule
+
+
+def test_state_renders_upcoming_with_due_chip(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert "<h2>Upcoming</h2>" in html
+    assert "ship panel" in html
+    assert '<span class="due">' in html
+
+
+def test_projects_render_collapsed_with_count_and_toggle(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert '"proj collapsed"' in html
+    assert "toggleProj(this)" in html
+    assert '<span class="cnt">1</span>' in html
+    shell = render_shell()
+    assert "function toggleProj" in shell
+    assert ".proj.collapsed" in shell

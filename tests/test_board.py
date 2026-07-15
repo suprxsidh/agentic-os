@@ -97,3 +97,16 @@ def test_calendar_error_flag_passthrough(tmp_path):
         _store(tmp_path), tmp_path / "brain", [], TODAY, calendar_error=True
     )
     assert model.calendar_error is True
+
+
+def test_upcoming_bucket_next_seven_days_sorted(tmp_path):
+    store = _store(tmp_path)
+    from agentic_os.task_model import Task
+
+    store.add(Task(text="later in week", due=date(2026, 7, 10)), "work")
+    store.add(Task(text="tomorrow thing", due=date(2026, 7, 7)), "personal")
+    store.add(Task(text="beyond window", due=date(2026, 8, 1)), "personal")
+    store.add(Task(text="undated thing", due=None), "work")
+    store.add(Task(text="today thing", due=TODAY), "personal")
+    model = build_board(store, tmp_path / "brain", [], TODAY)
+    assert [t.text for _, _, t in model.upcoming] == ["tomorrow thing", "later in week"]

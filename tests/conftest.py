@@ -26,5 +26,6 @@ def minimal_model():
             ("work", 1, Task(text="fix <script>alert(1)</script>", due=date(2026, 7, 1)))
         ],
         due_today=[("personal", 2, Task(text="call dentist", due=date(2026, 7, 6)))],
+        upcoming=[("work", 3, Task(text="ship panel", due=date(2026, 7, 10)))],
         project_actions=[("agentic-os", ["board UI"])],
     )

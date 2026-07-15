@@ -41,6 +41,13 @@ _CSS = """
   .proj { padding: 4px 0; color: rgba(235,238,245,.75); }
   .proj strong { font-weight: 600; color: rgba(235,238,245,.92); }
   .proj .cat { display: block; }
+  .proj-head { display: flex; align-items: baseline; gap: 7px; cursor: pointer; }
+  .proj-head::before { content: "\25B8"; font-size: 9px; color: rgba(235,238,245,.4);
+         transition: transform .2s ease; }
+  .proj:not(.collapsed) .proj-head::before { transform: rotate(90deg); }
+  .cnt { font: 10.5px "SF Mono", ui-monospace, monospace; color: rgba(235,238,245,.35); }
+  .proj.collapsed .proj-acts { display: none; }
+  .due { font: 10.5px "SF Mono", ui-monospace, monospace; color: rgba(139,92,246,.75); }
   .nucleus { position: absolute; z-index: 3; left: 50%; top: 47%;
              transform: translate(-50%, -50%); width: min(560px, 50vw); text-align: center; }
   .kai-name { font: 700 13px/1 -apple-system, sans-serif; letter-spacing: .46em; text-transform: uppercase;
@@ -110,6 +117,7 @@ function completeTask(el){
         index: parseInt(el.dataset.index, 10)});
   el.classList.add('done');
 }
+function toggleProj(el){ el.parentElement.classList.toggle('collapsed'); }
 function confirmPending(el){
   post({action: "confirm_pending", id: parseInt(el.dataset.id, 10)});
   el.disabled = true;
@@ -272,11 +280,16 @@ def _render_schedule(model: BoardModel) -> str:
     return "".join(parts)
 
 
-def _task_row(cat: str, idx: int, task) -> str:
+def _task_row(cat: str, idx: int, task, show_due: bool = False) -> str:
+    due = (
+        f' <span class="due">{task.due.strftime("%a")} {task.due.day}</span>'
+        if show_due and task.due is not None
+        else ""
+    )
     return (
         f'<div class="task"><span class="box" data-category="{_esc(cat)}" '
         f'data-index="{idx}" onclick="completeTask(this)"></span>'
-        f'<span>{_esc(task.text)} <span class="cat">{_esc(cat)}</span></span></div>'
+        f'<span>{_esc(task.text)} <span class="cat">{_esc(cat)}</span>{due}</span></div>'
     )
 
 
@@ -291,11 +304,20 @@ def _render_tasks(model: BoardModel) -> str:
         parts.extend(_task_row(c, i, t) for c, i, t in model.due_today)
     else:
         parts.append('<div class="note">nothing due</div>')
+    parts.append("<h2>Upcoming</h2>")
+    if model.upcoming:
+        parts.extend(_task_row(c, i, t, show_due=True) for c, i, t in model.upcoming)
+    else:
+        parts.append('<div class="note">nothing this week</div>')
     parts.append("<h2>Projects</h2>")
     if model.project_actions:
         for name, actions in model.project_actions:
             acts = "".join(f'<span class="cat">{_esc(a)}</span>' for a in actions)
-            parts.append(f'<div class="proj"><strong>{_esc(name)}</strong>{acts}</div>')
+            parts.append(
+                f'<div class="proj collapsed"><div class="proj-head" onclick="toggleProj(this)">'
+                f'<strong>{_esc(name)}</strong><span class="cnt">{len(actions)}</span></div>'
+                f'<div class="proj-acts">{acts}</div></div>'
+            )
     else:
         parts.append('<div class="note">no project actions</div>')
     return "".join(parts)
