@@ -28,6 +28,18 @@ class _ExplodingChain:
         raise RuntimeError("provider down")
 
 
+class _SequenceChain:
+    """Returns one reply per call, in order — for testing the retry path."""
+
+    def __init__(self, replies):
+        self._replies = list(replies)
+        self.calls = []
+
+    def complete(self, tier, system, messages):
+        self.calls.append((tier, list(messages)))
+        return self._replies[len(self.calls) - 1]
+
+
 def test_distill_writes_journal_file_with_weekday_header(tmp_path):
     chain = _FakeChain("- he moved standup to 14:00")
     distill_conversation(chain, tmp_path, EXCHANGE, TODAY, tmp_path / "state")
@@ -156,6 +168,58 @@ def test_breadcrumb_records_no_bullets_outcome(tmp_path):
     chain = _FakeChain("Let me know what you'd like to do!")
     distill_conversation(chain, tmp_path, EXCHANGE, TODAY, state_dir)
     assert _read_status(state_dir) == {"date": "2026-07-06", "outcome": "no_bullets"}
+
+
+def test_distill_skips_journal_write_for_trivial_exchange_sentinel(tmp_path):
+    # regression: haiku ignores "output only bullet lines" on thin exchanges
+    # (a greeting, "thanks") and asks a clarifying question instead, which
+    # used to land as an indistinguishable-from-buggy "no_bullets" outcome
+    # (reproduced live 2026-07-15). The system prompt now asks the model to
+    # emit an explicit sentinel for trivial exchanges instead of guessing.
+    state_dir = tmp_path / "state"
+    chain = _FakeChain("SKIP: nothing substantive")
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY, state_dir)
+    assert not (tmp_path / JOURNAL).exists()
+    assert _read_status(state_dir) == {"date": "2026-07-06", "outcome": "skipped"}
+
+
+def test_distill_retries_once_after_noncompliant_reply_then_writes_bullets(tmp_path):
+    # live repro (2026-07-15) showed haiku sometimes ignores the sentinel
+    # instruction on the first try and asks for "the real transcript"
+    # instead — but complies once told, in a follow-up turn, that the
+    # transcript it already has is the complete one. One bounded retry.
+    chain = _SequenceChain([
+        "Could you share the full transcript between Suprasidh and Kai?",
+        "- he moved standup to 14:00",
+    ])
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY, tmp_path / "state")
+    assert "- he moved standup to 14:00" in (tmp_path / JOURNAL).read_text()
+    assert len(chain.calls) == 2
+
+
+def test_distill_retries_once_then_gets_skip_sentinel(tmp_path):
+    state_dir = tmp_path / "state"
+    chain = _SequenceChain([
+        "I need the actual transcript content to summarize.",
+        "SKIP: nothing substantive",
+    ])
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY, state_dir)
+    assert not (tmp_path / JOURNAL).exists()
+    assert _read_status(state_dir) == {"date": "2026-07-06", "outcome": "skipped"}
+    assert len(chain.calls) == 2
+
+
+def test_distill_gives_up_after_one_retry_still_noncompliant(tmp_path):
+    # bounded retry, not a loop — must not hammer the provider indefinitely
+    state_dir = tmp_path / "state"
+    chain = _SequenceChain([
+        "Could you share more context?",
+        "I still need more context to help with that, sorry.",
+    ])
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY, state_dir)
+    assert not (tmp_path / JOURNAL).exists()
+    assert _read_status(state_dir) == {"date": "2026-07-06", "outcome": "no_bullets"}
+    assert len(chain.calls) == 2
 
 
 def test_breadcrumb_records_error_outcome(tmp_path):

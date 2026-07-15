@@ -25,6 +25,75 @@ Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/
     - Voice input (the other feature the user picked, item #3 from the post-B1 options) is queued to be brainstormed after B2 — not started.
 13. 🟢 **KAI — Active Companion: design APPROVED 2026-07-12** (all 3 decisions ruled: anti-nag = roster rotation, no hard surface cap, "drop it" mutes — NOT surface-twice-then-park; dispatch v1 = visible iTerm terminals as specced; provider = keep existing work key for now, NO personal-key spend — Phase 0 is now free-provider fallback readiness (Gemini/NVIDIA NIM canary-tested, swap = PROVIDER_ORDER .env edit) with hard deadline before the key dies 2026-07-31). This is the umbrella vision that reframes everything post-v1: agentic-os becomes Kai's body (`kai-integration-vision` made concrete). Spec (approved, decisions folded in): `docs/superpowers/specs/2026-07-12-kai-active-design.md` — read it before doing ANY Kai work; do not re-derive or re-present the design. Spec self-review done 2026-07-12. **Implementation plan WRITTEN: `docs/superpowers/plans/2026-07-12-kai-phase0-phase1.md`** (10 tasks, TDD, Phase 0 = Tasks 1-2 canary + live swap proof, Phase 1 = Tasks 3-10 persona/loops/noticer/mute/brief/heartbeat/panel-strip/live-smoke). **Execution mode chosen: subagent-driven-development** (fresh subagent per task, review between tasks, ONE at a time per portfolio rule). Next concrete step: dispatch Task 1 (canary module + CLI). Task 10 bundles the never-run Board UI smoke checklist (item 9). Kai's Phase 5 = resuming B2 (item 12 above) unchanged; B2's locked decisions stand. Vision context (companion-first, "she argues and remembers", dreamer/executor split, secret glasses step-2 → mind must stay portable in ~/brain) is in the spec's Vision section and in Claude's auto-memory `kai-vision`.
 
+### Testing round 2026-07-15 late: 3 live bugs found + fixed (all LOCAL-ONLY, unpushed)
+
+During the continuous testing round three real bugs surfaced and were fixed. Suite now 293 green.
+
+**1. Provider chain never failed over (commit 4f62c47).** A live Gemini 503 crashed
+through to the panel instead of falling back to NIM — all three adapters let non-
+ProviderError exceptions escape (`raise_for_status()` on 5xx, uncaught connection
+errors, unguarded response parsing), and the raw httpx error leaked the Gemini API key
+(embedded in its URL). Fix: every adapter maps all failures to ProviderError; Gemini
+redacts the key from exception text. There was a test asserting the buggy contract
+(`test_other_status_error_propagates_unmapped`) — rewritten. 7 new regression tests.
+
+**2. Provider order was slow-first (fixed in .env, no commit — .env is gitignored).**
+PROVIDER_ORDER is now `anthropic,gemini,openai_compat` (was gemini,openai_compat,anthropic).
+Reason: when Gemini 503s, fallback was NIM nemotron at 14-30s/reply — user closed the panel
+in frustration. Anthropic-primary answers in ~5s. CONSTRAINT: revisit this order after the
+work key dies **Jul 31** — then anthropic can't be primary and the slow-fallback problem
+returns (candidate: queue a panel "thinking" indicator; noted for future_plans).
+
+**3. Kai couldn't remove a recurring course + gitops over-committed (commit 0292047).**
+User asked to "remove all upcoming GN5008/CH5002" (graduated). Kai silently did nothing.
+Three stacked causes, all fixed:
+  - `delete_event` used `EKSpanThisEvent` — could only kill ONE occurrence, so a recurring
+    course was structurally uncancellable. NEW action `cancel_upcoming_events` (confirm-policy)
+    matches by title, removes every future occurrence via `EKSpanFutureEvents` (one call per
+    series). Model prompt teaches it to prefer this over a pile of delete_event and that it
+    needs only the title (not each occurrence in the 8-day context window).
+  - Zero logging — the failure left no trace. NEW `obs.py` → `~/.config/agentic-os/actions.log`
+    logs provider ok/failover + every action proposed/executed/failed.
+  - gitops blind-swept 2030 lines of unrelated `~/brain` edits (from earlier Claude Code
+    sessions updating brain — NOT an intruder, confirmed with user) into one "agentd: chat
+    actions" commit. NEW `gitops.commit_files()`/`porcelain_files()` diff before/after each
+    action (`-uall` so untracked files list individually) and commit ONLY touched files.
+    TRADE-OFF (intended): an action that edits an already-dirty file won't commit it — prefer
+    under-committing to sweeping someone else's work.
+GN5008/CH5002 already deleted from the real calendar directly (0 remaining, 400-day scan).
+Verified cancel_upcoming_events end-to-end on a throwaway weekly event via the live Anthropic
+chain: model chose the bulk action, confirm removed the whole series.
+
+**Rolling-context proxy trigger raised 200k → 550k** (`~/.claude/settings.json`
+ROLLING_CONTEXT_TRIGGER=550000, TARGET=150000; proxy restarted, health confirms). User asked
+for ~1M eventually but settled on 550k for now. New sessions pick it up; this session's
+statusline still shows 200k math (env loaded at startup).
+
+**OPEN / NEXT:**
+- ✅ Pushed 4f62c47 + 0292047 to origin (2026-07-15, user approved). `main` in sync with `origin/main`.
+- Gemini key rotation: user deferred, not done yet. Still leaked-key risk until rotated.
+- ✅ Task #5 REPRODUCED AND FIXED (2026-07-15), **not yet committed** — TDD'd, 4 new
+  tests (20/20 `test_distill.py`, 290/290 full suite), verified live against real
+  `claude-haiku-4-5` (not just fake-chain tests). Root cause: thin/low-content exchanges
+  (bare greeting, "thanks") make haiku ignore "output only the bullet lines" and reply
+  with meta-commentary asking for "the real transcript" instead — zero lines start with
+  `- `, `no_bullets` fires. The parser was never the bug. First fix attempt (add a
+  `SKIP: nothing substantive` sentinel to `_SYSTEM`, even with few-shot examples and
+  explicit "this IS the complete transcript") **did not work live** — haiku kept asking
+  for the real transcript regardless of prompt wording (tested 3x). What actually works:
+  a **bounded single retry** — on a noncompliant first reply, send one corrective
+  follow-up turn ("that transcript IS complete, no questions") appended to the same
+  conversation; haiku complies 3/3 live runs on retry. Implemented in `distill.py`:
+  `_is_compliant()` gate + `_RETRY_NUDGE` messages, capped at one retry (never loops).
+  New `skipped` outcome (intentional, no journal write) is now distinct from `no_bullets`
+  (genuine contract violation surviving the retry — still worth investigating if seen).
+  End-to-end live check: "thanks"/"hey" → `skipped`, no journal write; GN5008-style
+  substantive exchange → `written` with correct bullets. Diff: `src/agentic_os/distill.py`,
+  `tests/test_distill.py` — needs commit + (per standing rule) explicit ask before push.
+- Monitor still watching OLD /private/tmp/agentd.log (process stdout); the useful structured
+  log is now ~/.config/agentic-os/actions.log — repoint if continuing testing.
+- agentd running PID 59048 on current (fixed) main-local code, now matching pushed origin/main.
+
 ### Provider swap DONE + distill root-cause fixed (2026-07-15 evening)
 
 Task 2 (parked since Phase 4) CLOSED. Free keys live in .env (gitignored, verified):

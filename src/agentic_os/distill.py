@@ -5,9 +5,12 @@ Best-effort by design: any failure (no provider, network, quota, disk, git)
 is swallowed. Never called when no real exchange happened, so capture/board
 stay zero-LLM. Journal entries are what lets Kai cite him back ("you said on
 Tuesday…"): read by brief._journal_slice and context_pack's recent-journal
-section. Every outcome (written/no_exchange/empty/no_bullets/error) is
-recorded to state_dir/distill_status.json so a silent no-write is
-diagnosable instead of indistinguishable from "never ran"."""
+section. Every outcome (written/no_exchange/empty/skipped/no_bullets/error)
+is recorded to state_dir/distill_status.json so a silent no-write is
+diagnosable instead of indistinguishable from "never ran". `skipped` is an
+intentional no-op (model judged the exchange too trivial to log); a
+residual `no_bullets` means the model ignored the bullet/sentinel contract
+entirely and is worth investigating."""
 from __future__ import annotations
 
 import json
@@ -17,13 +20,35 @@ from pathlib import Path
 from .gitops import maybe_commit
 from .providers import ChatMessage
 
+_SKIP_SENTINEL = "SKIP: nothing substantive"
+
 _SYSTEM = (
     "You summarize chat transcripts. Distill the transcript between "
     "Suprasidh and Kai into 1-4 short journal bullet lines: what he said, "
     "decided, or committed to; tasks/events touched; open threads. Past "
     "tense, refer to him as 'he'. Output only the bullet lines, each "
-    "starting with '- '."
+    "starting with '- '. If the exchange is trivial (e.g. a greeting or a "
+    f"bare acknowledgement) and there is nothing substantive to log, output "
+    f"exactly this line and nothing else: {_SKIP_SENTINEL}"
 )
+
+# The cheap tier (haiku) sometimes ignores _SYSTEM on thin exchanges and
+# asks for "the real transcript" instead of following the bullet/sentinel
+# contract — reproduced live 2026-07-15. A corrective follow-up turn fixes
+# it reliably (confirmed live, 3/3 runs); bounded to one retry so a still-
+# noncompliant model doesn't get hammered.
+_RETRY_NUDGE = (
+    "That transcript IS the complete, entire exchange — there is nothing "
+    "else to provide. Reply with ONLY bullet lines starting with '- ', or "
+    f"the exact text '{_SKIP_SENTINEL}'. No questions, no requests for more "
+    "context."
+)
+
+
+def _is_compliant(raw: str) -> bool:
+    return raw == _SKIP_SENTINEL or any(
+        line.strip().startswith("- ") for line in raw.splitlines()
+    )
 
 
 def _as_transcript(history: list[ChatMessage]) -> ChatMessage:
@@ -57,9 +82,23 @@ def distill_conversation(
         if not {"user", "assistant"} <= roles:
             _record_outcome(state_dir, today, "no_exchange")
             return  # no real exchange — make no LLM call at all
-        raw = chain.complete("cheap", _SYSTEM, [_as_transcript(history)]).strip()
+        transcript_msg = _as_transcript(history)
+        raw = chain.complete("cheap", _SYSTEM, [transcript_msg]).strip()
         if not raw:
             _record_outcome(state_dir, today, "empty")
+            return
+        if not _is_compliant(raw):
+            retry_messages = [
+                transcript_msg,
+                ChatMessage(role="assistant", content=raw),
+                ChatMessage(role="user", content=_RETRY_NUDGE),
+            ]
+            raw = chain.complete("cheap", _SYSTEM, retry_messages).strip()
+            if not raw:
+                _record_outcome(state_dir, today, "empty")
+                return
+        if raw == _SKIP_SENTINEL:
+            _record_outcome(state_dir, today, "skipped")
             return
         # The gateway sometimes ignores _SYSTEM and returns generic assistant
         # chatter instead of bullets — keep only lines matching the contract

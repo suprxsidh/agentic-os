@@ -95,3 +95,22 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - read_next_actions returns (stem, title, actions): stem is the canonical key
   (completes, plate/LLM), title (file H1, emoji-capable) is display-only. Never
   feed titles back into complete_next_action.
+- PROVIDER_ORDER (.env, gitignored) is `anthropic,gemini,openai_compat` as of
+  2026-07-15 — anthropic FIRST because Gemini 503s fell back to NIM at 14-30s and
+  the user closed the panel. REVISIT after the work key dies Jul 31: anthropic
+  can't be primary then, so the slow-fallback problem returns.
+- Provider adapters MUST map every failure to ProviderError (5xx, connect errors,
+  malformed success bodies) so ProviderChain fails over. Never let raise_for_status()
+  or a raw httpx exception escape — Gemini's URL-bearing messages leak the API key.
+  Gemini adapter redacts the key from exception text. (regression: 4f62c47)
+- Calendar: `delete_event` removes ONE occurrence (EKSpanThisEvent).
+  `cancel_upcoming_events(title)` removes ALL future occurrences incl. whole
+  recurring series (EKSpanFutureEvents). Use the latter for "remove all upcoming X".
+- Structured action/provider log: `~/.config/agentic-os/actions.log` (obs.get_logger).
+  Separate from process stdout (/private/tmp/agentd.log). Check it first when a chat
+  action silently does nothing.
+- gitops chat commits are file-scoped (commit_files + porcelain_files before/after
+  diff, -uall). NEVER git-add whole dirs — earlier Claude Code sessions leave
+  unrelated ~/brain edits dirty, and dir-scoped adds sweep them in (the 2026-07-15
+  2030-line over-commit). Trade-off: an action editing an already-dirty file won't
+  commit it — intended; prefer under-committing to clobbering another session's work.
