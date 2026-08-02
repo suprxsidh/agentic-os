@@ -1,9 +1,9 @@
 """The un-forgetter: pure-Python, zero-LLM scan producing scored Findings.
 Sources (spec §1.3): project-file staleness (mtime; human-waiting doubles),
 overdue tasks (via build_plate), hard sentinels (work-key death 2026-07-31,
-CREDS-PENDING-ROTATION age), imminent calendar events. dispatches.json is
-Phase 3. Writers (loops.md sync, notifications) live in heartbeat.py —
-scan() never mutates anything.
+CREDS-PENDING-ROTATION age, Masters-27 deadline countdown), imminent
+calendar events. dispatches.json is Phase 3. Writers (loops.md sync,
+notifications) live in heartbeat.py — scan() never mutates anything.
 """
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def _scan_sentinels(now: datetime) -> list[Finding]:
 def _scan_masters(store, today: date) -> list[Finding]:
     findings = []
     for _cat, _idx, task in store.list(include_done=False):
-        if _MASTERS_TAG not in task.tags or task.due is None:
+        if _MASTERS_TAG not in {t.lower() for t in task.tags} or task.due is None:
             continue
         days_left = (task.due - today).days
         if days_left < 0 or days_left > _MASTERS_HORIZON_DAYS:
