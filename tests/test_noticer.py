@@ -89,3 +89,61 @@ def test_imminent_event_is_urgent(tmp_path, monkeypatch):
     findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW, [soon, later])}
     assert findings["event-standup"].urgent
     assert "event-dinner" not in findings
+
+
+def test_masters_task_urgent_within_7_days(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    due = (NOW.date() + timedelta(days=5)).isoformat()
+    (brain / "tasks" / "personal.md").write_text(
+        f"- [ ] submit SOP draft !{due} #masters\n"
+    )
+    findings = {f.key: f for f in scan(BrainStore(brain), brain, NOW)}
+    masters_findings = [f for k, f in findings.items() if k.startswith("masters-")]
+    assert masters_findings and masters_findings[0].urgent
+    assert "submit SOP draft" in masters_findings[0].text
+    assert "due in 5d" in masters_findings[0].text
+
+
+def test_masters_task_not_urgent_beyond_7_days(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    due = (NOW.date() + timedelta(days=20)).isoformat()
+    (brain / "tasks" / "personal.md").write_text(
+        f"- [ ] pick recommenders !{due} #masters\n"
+    )
+    findings = [f for f in scan(BrainStore(brain), brain, NOW) if f.key.startswith("masters-")]
+    assert findings and not findings[0].urgent
+
+
+def test_masters_task_beyond_horizon_produces_no_finding(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    due = (NOW.date() + timedelta(days=45)).isoformat()
+    (brain / "tasks" / "personal.md").write_text(
+        f"- [ ] far off thing !{due} #masters\n"
+    )
+    keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
+    assert not any(k.startswith("masters-") for k in keys)
+
+
+def test_masters_task_without_due_date_ignored(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    (brain / "tasks" / "personal.md").write_text("- [ ] think about masters #masters\n")
+    keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
+    assert not any(k.startswith("masters-") for k in keys)
+
+
+def test_non_masters_task_ignored(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    due = (NOW.date() + timedelta(days=3)).isoformat()
+    (brain / "tasks" / "personal.md").write_text(f"- [ ] renew passport !{due}\n")
+    keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
+    assert not any(k.startswith("masters-") for k in keys)
+
+
+def test_overdue_masters_task_produces_no_masters_finding(tmp_path, monkeypatch):
+    brain = _brain(tmp_path, monkeypatch)
+    due = (NOW.date() - timedelta(days=2)).isoformat()
+    (brain / "tasks" / "personal.md").write_text(
+        f"- [ ] late thing !{due} #masters\n"
+    )
+    keys = [f.key for f in scan(BrainStore(brain), brain, NOW)]
+    assert not any(k.startswith("masters-") for k in keys)

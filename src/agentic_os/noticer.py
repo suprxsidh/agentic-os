@@ -20,6 +20,9 @@ WORK_KEY_DEATH = date(2026, 7, 31)
 _WAITING_RE = re.compile(r"blocked on|waiting (?:on|for)", re.IGNORECASE)
 _STALE_DAYS_MIN = 3
 _EVENT_HORIZON = timedelta(hours=2)
+_MASTERS_TAG = "masters"
+_MASTERS_URGENT_DAYS = 7
+_MASTERS_HORIZON_DAYS = 30
 
 
 @dataclass
@@ -96,6 +99,25 @@ def _scan_sentinels(now: datetime) -> list[Finding]:
     return findings
 
 
+def _scan_masters(store, today: date) -> list[Finding]:
+    findings = []
+    for _cat, _idx, task in store.list(include_done=False):
+        if _MASTERS_TAG not in task.tags or task.due is None:
+            continue
+        days_left = (task.due - today).days
+        if days_left < 0 or days_left > _MASTERS_HORIZON_DAYS:
+            continue
+        findings.append(
+            Finding(
+                f"masters-{_slug(task.text)}",
+                f"masters: {task.text} due in {days_left}d ({task.due.isoformat()})",
+                score=float(_MASTERS_HORIZON_DAYS - days_left),
+                urgent=days_left <= _MASTERS_URGENT_DAYS,
+            )
+        )
+    return findings
+
+
 def _scan_events(events, now: datetime) -> list[Finding]:
     findings = []
     for e in events:
@@ -119,5 +141,6 @@ def scan(
         _scan_projects(brain_root, today)
         + _scan_tasks(store, brain_root, today)
         + _scan_sentinels(now)
+        + _scan_masters(store, today)
         + _scan_events(events, now)
     )
