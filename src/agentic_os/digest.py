@@ -5,6 +5,7 @@ import subprocess
 from datetime import date, datetime, time
 from pathlib import Path
 
+from .applescript import applescript_string
 from .brain import BrainStore
 from .calendar_types import CalendarEvent
 from .plate import build_plate
@@ -52,14 +53,9 @@ def build_digest_text(
     return summary + " — " + "; ".join(highlights)
 
 
-def _applescript_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
 def send_notification(title: str, body: str) -> None:
     script = (
-        f"display notification {_applescript_string(body)} "
-        f"with title {_applescript_string(title)}"
+        f"display notification {applescript_string(body)} "
+        f"with title {applescript_string(title)}"
     )
     subprocess.run(["osascript", "-e", script], check=True, capture_output=True)
