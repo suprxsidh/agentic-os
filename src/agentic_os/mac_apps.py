@@ -17,7 +17,7 @@ def _index_applications() -> list[str]:
             text=True,
             timeout=10,
         )
-    except (subprocess.TimeoutExpired, FileNotFoundError):
+    except (subprocess.TimeoutExpired, OSError):
         return []
     if result.returncode != 0:
         return []
@@ -56,7 +56,7 @@ def open_app(app_name: str) -> str:
         )
     except subprocess.TimeoutExpired:
         return f"Timed out opening '{matched}'."
-    except FileNotFoundError:
+    except OSError:
         return "osascript not found — is this macOS?"
 
     if result.returncode != 0:
