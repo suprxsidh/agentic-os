@@ -197,3 +197,17 @@ def test_mute_loop_action(env):
     result = run_action(ctx, {"action": "mute_loop", "key": "vyoma"})
     assert "muted" in result and "vyoma" in result
     assert read_loops(env)[0].status == "muted"
+
+
+def test_open_app_registered_as_immediate():
+    assert ACTIONS["open_app"].execute == "immediate"
+    assert ACTIONS["open_app"].propose is None
+
+
+def test_open_app_action_calls_mac_apps_and_returns_result(env, monkeypatch):
+    from agentic_os import mac_apps
+
+    monkeypatch.setattr(mac_apps, "open_app", lambda name: f"opened {name}.")
+    ctx = _ctx(env)
+    result = run_action(ctx, {"action": "open_app", "name": "Arc"})
+    assert result == "opened Arc."

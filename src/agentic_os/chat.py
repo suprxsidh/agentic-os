@@ -71,6 +71,10 @@ in context (from the Project next actions block); never invent one. "index" is t
 - {{"action": "save_fact", "content": "the fact to remember"}}
 - {{"action": "mute_loop", "key": "words loop"}} — use when user says "drop it" / "stop reminding me" \
 about open loop shown in context; "key" words from loop's key or text, enough to match exactly one.
+- {{"action": "open_app", "name": "..."}} — opens/activates macOS application by \
+name (e.g. "Arc", "iTerm", "Spotify", "Zulip", "Antigravity", "System Settings", \
+"Calendar"). Fuzzy-matched installed apps use name user said, \
+don't guess exact bundle names.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.

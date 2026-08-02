@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Literal
 
-from . import calendar_write
+from . import calendar_write, mac_apps
 from .brain import BrainStore
 from .capture import submit_capture
 from .loops import mute_loop
@@ -150,6 +150,10 @@ def _mute_loop(ctx: ActionContext, cmd: dict) -> str:
     return f"muted: {text}"
 
 
+def _open_app(ctx: ActionContext, cmd: dict) -> str:
+    return mac_apps.open_app(cmd["name"])
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
@@ -162,6 +166,7 @@ ACTIONS: dict[str, ActionSpec] = {
         "confirm", _cancel_upcoming, propose=_propose_cancel_upcoming
     ),
     "mute_loop": ActionSpec("immediate", _mute_loop),
+    "open_app": ActionSpec("immediate", _open_app),
 }
 
 
