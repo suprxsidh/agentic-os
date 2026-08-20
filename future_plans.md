@@ -32,6 +32,15 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 - **`_update_changes` proposal text shows raw datetime strings** — valid/readable, but could format like the executed-result messages do.
 - **Deprecated `requestAccessToEntityType_` still in the READ path** (`calendar_source.py`) — write path now uses modern `requestFullAccessToEventsWithCompletion_`; migrate reads to match (known ledger item since Phase 3).
 
+## Parked during testing round (2026-07-15)
+
+- **Panel "thinking" indicator for slow provider fallback** — `PROVIDER_ORDER` is
+  anthropic-first for now (fast), but after the work key dies 2026-07-31 anthropic
+  can't stay primary, and the slow-fallback problem returns (NIM nemotron 14-30s vs
+  Anthropic's ~5s). A visible "thinking…" state in the panel during a slow provider
+  call would fix the actual user pain (closing the panel out of frustration) without
+  needing a faster fallback. Revisit alongside the post-Jul-31 `PROVIDER_ORDER` swap.
+
 ## Parked during live board testing (2026-07-07)
 
 **Both items below are now resolved — kept here as a dated record, not open work.**
