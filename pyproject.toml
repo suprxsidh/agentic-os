@@ -11,6 +11,20 @@ ui = [
     "pyobjc-framework-EventKit>=10.0",
     "pyobjc-framework-WebKit>=10.0",
 ]
+# Kai 2.0 in-process voice port (agentic_os.legacy_kai2_voice) — NOT installed
+# by default, NOT imported by anything else in this package. See that
+# package's docstring: superseded in direction by the 2026-08-19 voice draft
+# spec (still awaiting approval), which uses a different helper-process
+# architecture and different libraries (faster-whisper/kokoro-onnx). Kept
+# here only so the ported capability is installable/runnable if ever needed.
+voice-legacy = [
+    "numpy",
+    "scipy",
+    "sounddevice",
+    "mlx; sys_platform == 'darwin'",
+    "mlx-whisper; sys_platform == 'darwin'",
+    "kokoro",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
