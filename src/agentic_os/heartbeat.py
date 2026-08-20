@@ -14,6 +14,7 @@ from .brief import run_brief
 from .digest import send_notification
 from .loops import sync_open_loops
 from .noticer import scan
+from .sessions import purge_old_sessions
 
 TICK_MINUTES = 30
 _STATE_FILE = "kai_state.json"
@@ -78,6 +79,15 @@ def run_tick(now: datetime, store, brain_root: Path, state_dir: Path, chain, eve
     if in_brief_window(now) and state.get("last_brief") != today.isoformat():
         if run_brief(chain, brain_root, state_dir, findings, today) is not None:
             state["last_brief"] = today.isoformat()
+
+    # Best-effort housekeeping: purge session transcripts older than 7 days.
+    # purge_old_sessions() never raises on its own, but wrap it anyway — a
+    # tick's job is to degrade gracefully on ANY failure here, not just the
+    # ones we happened to anticipate.
+    try:
+        purge_old_sessions(brain_root, today)
+    except Exception:
+        pass
 
     state["last_tick"] = now.isoformat()
     save_state(state_dir, state)

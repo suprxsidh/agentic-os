@@ -1,14 +1,14 @@
 from agentic_os.ui.geometry import compute_panel_origin
 
 
-def test_centers_under_button_when_room_on_both_sides():
-    # button at x=700 (center 715), 1512-wide screen, 480-wide panel
+def test_hugs_left_of_button_when_room_on_both_sides():
+    # button at x=700, w=30 (right edge 730), 1512-wide screen, 480-wide panel
     x, y = compute_panel_origin(
         btn_x=700, btn_y=949, btn_w=30, btn_h=33,
         screen_x=0, screen_y=0, screen_w=1512, screen_h=948,
         panel_w=480, panel_h=348,
     )
-    assert x == 715 - 240  # centered under button midpoint
+    assert x == 700 + 30 - 480  # panel's right edge at button's right edge
     assert y == 949 - 348 - 4  # just below the button, gap=4
 
 
@@ -38,5 +38,5 @@ def test_respects_nonzero_screen_origin():
         screen_x=-1512, screen_y=0, screen_w=1512, screen_h=948,
         panel_w=480, panel_h=348,
     )
-    assert x == -800 + 15 - 240  # -1025, unclamped
+    assert x == -800 + 30 - 480  # -1250, unclamped
     assert y == 100 - 348 - 4

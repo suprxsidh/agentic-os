@@ -315,3 +315,79 @@ def test_upcoming_events_reach_the_system_prompt(env):
     _, system, _ = chain.calls[0]
     assert "Upcoming events" in system
     assert "B1 smoke" in system
+
+
+def test_system_prompt_lists_real_capabilities_from_registry(env):
+    from agentic_os.actions import ACTIONS
+
+    chain = _RecordingChain("hi")
+    handle_chat_message(BrainStore(env), env, chain, [], "what can you do?", TODAY)
+    _, system, _ = chain.calls[0]
+    for name in ACTIONS:
+        assert name in system
+
+
+def test_system_prompt_includes_directives_placeholder_when_none(env):
+    chain = _RecordingChain("hi")
+    handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    _, system, _ = chain.calls[0]
+    assert "(none yet)" in system
+
+
+def test_system_prompt_includes_saved_directives(env):
+    from agentic_os.directives import append_directive
+
+    append_directive(env, "always separate work from personal", when=TODAY)
+    chain = _RecordingChain("hi")
+    handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    _, system, _ = chain.calls[0]
+    assert "always separate work from personal" in system
+
+
+# --- Never-Silent Contract ---------------------------------------------
+
+
+class _SequenceChain:
+    """Returns each reply in `replies` in order, one per .complete() call;
+    records the messages it was called with."""
+
+    def __init__(self, replies):
+        self._replies = list(replies)
+        self.calls = []
+
+    def complete(self, tier, system, messages):
+        self.calls.append((tier, system, list(messages)))
+        return self._replies.pop(0)
+
+
+def test_empty_completion_retries_once_and_succeeds(env):
+    chain = _SequenceChain(["", "second attempt worked"])
+    result = handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    assert result.reply == "second attempt worked"
+    assert len(chain.calls) == 2
+
+
+def test_empty_completion_retry_uses_reworded_not_literal_prompt(env):
+    chain = _SequenceChain(["", "ok now"])
+    handle_chat_message(BrainStore(env), env, chain, [], "hello there", TODAY)
+    first_messages = chain.calls[0][2]
+    second_messages = chain.calls[1][2]
+    first_user_text = first_messages[-1].content
+    second_user_text = second_messages[-1].content
+    assert first_user_text == "hello there"
+    assert second_user_text != first_user_text
+    assert "hello there" in second_user_text  # original intent preserved
+
+
+def test_empty_completion_twice_returns_persona_voiced_fallback_not_silence(env):
+    chain = _SequenceChain(["", ""])
+    result = handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    assert result.reply.strip() != ""
+    assert "Suprasidh" in result.reply
+    assert len(chain.calls) == 2
+
+
+def test_whitespace_only_completion_counts_as_empty(env):
+    chain = _SequenceChain(["   \n  ", "real reply"])
+    result = handle_chat_message(BrainStore(env), env, chain, [], "hello", TODAY)
+    assert result.reply == "real reply"

@@ -31,7 +31,11 @@ class CapturePanel(NSObject):
             NSBackingStoreBuffered,
             False,
         )
-        self.panel.setTitle_("agentic-os")
+        self.panel.setTitle_("Kai")
+        # Fixed dropdown, not a free-floating window: toggle() always
+        # repositions the panel under the anchor button, so don't let the
+        # user drag it somewhere else while it's open.
+        self.panel.setMovable_(False)
 
         controller = WKUserContentController.alloc().init()
         controller.addScriptMessageHandler_name_(self, "board")
@@ -108,7 +112,37 @@ class CapturePanel(NSObject):
         self.webview.evaluateJavaScript_completionHandler_(
             "resumeShader(); focusSay();", None
         )
-        self.refreshBoard_(None)
+        greeting_override = self._maybe_resume_session()
+        if greeting_override is not None:
+            self._say_line(greeting_override)
+        else:
+            self.refreshBoard_(None)
+
+    def _maybe_resume_session(self) -> str | None:
+        """Same-day resume: toggle()'s hide path wipes chat_history in
+        memory, but today's session file (see sessions.py) survives — load
+        its tail back in on reopen instead of amnesia-ing every hide/show.
+        A new day (no file, or nothing in it yet) starts fresh, still via
+        the normal brief-based greeting. Returns a greeting override string
+        when there's something to announce, else None."""
+        if self.chat_history:
+            return None  # already mid-conversation this open; nothing to resume
+        from datetime import date
+
+        from .. import sessions
+        from ..config import brain_root
+
+        root = brain_root()
+        today = date.today()
+        late_reply = sessions.consume_late_reply(root, today)
+        tail = sessions.load_today_tail(root, today)
+        if tail:
+            self.chat_history = tail
+        if late_reply:
+            return f"While you were gone, I finished answering: {late_reply}"
+        if tail:
+            return "Picking back up from earlier today — go on."
+        return None
 
     # --- input dispatch -------------------------------------------------
 
@@ -130,9 +164,35 @@ class CapturePanel(NSObject):
             ).start()
         elif kind == "chat":
             self.webview.evaluateJavaScript_completionHandler_("showThinking()", None)
+            gen = self._chat_gen
             threading.Thread(
                 target=self._chat_, args=(payload,), daemon=True
             ).start()
+            threading.Thread(
+                target=self._latencyNotice_, args=(gen,), daemon=True
+            ).start()
+
+    def _latencyNotice_(self, gen: int) -> None:
+        """Latency-honesty surface: if a reply is taking a while, say so
+        instead of leaving an inert spinner — the backend really can be
+        slow (gateway roulette, provider failover), and pretending
+        otherwise reads as broken, not patient."""
+        import time
+
+        time.sleep(5)
+        if gen != self._chat_gen:
+            return  # answered already, or conversation moved on — nothing to say
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(
+            self.showSlowNotice_, None, False
+        )
+
+    def showSlowNotice_(self, _sender) -> None:
+        import json as json_mod
+
+        msg = "still working on it — this backend is being slow tonight"
+        self.webview.evaluateJavaScript_completionHandler_(
+            f"showThinking({json_mod.dumps(msg)})", None
+        )
 
     # --- board building (background threads) ----------------------------
 
@@ -258,6 +318,7 @@ class CapturePanel(NSObject):
             upcoming = None
         history = list(self.chat_history)
         gen = self._chat_gen
+        pending = None
         try:
             load_env()
             chain = ProviderChain(provider_chain_config())
@@ -266,8 +327,6 @@ class CapturePanel(NSObject):
                 store, brain_root(), chain, events, question, date.today(),
                 history=history, upcoming=upcoming,
             )
-            if gen != self._chat_gen:
-                return  # panel closed/reopened mid-flight — this reply belongs to a dead conversation
             text = result.reply
             if result.actions_taken:
                 text += "\n\n" + "\n".join(result.actions_taken)
@@ -276,22 +335,35 @@ class CapturePanel(NSObject):
                 # render as a blank overlay bar — indistinguishable from "no
                 # answer at all"
                 text = "(model returned an empty reply — try rephrasing)"
-            # History stores the full rendered outcome, not just the prose:
-            # action results ("created: …") are how the model learns on the
-            # next turn that its command ran — a create-reply that was only an
-            # actions block would otherwise leave an empty assistant turn and
-            # the model re-creates instead of updating ("actually make it 4pm"
-            # bug, 2026-07-07). Also guarantees non-empty assistant content,
-            # which some providers reject outright.
-            self.chat_history = history + [
-                ChatMessage(role="user", content=question),
-                ChatMessage(role="assistant", content=text),
-            ]
-            self.pending_actions = result.pending
+            pending = result.pending
         except Exception as exc:  # provider/config failures surface; history preserved
-            if gen != self._chat_gen:
-                return
             text = f"error: {exc}"
+
+        # Persist the exchange regardless of whether this conversation is
+        # still the live one — a completed-but-superseded reply (panel
+        # closed/reopened mid-flight) must never just vanish. Marking it
+        # [late] here is what lets the next panel open surface "while you
+        # were gone, I finished answering: ..." instead of silence.
+        from .. import sessions
+
+        late = gen != self._chat_gen
+        sessions.append_exchange(brain_root(), date.today(), question, text, late=late)
+        if late:
+            return  # this reply belongs to a dead conversation — persisted, not lost
+
+        # History stores the full rendered outcome, not just the prose:
+        # action results ("created: …") are how the model learns on the
+        # next turn that its command ran — a create-reply that was only an
+        # actions block would otherwise leave an empty assistant turn and
+        # the model re-creates instead of updating ("actually make it 4pm"
+        # bug, 2026-07-07). Also guarantees non-empty assistant content,
+        # which some providers reject outright.
+        self.chat_history = history + [
+            ChatMessage(role="user", content=question),
+            ChatMessage(role="assistant", content=text),
+        ]
+        if pending is not None:
+            self.pending_actions = pending
         self._rebuild_and_push(text)
 
     def _distill_(self, history) -> None:

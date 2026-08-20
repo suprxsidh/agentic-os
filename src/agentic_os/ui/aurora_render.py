@@ -108,8 +108,10 @@ function applyState(s){
   pend.innerHTML = s.pending_html;
   if (s.line_html !== null) { swapLine(s.line_html); armNudge(); }
 }
-function showThinking(){
-  line.innerHTML = '<span class="thinking">&middot; &middot; &middot;</span>';
+function showThinking(msg){
+  line.innerHTML = msg
+    ? '<span class="thinking">' + msg + '</span>'
+    : '<span class="thinking">&middot; &middot; &middot;</span>';
 }
 function focusSay(){ say.focus(); }
 function completeTask(el){

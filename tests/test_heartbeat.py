@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 from agentic_os.heartbeat import in_brief_window, load_state, run_tick, save_state, should_tick
 
@@ -87,3 +87,28 @@ def test_findings_sync_into_loops(tmp_path, monkeypatch):
     brain, state, _, _ = _wire(monkeypatch, tmp_path, findings)
     run_tick(NOON, store=None, brain_root=brain, state_dir=state, chain=None)
     assert [l.key for l in read_loops(brain)] == ["proj-vyoma"]
+
+
+def test_run_tick_purges_sessions_older_than_7_days(tmp_path, monkeypatch):
+    from agentic_os.sessions import append_exchange
+
+    findings = []
+    brain, state, _, _ = _wire(monkeypatch, tmp_path, findings)
+    append_exchange(brain, date(2026, 6, 1), "old q", "old a")  # way stale
+    append_exchange(brain, NOON.date(), "today q", "today a")
+    run_tick(NOON, store=None, brain_root=brain, state_dir=state, chain=None)
+    sessions_dir = brain / "kai" / "sessions"
+    remaining = {p.name for p in sessions_dir.glob("*.md")}
+    assert remaining == {f"{NOON.date().isoformat()}.md"}
+
+
+def test_run_tick_survives_purge_failure(tmp_path, monkeypatch):
+    findings = []
+    brain, state, _, _ = _wire(monkeypatch, tmp_path, findings)
+    monkeypatch.setattr(
+        "agentic_os.heartbeat.purge_old_sessions",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    # must not raise — heartbeat degrades gracefully on any failure here
+    run_tick(NOON, store=None, brain_root=brain, state_dir=state, chain=None)
+    assert json.loads((state / "kai_state.json").read_text())["last_tick"]

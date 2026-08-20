@@ -11,9 +11,10 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Literal
 
-from . import calendar_write, mac_apps
+from . import calendar_source, calendar_write, iterm, mac_apps, spotify
 from .brain import BrainStore
 from .capture import submit_capture
+from .directives import append_directive
 from .loops import mute_loop
 from .projects_reader import complete_next_action
 
@@ -98,7 +99,7 @@ def _propose_update(ctx: ActionContext, cmd: dict) -> str:
     match = calendar_write.find_event(
         cmd["title"], _parse_date(cmd["date"]), _parse_time(cmd.get("start_time"))
     )
-    return f"Update {match.require_one()}: {changes}"
+    return f"Move {match.require_one()} — {changes}. Say the word."
 
 
 def _update_event(ctx: ActionContext, cmd: dict) -> str:
@@ -118,7 +119,7 @@ def _propose_delete(ctx: ActionContext, cmd: dict) -> str:
     match = calendar_write.find_event(
         cmd["title"], _parse_date(cmd["date"]), _parse_time(cmd.get("start_time"))
     )
-    return f"Cancel {match.require_one()}"
+    return f"Cancel {match.require_one()} — just say so."
 
 
 def _delete_event(ctx: ActionContext, cmd: dict) -> str:
@@ -137,7 +138,10 @@ def _propose_cancel_upcoming(ctx: ActionContext, cmd: dict) -> str:
     ]
     preview = "; ".join(lines[:4])
     more = "" if len(lines) <= 4 else f" (+{len(lines) - 4} more)"
-    return f"Cancel all upcoming '{cmd['title']}' ({len(lines)}): {preview}{more}"
+    return (
+        f"Wipe '{cmd['title']}' off the calendar for good — {len(lines)} upcoming: "
+        f"{preview}{more}. One yes and they're all gone."
+    )
 
 
 def _cancel_upcoming(ctx: ActionContext, cmd: dict) -> str:
@@ -145,13 +149,112 @@ def _cancel_upcoming(ctx: ActionContext, cmd: dict) -> str:
     return f"cancelled {len(removed)} upcoming '{cmd['title']}' event(s)/series"
 
 
+def _list_events(ctx: ActionContext, cmd: dict) -> str:
+    """Read-only, zero-risk: shows what's actually on a calendar so Kai can
+    answer bulk/scoped calendar questions honestly (see decision doc) even
+    when there's no matching bulk-delete-style action for the request."""
+    calendar_name = cmd.get("calendar")
+    days = int(cmd.get("days", 30))
+    start = _parse_date(cmd["from"]) if cmd.get("from") else ctx.today
+    events = calendar_source.fetch_events_range(start, days=days)
+    if calendar_name:
+        needle = calendar_name.strip().lower()
+        events = [e for e in events if needle in e.calendar_name.lower()]
+    if not events:
+        scope = f" on '{calendar_name}'" if calendar_name else ""
+        return f"found 0 events{scope} in the next {days} days"
+    lines = [
+        f"- {e.start:%Y-%m-%d %a %H:%M} {e.title} ({e.calendar_name})"
+        for e in sorted(events, key=lambda e: e.start)
+    ]
+    return f"found {len(lines)} events:\n" + "\n".join(lines)
+
+
+def _event_descriptors(cmd: dict) -> list[dict]:
+    events = cmd.get("events")
+    if not events:
+        raise ValueError("delete_events needs a non-empty 'events' list")
+    return events
+
+
+def _propose_delete_events(ctx: ActionContext, cmd: dict) -> str:
+    """One proposal covering many specific events — matching is re-run at
+    execute time (see _delete_events), same as every other confirm-gated
+    calendar action; never guesses across ambiguous matches."""
+    events = _event_descriptors(cmd)
+    labels = []
+    for ev in events:
+        match = calendar_write.find_event(
+            ev["title"], _parse_date(ev["date"]), _parse_time(ev.get("start_time"))
+        )
+        labels.append(match.require_one())
+    return (
+        f"Cancel {len(labels)} events — " + "; ".join(labels) + ". "
+        "One yes covers all of them."
+    )
+
+
+def _delete_events(ctx: ActionContext, cmd: dict) -> str:
+    """Executes as individual EventKit removals under the hood (there is no
+    native bulk-delete primitive at the EventKit layer), then re-queries to
+    report a verified count rather than trusting the proposal blindly."""
+    events = _event_descriptors(cmd)
+    removed = 0
+    for ev in events:
+        calendar_write.delete_event(
+            ev["title"], _parse_date(ev["date"]), _parse_time(ev.get("start_time"))
+        )
+        removed += 1
+    still_there = []
+    for ev in events:
+        match = calendar_write.find_event(
+            ev["title"], _parse_date(ev["date"]), _parse_time(ev.get("start_time"))
+        )
+        if match.status != "none":
+            still_there.append(ev.get("title", "?"))
+    if still_there:
+        return (
+            f"deleted {removed} events, but re-checked and these are still there: "
+            + ", ".join(still_there)
+        )
+    return f"gone — {removed} events, re-checked, it's clean"
+
+
 def _mute_loop(ctx: ActionContext, cmd: dict) -> str:
     text = mute_loop(ctx.brain_root, cmd["key"])
     return f"muted: {text}"
 
 
+def _save_directive(ctx: ActionContext, cmd: dict) -> str:
+    """Correction-shaped statements ("from now on...", "always...", "stop
+    doing...") land here instead of save_fact — durable, never rolls off
+    context like the journal does."""
+    text = cmd["text"]
+    append_directive(ctx.brain_root, text, when=ctx.today)
+    return f"saved durably: {text.strip()}"
+
+
 def _open_app(ctx: ActionContext, cmd: dict) -> str:
     return mac_apps.open_app(cmd["name"])
+
+
+def _control_spotify(ctx: ActionContext, cmd: dict) -> str:
+    return spotify.control(cmd["spotify_action"], cmd.get("query"))
+
+
+def _open_terminal_dir(ctx: ActionContext, cmd: dict) -> str:
+    return iterm.open_dir(cmd["path"])
+
+
+def _propose_run_terminal_command(ctx: ActionContext, cmd: dict) -> str:
+    command = cmd.get("command")
+    if not command:
+        raise ValueError("run_terminal_command needs a non-empty 'command'")
+    return f"Run in a new iTerm window: {command}"
+
+
+def _run_terminal_command(ctx: ActionContext, cmd: dict) -> str:
+    return iterm.run_command(cmd["command"])
 
 
 ACTIONS: dict[str, ActionSpec] = {
@@ -165,8 +268,18 @@ ACTIONS: dict[str, ActionSpec] = {
     "cancel_upcoming_events": ActionSpec(
         "confirm", _cancel_upcoming, propose=_propose_cancel_upcoming
     ),
+    "list_events": ActionSpec("immediate", _list_events),
+    "delete_events": ActionSpec(
+        "confirm", _delete_events, propose=_propose_delete_events
+    ),
     "mute_loop": ActionSpec("immediate", _mute_loop),
+    "save_directive": ActionSpec("immediate", _save_directive),
     "open_app": ActionSpec("immediate", _open_app),
+    "control_spotify": ActionSpec("immediate", _control_spotify),
+    "open_terminal_dir": ActionSpec("immediate", _open_terminal_dir),
+    "run_terminal_command": ActionSpec(
+        "confirm", _run_terminal_command, propose=_propose_run_terminal_command
+    ),
 }
 
 
@@ -176,6 +289,14 @@ def get_spec(cmd: dict) -> ActionSpec:
     if spec is None:
         raise ValueError(f"unknown action: {action!r}")
     return spec
+
+
+def capability_names() -> list[str]:
+    """Sorted list of every real action name, straight from the live
+    registry — used to ground the system prompt's "what can you do" answer
+    so it can never drift stale or hallucinate a capability that doesn't
+    exist (see chat.py's system template)."""
+    return sorted(ACTIONS)
 
 
 def run_action(ctx: ActionContext, cmd: dict) -> str:

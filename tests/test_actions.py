@@ -211,3 +211,194 @@ def test_open_app_action_calls_mac_apps_and_returns_result(env, monkeypatch):
     ctx = _ctx(env)
     result = run_action(ctx, {"action": "open_app", "name": "Arc"})
     assert result == "opened Arc."
+
+
+def test_control_spotify_registered_as_immediate():
+    assert ACTIONS["control_spotify"].execute == "immediate"
+    assert ACTIONS["control_spotify"].propose is None
+
+
+def test_control_spotify_action_calls_spotify_module_and_returns_result(env, monkeypatch):
+    from agentic_os import spotify
+
+    calls = []
+    monkeypatch.setattr(
+        spotify, "control", lambda action, query=None: calls.append((action, query)) or "Playing on Spotify."
+    )
+    ctx = _ctx(env)
+    result = run_action(ctx, {"action": "control_spotify", "spotify_action": "play"})
+    assert result == "Playing on Spotify."
+    assert calls == [("play", None)]
+
+
+def test_control_spotify_action_passes_query_through(env, monkeypatch):
+    from agentic_os import spotify
+
+    calls = []
+    monkeypatch.setattr(
+        spotify, "control", lambda action, query=None: calls.append((action, query)) or "ok"
+    )
+    ctx = _ctx(env)
+    run_action(ctx, {"action": "control_spotify", "spotify_action": "search", "query": "daft punk"})
+    assert calls == [("search", "daft punk")]
+
+
+def test_open_terminal_dir_registered_as_immediate():
+    assert ACTIONS["open_terminal_dir"].execute == "immediate"
+    assert ACTIONS["open_terminal_dir"].propose is None
+
+
+def test_open_terminal_dir_action_calls_iterm_module_and_returns_result(env, monkeypatch):
+    from agentic_os import iterm
+
+    monkeypatch.setattr(iterm, "open_dir", lambda path: f"Opened iTerm at {path}.")
+    ctx = _ctx(env)
+    result = run_action(ctx, {"action": "open_terminal_dir", "path": "~/coding-projects/agentic-os"})
+    assert result == "Opened iTerm at ~/coding-projects/agentic-os."
+
+
+def test_run_terminal_command_registered_as_confirm():
+    assert ACTIONS["run_terminal_command"].execute == "confirm"
+    assert ACTIONS["run_terminal_command"].propose is not None
+
+
+def test_run_terminal_command_propose_describes_command_without_running_it(env, monkeypatch):
+    from agentic_os import iterm
+
+    calls = []
+    monkeypatch.setattr(iterm, "run_command", lambda command: calls.append(command) or "ran it")
+    description = ACTIONS["run_terminal_command"].propose(_ctx(env), {"command": "echo hi"})
+    assert description == "Run in a new iTerm window: echo hi"
+    assert calls == []  # propose must never execute the command
+
+
+def test_run_terminal_command_propose_missing_command_raises_value_error(env):
+    with pytest.raises(ValueError, match="run_terminal_command needs"):
+        ACTIONS["run_terminal_command"].propose(_ctx(env), {})
+
+
+def test_run_terminal_command_action_calls_iterm_module_and_returns_result(env, monkeypatch):
+    from agentic_os import iterm
+
+    calls = []
+    monkeypatch.setattr(
+        iterm, "run_command", lambda command: calls.append(command) or f"Ran '{command}' in a new iTerm window."
+    )
+    ctx = _ctx(env)
+    result = run_action(ctx, {"action": "run_terminal_command", "command": "echo hi"})
+    assert result == "Ran 'echo hi' in a new iTerm window."
+    assert calls == ["echo hi"]
+
+
+# --- list_events / delete_events / save_directive (never-silent calendar --
+# degradation + durable directives) ----------------------------------------
+
+
+def test_registry_has_list_events_as_immediate_and_delete_events_as_confirm():
+    assert ACTIONS["list_events"].execute == "immediate"
+    assert ACTIONS["delete_events"].execute == "confirm"
+    assert ACTIONS["save_directive"].execute == "immediate"
+
+
+def test_list_events_reports_found_events(env, monkeypatch):
+    from agentic_os import calendar_source
+    from agentic_os.calendar_types import CalendarEvent
+
+    events = [
+        CalendarEvent("GN5008 lecture", datetime(2026, 7, 7, 9, 0), datetime(2026, 7, 7, 10, 0), "University"),
+        CalendarEvent("Standup", datetime(2026, 7, 7, 9, 30), datetime(2026, 7, 7, 10, 0), "Work"),
+    ]
+    monkeypatch.setattr(calendar_source, "fetch_events_range", lambda start, days=30: events)
+    result = run_action(_ctx(env), {"action": "list_events", "calendar": "University"})
+    assert "found 1 events" in result
+    assert "GN5008 lecture" in result
+    assert "Standup" not in result
+
+
+def test_list_events_reports_zero_found(env, monkeypatch):
+    from agentic_os import calendar_source
+
+    monkeypatch.setattr(calendar_source, "fetch_events_range", lambda start, days=30: [])
+    result = run_action(_ctx(env), {"action": "list_events", "calendar": "University"})
+    assert "found 0 events" in result
+    assert "University" in result
+
+
+def test_delete_events_propose_covers_multiple_with_one_description(env, monkeypatch):
+    def fake_find_event(title, on_date, start_time=None):
+        return calendar_write.MatchResult(
+            [(title, datetime(2026, 7, 7, 9, 0), f"'{title}' 2026-07-07 09:00", None)]
+        )
+
+    monkeypatch.setattr(calendar_write, "find_event", fake_find_event)
+    cmd = {
+        "action": "delete_events",
+        "events": [
+            {"title": "GN5008", "date": "2026-07-07"},
+            {"title": "GN5009", "date": "2026-07-07"},
+        ],
+    }
+    description = ACTIONS["delete_events"].propose(_ctx(env), cmd)
+    assert description.startswith("Cancel 2 events")
+    assert "GN5008" in description and "GN5009" in description
+
+
+def test_delete_events_propose_missing_events_raises(env):
+    with pytest.raises(ValueError, match="delete_events needs"):
+        ACTIONS["delete_events"].propose(_ctx(env), {"events": []})
+
+
+def test_delete_events_executes_each_and_reports_verified_count(env, monkeypatch):
+    deleted = []
+    monkeypatch.setattr(
+        calendar_write, "delete_event",
+        lambda title, on_date, start_time=None: deleted.append(title) or f"deleted '{title}'",
+    )
+    monkeypatch.setattr(
+        calendar_write, "find_event",
+        lambda title, on_date, start_time=None: calendar_write.MatchResult([]),
+    )
+    cmd = {
+        "action": "delete_events",
+        "events": [
+            {"title": "GN5008", "date": "2026-07-07"},
+            {"title": "GN5009", "date": "2026-07-07"},
+        ],
+    }
+    result = run_action(_ctx(env), cmd)
+    assert deleted == ["GN5008", "GN5009"]
+    assert result == "gone — 2 events, re-checked, it's clean"
+
+
+def test_delete_events_reports_when_recheck_finds_leftovers(env, monkeypatch):
+    monkeypatch.setattr(calendar_write, "delete_event", lambda *a, **k: "deleted")
+    monkeypatch.setattr(
+        calendar_write, "find_event",
+        lambda title, on_date, start_time=None: calendar_write.MatchResult(
+            [(title, datetime(2026, 7, 7, 9, 0), f"'{title}' still there", None)]
+        ),
+    )
+    cmd = {"action": "delete_events", "events": [{"title": "GN5008", "date": "2026-07-07"}]}
+    result = run_action(_ctx(env), cmd)
+    assert "still there" in result or "GN5008" in result
+    assert "deleted 1 events, but re-checked" in result
+
+
+def test_save_directive_action_persists_to_directives_md(env):
+    from agentic_os.directives import read_directives
+
+    result = run_action(
+        _ctx(env), {"action": "save_directive", "text": "always separate work from personal"}
+    )
+    assert "saved durably" in result
+    assert "always separate work from personal" in read_directives(env)[0]
+
+
+def test_capability_names_matches_registry():
+    from agentic_os.actions import capability_names
+
+    names = capability_names()
+    assert names == sorted(ACTIONS)
+    assert "list_events" in names
+    assert "delete_events" in names
+    assert "save_directive" in names

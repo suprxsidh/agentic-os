@@ -162,3 +162,75 @@ def test_context_pack_grep_skips_journal_files(tmp_path):
     )
     # the journal line appears once (journal section), not again as a grep hit
     assert pack.count("gravbox needs a demo") == 1
+
+
+def test_context_pack_grep_skips_session_files(tmp_path):
+    from agentic_os.sessions import append_exchange
+
+    append_exchange(tmp_path, TODAY, "what about gravbox?", "gravbox needs a demo")
+    pack = build_context_pack(
+        BrainStore(tmp_path), tmp_path, events=[], today=TODAY, message="tell me about gravbox"
+    )
+    assert "Relevant notes" not in pack
+
+
+def test_context_pack_events_grouped_by_sphere_with_headers(tmp_path):
+    from datetime import datetime
+
+    from agentic_os.calendar_types import CalendarEvent
+
+    store = BrainStore(tmp_path)
+    upcoming = [
+        CalendarEvent("Standup", datetime(2026, 7, 6, 9, 30), datetime(2026, 7, 6, 10), "Work"),
+        CalendarEvent("GN5008", datetime(2026, 7, 7, 9), datetime(2026, 7, 7, 10), "University"),
+        CalendarEvent("Dentist", datetime(2026, 7, 8, 15), datetime(2026, 7, 8, 16), "Personal"),
+    ]
+    pack = build_context_pack(
+        store, tmp_path, events=[], today=TODAY, message="hello", upcoming=upcoming
+    )
+    assert "### Work" in pack
+    assert "### University" in pack
+    assert "### Personal" in pack
+    # each event still appears in the exact same line format as before
+    work_idx = pack.index("### Work")
+    university_idx = pack.index("### University")
+    personal_idx = pack.index("### Personal")
+    assert work_idx < pack.index("Standup")
+    assert university_idx < pack.index("GN5008") and pack.index("Standup") < university_idx
+    assert personal_idx < pack.index("Dentist")
+
+
+def test_context_pack_loops_grouped_by_sphere(tmp_path):
+    from agentic_os.loops import Loop, write_loops
+
+    write_loops(tmp_path, [
+        Loop("proj-een", "een release blocked on QA", "open"),
+        Loop("proj-vyoma", "vyoma waiting on API schema", "open"),
+    ])
+    store = BrainStore(tmp_path)
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="hello")
+    assert "Open loops" in pack
+    assert "### Work" in pack
+    assert "### Personal" in pack
+    assert "een release blocked" in pack
+    assert "vyoma waiting" in pack
+
+
+def test_context_pack_tasks_grouped_by_sphere(tmp_path):
+    from agentic_os.task_model import Task
+
+    store = BrainStore(tmp_path)
+    store.add(Task(text="renew license", due=None), "personal")
+    store.add(Task(text="ship report", due=None), "work")
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="hello")
+    assert "Tasks by sphere" in pack
+    assert "### Work" in pack
+    assert "### Personal" in pack
+    assert "ship report" in pack
+    assert "renew license" in pack
+
+
+def test_context_pack_no_tasks_by_sphere_section_when_no_open_tasks(tmp_path):
+    store = BrainStore(tmp_path)
+    pack = build_context_pack(store, tmp_path, events=[], today=TODAY, message="hello")
+    assert "Tasks by sphere" not in pack

@@ -6,16 +6,26 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .actions import ActionContext, get_spec, run_action
+from .actions import ActionContext, capability_names, get_spec, run_action
 from .brain import BrainStore
 from .calendar_types import CalendarEvent
 from .calendar_write import CalendarWriteDenied
 from .context_pack import build_context_pack
+from .directives import load_directives_text
 from .gitops import commit_files, porcelain_files
 from .obs import get_logger
 from .persona import DEFAULT_PERSONA, load_persona
 from .providers import ChatMessage
 from .providers.chain import ProviderChain
+
+# Never-Silent Contract: an empty completion (gateway tool-injection hijack,
+# a provider returning a no-text response, etc.) must never reach the user
+# as literal silence. Persona-voiced, owns the failure as Kai's own
+# plumbing — never the user's fault, never a raw stack trace.
+_EMPTY_REPLY_FALLBACK = (
+    "That one's on me, Suprasidh — my plumbing hiccuped and came back empty "
+    "twice. Try asking again, differently if you can; I'll be here."
+)
 
 _ACTIONS_RE = re.compile(r"```actions\s*\n(.*?)\n```", re.DOTALL)
 
@@ -68,13 +78,30 @@ is the 1-based number shown for that category in the plate/list view.
 project's Next 3 actions item done. "project" must be one of the project names shown \
 in context (from the Project next actions block); never invent one. "index" is the \
 1-based number shown for that project.
-- {{"action": "save_fact", "content": "the fact to remember"}}
+- {{"action": "save_fact", "content": "the fact to remember"}} — episodic, today-scoped; \
+rolls off with the journal in a few days.
+- {{"action": "save_directive", "text": "the standing rule"}} — use when the user states a \
+standing preference or correction meant to apply from now on ("from now on...", "always...", \
+"never...", "stop doing..."). This is durable and NEVER rolls off context, unlike save_fact. \
+When you save one, say explicitly in your reply that it's saved as a standing rule (vs. \
+save_fact's "noted for today") so Suprasidh knows which kind of memory he just got.
 - {{"action": "mute_loop", "key": "words loop"}} — use when user says "drop it" / "stop reminding me" \
 about open loop shown in context; "key" words from loop's key or text, enough to match exactly one.
 - {{"action": "open_app", "name": "..."}} — opens/activates macOS application by \
 name (e.g. "Arc", "iTerm", "Spotify", "Zulip", "Antigravity", "System Settings", \
 "Calendar"). Fuzzy-matched installed apps use name user said, \
 don't guess exact bundle names.
+- {{"action": "control_spotify", "spotify_action": "play|pause|next|search", "query": "..."}} \
+— controls the Spotify app. "query" is required for "search" (searches and \
+auto-plays the top result), omitted otherwise. Executes immediately.
+- {{"action": "open_terminal_dir", "path": "..."}} — opens a new iTerm window \
+cd'd into "path" (supports "~"). Executes immediately; it only opens a \
+directory, it runs nothing.
+- {{"action": "run_terminal_command", "command": "..."}} — opens a new iTerm \
+window and runs "command" in it. This actually executes a shell command, so \
+it is PROPOSED to the user for confirmation, not executed immediately. Never \
+invent a destructive command; if the user's request is vague about what to \
+run, ask instead of guessing.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.
@@ -91,9 +118,38 @@ this (never a pile of delete_event calls) when the user wants a recurring commit
 going forward — e.g. a class they've finished, a standup they've left. "title" is just the \
 matching text (a course code like "GN5008" is enough); you do NOT need to see each \
 occurrence in the context to use it. Proposed for confirmation, not executed.
+- {{"action": "list_events", "calendar": "calendar name", "from": "YYYY-MM-DD", "days": 30}} \
+— read-only, zero-risk, executes immediately: shows what's actually on a calendar (all \
+fields optional — omit "calendar" to search everything, omit "from" for today, "days" \
+defaults to 30). Use this FIRST for any bulk/scoped calendar request that doesn't match \
+one of the actions above (e.g. "wipe my whole university calendar") so you can show what \
+you found before proposing anything.
+- {{"action": "delete_events", "events": [{{"title": "...", "date": "YYYY-MM-DD", \
+"start_time": "HH:MM"}}, ...]}} — cancels several SPECIFIC events (each one identified by \
+title/date, from what list_events or the context showed you) behind ONE confirmation that \
+covers all of them; never invent an event that wasn't actually shown to you. Proposed for \
+confirmation, not executed. There is no true one-shot "wipe this whole calendar" primitive \
+available (EventKit, not the Google Calendar API, is what this app reads/writes through) — \
+this is the honest substitute: list what's really there, then one yes clears all of it.
+There is no bulk "delete this entire calendar" action. If a calendar request has no \
+matching action above (including after trying list_events + delete_events), never go \
+silent and never just refuse — say plainly that you can't do it in one move, show what \
+list_events actually found, and offer to do it as individual confirmed steps instead.
 Refer to existing events by titles from the context — never invent them. If the request \
 is ambiguous, ask instead of acting. Omit the ```actions block entirely when no action \
 is requested.
+
+If asked what you can do, answer only using this exact list of real capabilities — never \
+invent one, never describe a capability outside it: {capabilities}
+
+Status questions ("what's going on", "what's up", "anything I'm missing") default to a \
+sphere-grouped answer using the Work / University / Personal headers in the context below. \
+If the message is clearly about just one sphere (e.g. mentions a course, a client, EEN, or \
+a personal errand), scope your answer to that sphere silently — never ask "work or \
+personal?" as a clarifying question, that's the wrong UX here.
+
+Durable directives (always apply, never expire — unlike the journal below, which rolls off):
+{directives}
 
 Context:
 {context}
@@ -114,6 +170,41 @@ class ChatResult:
     pending: list[PendingAction] = field(default_factory=list)
 
 
+def _reworded(message: str) -> str:
+    """A distinct retry prompt — NOT the literal same text. The work key's
+    gateway caches on literal user-turn text (see CLAUDE.md); replaying the
+    exact same string would just replay the same empty/stale response."""
+    return (
+        f"{message}\n\n(Retrying this — the last attempt came back empty. "
+        "Please answer plainly, in your own words.)"
+    )
+
+
+def _complete_never_silent(
+    chain: ProviderChain, system: str, messages: list[ChatMessage]
+) -> str | None:
+    """Never-Silent Contract: an empty completion gets one retry with a
+    reworded (not literally repeated) prompt, then gives up and returns
+    None — never lets the caller mistake silence for "nothing to say"."""
+    reply = chain.complete("smart", system, messages)
+    if reply.strip():
+        return reply
+
+    log = get_logger()
+    log.warning("empty completion — retrying once with a reworded prompt")
+    retry_messages = list(messages)
+    if retry_messages and retry_messages[-1].role == "user":
+        retry_messages[-1] = ChatMessage(
+            role="user", content=_reworded(retry_messages[-1].content)
+        )
+    reply = chain.complete("smart", system, retry_messages)
+    if reply.strip():
+        return reply
+
+    log.error("empty completion twice in a row — falling back to persona-voiced failure")
+    return None
+
+
 def handle_chat_message(
     store: BrainStore,
     brain_root: Path,
@@ -128,11 +219,15 @@ def handle_chat_message(
     system = _SYSTEM_TEMPLATE.format(
         persona=load_persona(brain_root) or DEFAULT_PERSONA,
         context=context,
+        directives=load_directives_text(brain_root),
+        capabilities=", ".join(capability_names()),
         today=today.isoformat(),
         weekday=today.strftime("%A"),
     )
     messages = list(history or []) + [ChatMessage(role="user", content=message)]
-    reply = chain.complete("smart", system, messages)
+    reply = _complete_never_silent(chain, system, messages)
+    if reply is None:
+        return ChatResult(reply=_EMPTY_REPLY_FALLBACK)
 
     match = _ACTIONS_RE.search(reply)
     if not match:

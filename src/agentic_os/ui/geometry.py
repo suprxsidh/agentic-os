@@ -7,8 +7,8 @@ def compute_panel_origin(
     panel_w: float, panel_h: float,
     margin: float = 8.0, gap: float = 4.0,
 ) -> tuple[float, float]:
-    """Anchor a panel under a status-item button, clamped to stay on screen."""
-    x = btn_x + btn_w / 2 - panel_w / 2
+    """Anchor a panel's right edge to the button's right edge (hugging left), clamped to stay on screen."""
+    x = btn_x + btn_w - panel_w
     x = max(screen_x + margin, min(x, screen_x + screen_w - panel_w - margin))
     y = btn_y - panel_h - gap
     return x, y

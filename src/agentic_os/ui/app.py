@@ -33,23 +33,18 @@ class AppDelegate(NSObject):
         # (measured ~97px to the next item vs ~70px elsewhere), so pin it down
         # to the standard 16x16pt menu bar glyph size.
         icon = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-            "target", "agentic-os"
+            "target", "Kai"
         )
         if icon is not None:
             icon.setSize_((16.0, 16.0))
             icon.setTemplate_(True)
             button = self.status.button()
             button.setImage_(icon)
-            # NSStatusItem has no "shift my icon N points" API — position is
-            # OS-managed. This is the standard workaround: an invisible
-            # spaces-only title placed before the image (imagePosition=Right)
-            # pads the button on the left, pushing the visible glyph right.
-            # Also widens the button's own clickable frame on the left, so
-            # keep this as small as looks right — went 10 -> 5 -> 3 spaces
-            # as the left side kept extending too far. Re-tune further if
-            # it's still off.
+            # No title text: the button's frame (and the highlight/pressed
+            # pill macOS draws around it) is sized to the icon image alone,
+            # with no invisible padding skewing it off-center.
             button.setImagePosition_(NSImageRight)
-            button.setTitle_(" " * 3)
+            button.setTitle_("")
         else:
             self.status.button().setTitle_("⊙")
         self.status.button().setTarget_(self)
