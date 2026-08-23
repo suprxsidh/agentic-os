@@ -76,3 +76,25 @@ def test_add_preserves_manual_edits(store, tmp_path):
     content = p.read_text()
     assert "manually added by a Claude session" in content
     assert "from app" in content
+
+
+def test_defer_rewrites_due_date_and_survives_reload(store, tmp_path):
+    store.add(Task(text="a", due=date(2026, 7, 1)), "personal")
+    rolled = store.defer("personal", 1, date(2026, 7, 10))
+    assert rolled.text == "a"
+    assert rolled.due == date(2026, 7, 10)
+    content = (tmp_path / "tasks" / "personal.md").read_text()
+    assert "!2026-07-10" in content
+    assert "!2026-07-01" not in content
+
+
+def test_defer_does_not_mark_done(store):
+    store.add(Task(text="a"), "personal")
+    rolled = store.defer("personal", 1, date(2026, 7, 10))
+    assert rolled.done is False
+
+
+def test_defer_missing_index_raises(store):
+    store.ensure_files()
+    with pytest.raises(IndexError):
+        store.defer("personal", 3, date(2026, 7, 10))

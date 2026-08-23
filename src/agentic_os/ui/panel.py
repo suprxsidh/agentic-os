@@ -235,6 +235,19 @@ class CapturePanel(NSObject):
         except Exception:
             return [], True
 
+    def _fetch_week_events(self):
+        """Returns (events, week_error) for today + next 6 days — backs the
+        week strip / tomorrow peek so seeing tomorrow doesn't cost a chat
+        round-trip through list_events."""
+        try:
+            from datetime import date
+
+            from ..calendar_source import fetch_events_range
+
+            return fetch_events_range(date.today(), days=7), False
+        except Exception:
+            return [], True
+
     def _rebuild_and_push(self, line_text: str | None) -> None:
         """Build the board and push it into the live shell as JSON.
         line_text None = leave Kai's line alone — unless the conversation
@@ -246,18 +259,23 @@ class CapturePanel(NSObject):
         import json as json_mod
         from datetime import date
 
+        from .. import project_visibility
         from ..board import build_board
         from ..brain import BrainStore
-        from ..config import brain_root
+        from ..config import brain_root, state_dir
         from .aurora_render import render_state
         from .text_render import render_md_block
 
         try:
             events, calendar_error = self._fetch_events()
+            week_events, week_error = self._fetch_week_events()
+            hidden = project_visibility.load_hidden(state_dir())
             store = BrainStore(brain_root())
             model = build_board(
                 store, brain_root(), events, date.today(),
                 calendar_error=calendar_error,
+                week_events=week_events, week_error=week_error,
+                hidden_projects=frozenset(hidden),
             )
             if line_text is None and not self.chat_history:
                 line_text = self._greeting_line()
@@ -413,6 +431,24 @@ class CapturePanel(NSObject):
             except (TypeError, KeyError, ValueError):
                 return
             self._start_confirm(pid)
+        elif action == "defer_task":
+            try:
+                category = str(body["category"])
+                index = int(body["index"])
+                when = str(body["when"])
+            except (TypeError, KeyError, ValueError):
+                return
+            threading.Thread(
+                target=self._defer_task, args=(category, index, when), daemon=True
+            ).start()
+        elif action == "toggle_project":
+            try:
+                stem = str(body["stem"])
+            except (TypeError, KeyError):
+                return
+            threading.Thread(
+                target=self._toggle_project, args=(stem,), daemon=True
+            ).start()
 
     def _start_confirm(self, pid: int) -> None:
         matches = [p for p in self.pending_actions if p.id == pid]
@@ -447,4 +483,30 @@ class CapturePanel(NSObject):
             message = f"completed: {task.text}"
         except Exception as exc:  # stale index / bad category surfaces in her line
             message = f"error completing task: {exc}"
+        self._rebuild_and_push(message)
+
+    def _defer_task(self, category: str, index: int, when: str) -> None:
+        from datetime import date
+
+        from ..brain import BrainStore
+        from ..config import brain_root
+        from ..task_model import resolve_defer_date
+
+        try:
+            new_due = resolve_defer_date(when, date.today())
+            task = BrainStore(brain_root()).defer(category, index, new_due)
+            message = f"moved to {new_due.isoformat()}: {task.text}"
+        except (IndexError, ValueError) as exc:  # stale index / bad target surfaces, not a crash
+            message = f"error deferring task: {exc}"
+        self._rebuild_and_push(message)
+
+    def _toggle_project(self, stem: str) -> None:
+        from .. import project_visibility
+        from ..config import state_dir
+
+        try:
+            now_hidden = project_visibility.toggle_hidden(state_dir(), stem)
+            message = f"{'hid' if now_hidden else 'unhid'} project: {stem}"
+        except Exception as exc:  # belt and braces — this must never crash the panel
+            message = f"error toggling project visibility: {exc}"
         self._rebuild_and_push(message)

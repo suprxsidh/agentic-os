@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 import tempfile
+from datetime import date
 from pathlib import Path
+from typing import Callable
 
 from .task_model import CATEGORIES, Task, parse_line, to_line
 
@@ -66,7 +68,7 @@ class BrainStore:
                 out.append((cat, index, task))
         return out
 
-    def complete(self, category: str, index: int) -> Task:
+    def _mutate(self, category: str, index: int, mutator: Callable[[Task], None]) -> Task:
         p = self._path(category)
         self.ensure_files()
         lines = p.read_text().splitlines()
@@ -77,8 +79,15 @@ class BrainStore:
                 continue
             seen += 1
             if seen == index:
-                task.done = True
+                mutator(task)
                 lines[i] = to_line(task)
                 _atomic_write(p, "\n".join(lines) + "\n")
                 return task
         raise IndexError(f"no task #{index} in {category}")
+
+    def complete(self, category: str, index: int) -> Task:
+        return self._mutate(category, index, lambda t: setattr(t, "done", True))
+
+    def defer(self, category: str, index: int, new_due: date) -> Task:
+        """Roll a task's due date (panel defer chips: today/tomorrow/Saturday)."""
+        return self._mutate(category, index, lambda t: setattr(t, "due", new_due))

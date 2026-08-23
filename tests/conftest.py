@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from agentic_os.board import BoardModel, TimelineEntry
+from agentic_os.board import BoardModel, TimelineEntry, WeekDay
 from agentic_os.task_model import Task
 
 
@@ -27,5 +27,12 @@ def minimal_model():
         ],
         due_today=[("personal", 2, Task(text="call dentist", due=date(2026, 7, 6)))],
         upcoming=[("work", 3, Task(text="ship panel", due=date(2026, 7, 10)))],
-        project_actions=[("agentic-os", ["board UI"])],
+        project_actions=[("agentic-os", "agentic-os", ["board UI"])],
+        all_projects=[("agentic-os", "agentic-os", False), ("boardom", "boardom", True)],
+        week=[
+            WeekDay(date=date(2026, 7, 6), label="Today", event_count=1),
+            WeekDay(date=date(2026, 7, 7), label="Tmrw", event_count=0),
+        ],
+        tomorrow_peek="free all day",
+        week_error=False,
     )

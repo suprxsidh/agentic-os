@@ -87,6 +87,46 @@ _CSS = """
          animation: pulse 3.5s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 7px rgba(167,139,250,.45);} 50% { box-shadow: 0 0 15px rgba(167,139,250,.9);} }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } .kai-line.swap { animation: none; } }
+
+  /* week strip + tomorrow peek — see tomorrow without an LLM round-trip */
+  .week-strip { display: flex; gap: 5px; margin: 0 0 10px; }
+  .wd { flex: 1; text-align: center; padding: 5px 2px; border-radius: 8px;
+        background: rgba(255,255,255,.03); }
+  .wd.busy { background: rgba(139,124,246,.16); }
+  .wd-label { display: block; font: 500 9px "SF Mono", ui-monospace, monospace;
+              color: rgba(235,238,245,.4); text-transform: uppercase; }
+  .wd-count { display: block; font: 600 11px "SF Mono", ui-monospace, monospace;
+              color: rgba(235,238,245,.75); margin-top: 2px; }
+  .wd.busy .wd-count { color: rgba(178,166,255,.9); }
+  .peek { color: rgba(235,238,245,.45); font-size: 11.5px; margin: 0 0 12px; font-style: italic; }
+
+  /* overdue count badge */
+  .badge { margin-left: 6px; font: 600 10px "SF Mono", ui-monospace, monospace;
+           background: rgba(240,168,184,.16); color: rgba(240,168,184,.9);
+           border: 1px solid rgba(240,168,184,.35); border-radius: 999px; padding: 1px 7px; }
+
+  /* defer chips — roll a task to today/tomorrow/Saturday, no confirm needed */
+  .defer-chips { display: inline-flex; gap: 4px; margin-left: 8px; opacity: 0;
+                 transition: opacity .15s ease; }
+  .task:hover .defer-chips { opacity: 1; }
+  .chip { font: 500 9.5px "SF Mono", ui-monospace, monospace; color: rgba(235,238,245,.55);
+          background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+          border-radius: 999px; padding: 1px 7px; cursor: pointer; }
+  .chip:hover { color: rgba(94,234,212,.95); border-color: rgba(94,234,212,.5); }
+
+  /* project Manage visibility toggle */
+  .manage-btn { font: 600 9.5px "SF Mono", ui-monospace, monospace; color: rgba(235,238,245,.4);
+                background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1);
+                border-radius: 999px; padding: 1px 8px; cursor: pointer; margin-left: 6px; }
+  .manage-btn.active { color: rgba(94,208,197,.9); border-color: rgba(94,208,197,.4);
+                        background: rgba(94,208,197,.12); }
+  #manage-list { display: none; margin: 4px 0 10px; }
+  #manage-list.open { display: block; }
+  .pm-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+  .pm-check { width: 12px; height: 12px; flex: none; border-radius: 3px;
+              border: 1px solid rgba(255,255,255,.25); }
+  .pm-row.visible .pm-check { background: rgba(94,208,197,.55); border-color: rgba(94,208,197,.55); }
+  .pm-name { font-size: 12px; color: rgba(235,238,245,.7); }
 """
 
 _JS = """
@@ -107,6 +147,7 @@ function applyState(s){
   tasks.innerHTML = s.tasks_html;
   pend.innerHTML = s.pending_html;
   if (s.line_html !== null) { swapLine(s.line_html); armNudge(); }
+  applyManageState();
 }
 function showThinking(msg){
   line.innerHTML = msg
@@ -123,6 +164,28 @@ function toggleProj(el){ el.parentElement.classList.toggle('collapsed'); }
 function confirmPending(el){
   post({action: "confirm_pending", id: parseInt(el.dataset.id, 10)});
   el.disabled = true;
+}
+function deferTask(el){
+  post({action: "defer_task", category: el.dataset.category,
+        index: parseInt(el.dataset.index, 10), when: el.dataset.when});
+  el.closest('.task').style.opacity = .4;
+}
+// manageOpen survives across applyState() pushes (e.g. after toggling one
+// project) — without it, every board rebuild would silently re-close the
+// Manage list mid-click.
+let manageOpen = false;
+function toggleManage(){
+  manageOpen = !manageOpen;
+  applyManageState();
+}
+function applyManageState(){
+  const list = document.getElementById('manage-list');
+  const btn = document.getElementById('manageBtn');
+  if (list) list.classList.toggle('open', manageOpen);
+  if (btn) btn.classList.toggle('active', manageOpen);
+}
+function toggleProjectVis(el){
+  post({action: "toggle_project", stem: el.dataset.stem});
 }
 say.addEventListener('keydown', e => {
   if (e.key === 'Enter' && say.value.trim()) {
@@ -264,9 +327,28 @@ def _esc(text: str) -> str:
     return html_mod.escape(str(text))
 
 
+_DEFER_LABELS = (("today", "today"), ("tomorrow", "tmrw"), ("saturday", "sat"))
+
+
+def _render_week_strip(model: BoardModel) -> str:
+    """Today + next 6 days with event counts, plus a one-line tomorrow peek —
+    seeing tomorrow no longer costs an LLM round-trip via list_events."""
+    if model.week_error:
+        return '<div class="note">week unavailable</div>'
+    chips = "".join(
+        f'<div class="wd{" busy" if wd.event_count else ""}">'
+        f'<span class="wd-label">{_esc(wd.label)}</span>'
+        f'<span class="wd-count">{wd.event_count}</span></div>'
+        for wd in model.week
+    )
+    peek = f'<div class="peek">Tomorrow: {_esc(model.tomorrow_peek)}</div>'
+    return f'<div class="week-strip">{chips}</div>{peek}'
+
+
 def _render_schedule(model: BoardModel) -> str:
+    week_html = _render_week_strip(model)
     if model.calendar_error:
-        return '<div class="note">calendar unavailable</div>'
+        return week_html + '<div class="note">calendar unavailable</div>'
     parts = ["<h2>Today</h2>"]
     for e in model.timeline:
         time_str = f"{e.start:%H:%M}&ndash;{e.end:%H:%M}"
@@ -279,31 +361,52 @@ def _render_schedule(model: BoardModel) -> str:
             parts.append(f'<div class="free">{time_str} — free</div>')
     if len(parts) == 1:
         parts.append('<div class="note">no events today</div>')
-    return "".join(parts)
+    return week_html + "".join(parts)
 
 
-def _task_row(cat: str, idx: int, task, show_due: bool = False) -> str:
+def _task_row(cat: str, idx: int, task, show_due: bool = False, show_defer: bool = False) -> str:
     due = (
         f' <span class="due">{task.due.strftime("%a")} {task.due.day}</span>'
         if show_due and task.due is not None
         else ""
     )
+    defer = ""
+    if show_defer:
+        chips = "".join(
+            f'<span class="chip" data-category="{_esc(cat)}" data-index="{idx}" '
+            f'data-when="{when}" onclick="deferTask(this)">{label}</span>'
+            for when, label in _DEFER_LABELS
+        )
+        defer = f'<span class="defer-chips">{chips}</span>'
     return (
         f'<div class="task"><span class="box" data-category="{_esc(cat)}" '
         f'data-index="{idx}" onclick="completeTask(this)"></span>'
-        f'<span>{_esc(task.text)} <span class="cat">{_esc(cat)}</span>{due}</span></div>'
+        f'<span>{_esc(task.text)} <span class="cat">{_esc(cat)}</span>{due}</span>{defer}</div>'
     )
 
 
+def _render_manage_list(all_projects: list[tuple[str, str, bool]]) -> str:
+    if not all_projects:
+        return ""
+    rows = "".join(
+        f'<div class="pm-row{"" if hidden else " visible"}" data-stem="{_esc(stem)}" '
+        f'onclick="toggleProjectVis(this)"><span class="pm-check"></span>'
+        f'<span class="pm-name">{_esc(title)}</span></div>'
+        for stem, title, hidden in all_projects
+    )
+    return f'<div id="manage-list">{rows}</div>'
+
+
 def _render_tasks(model: BoardModel) -> str:
-    parts = ['<div class="ovd"><h2>Overdue</h2>']
+    badge = f'<span class="badge">{len(model.overdue)}</span>' if model.overdue else ""
+    parts = [f'<div class="ovd"><h2>Overdue{badge}</h2>']
     if model.overdue:
-        parts.extend(_task_row(c, i, t) for c, i, t in model.overdue)
+        parts.extend(_task_row(c, i, t, show_defer=True) for c, i, t in model.overdue)
     else:
         parts.append('<div class="note">nothing overdue</div>')
     parts.append("</div><h2>Due today</h2>")
     if model.due_today:
-        parts.extend(_task_row(c, i, t) for c, i, t in model.due_today)
+        parts.extend(_task_row(c, i, t, show_defer=True) for c, i, t in model.due_today)
     else:
         parts.append('<div class="note">nothing due</div>')
     parts.append("<h2>Upcoming</h2>")
@@ -311,9 +414,12 @@ def _render_tasks(model: BoardModel) -> str:
         parts.extend(_task_row(c, i, t, show_due=True) for c, i, t in model.upcoming)
     else:
         parts.append('<div class="note">nothing this week</div>')
-    parts.append("<h2>Projects</h2>")
+    parts.append(
+        '<h2>Projects<span class="manage-btn" id="manageBtn" '
+        'onclick="toggleManage()">Manage</span></h2>'
+    )
     if model.project_actions:
-        for name, actions in model.project_actions:
+        for _stem, name, actions in model.project_actions:
             acts = "".join(f'<span class="cat">{_esc(a)}</span>' for a in actions)
             parts.append(
                 f'<div class="proj collapsed"><div class="proj-head" onclick="toggleProj(this)">'
@@ -322,6 +428,7 @@ def _render_tasks(model: BoardModel) -> str:
             )
     else:
         parts.append('<div class="note">no project actions</div>')
+    parts.append(_render_manage_list(model.all_projects))
     return "".join(parts)
 
 

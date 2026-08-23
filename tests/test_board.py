@@ -119,4 +119,81 @@ def test_project_actions_carry_display_title(tmp_path):
         "# 🚀 Agentic OS\n\n## Next 3 actions\n1. Merge the PR\n"
     )
     model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY)
-    assert model.project_actions == [("🚀 Agentic OS", ["Merge the PR"])]
+    assert model.project_actions == [("agentic-os", "🚀 Agentic OS", ["Merge the PR"])]
+
+
+def test_hidden_project_excluded_from_project_actions_but_kept_in_roster(tmp_path):
+    projects = tmp_path / "brain" / "projects"
+    projects.mkdir(parents=True)
+    (projects / "agentic-os.md").write_text("# Agentic OS\n\n## Next 3 actions\n1. Ship it\n")
+    (projects / "boardom.md").write_text("# Boardom\n\n## Next 3 actions\n1. Revive it\n")
+    model = build_board(
+        _store(tmp_path), tmp_path / "brain", [], TODAY,
+        hidden_projects=frozenset({"boardom"}),
+    )
+    assert [stem for stem, _t, _a in model.project_actions] == ["agentic-os"]
+    assert sorted(model.all_projects) == [
+        ("agentic-os", "Agentic OS", False),
+        ("boardom", "Boardom", True),
+    ]
+
+
+def test_week_strip_labels_and_counts_next_seven_days(tmp_path):
+    from agentic_os.calendar_types import CalendarEvent
+
+    week_events = [
+        _event("standup", 9, 10),  # today
+        CalendarEvent(
+            title="dentist", start=datetime(2026, 7, 7, 14), end=datetime(2026, 7, 7, 15),
+            calendar_name="Personal",
+        ),
+    ]
+    model = build_board(
+        _store(tmp_path), tmp_path / "brain", [], TODAY, week_events=week_events,
+    )
+    assert [(w.label, w.event_count) for w in model.week] == [
+        ("Today", 1), ("Tmrw", 1), ("Wed", 0), ("Thu", 0),
+        ("Fri", 0), ("Sat", 0), ("Sun", 0),
+    ]
+    assert model.week[0].date == TODAY
+
+
+def test_week_strip_empty_when_no_range_fetched(tmp_path):
+    model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY)
+    assert [w.event_count for w in model.week] == [0] * 7
+    assert model.tomorrow_peek == "free all day"
+
+
+def test_tomorrow_peek_single_event(tmp_path):
+    from agentic_os.calendar_types import CalendarEvent
+
+    week_events = [
+        CalendarEvent(
+            title="1:1 with manager", start=datetime(2026, 7, 7, 11), end=datetime(2026, 7, 7, 11, 30),
+            calendar_name="Work",
+        ),
+    ]
+    model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY, week_events=week_events)
+    assert model.tomorrow_peek == "1 event — 1:1 with manager at 11:00"
+
+
+def test_tomorrow_peek_multiple_events_names_first(tmp_path):
+    from agentic_os.calendar_types import CalendarEvent
+
+    week_events = [
+        CalendarEvent(
+            title="second", start=datetime(2026, 7, 7, 15), end=datetime(2026, 7, 7, 16),
+            calendar_name="Work",
+        ),
+        CalendarEvent(
+            title="first", start=datetime(2026, 7, 7, 9), end=datetime(2026, 7, 7, 10),
+            calendar_name="Work",
+        ),
+    ]
+    model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY, week_events=week_events)
+    assert model.tomorrow_peek == "2 events — first: first at 09:00"
+
+
+def test_week_error_flag_passthrough(tmp_path):
+    model = build_board(_store(tmp_path), tmp_path / "brain", [], TODAY, week_error=True)
+    assert model.week_error is True

@@ -1,6 +1,8 @@
 from datetime import date
 
-from agentic_os.task_model import CATEGORIES, Task, parse_line, to_line
+import pytest
+
+from agentic_os.task_model import CATEGORIES, Task, parse_line, resolve_defer_date, to_line
 
 
 def test_categories_closed_set():
@@ -38,3 +40,26 @@ def test_round_trip():
 
 def test_to_line_minimal():
     assert to_line(Task(text="buy milk")) == "- [ ] buy milk"
+
+
+def test_resolve_defer_date_today_is_noop():
+    assert resolve_defer_date("today", date(2026, 7, 6)) == date(2026, 7, 6)
+
+
+def test_resolve_defer_date_tomorrow():
+    assert resolve_defer_date("tomorrow", date(2026, 7, 6)) == date(2026, 7, 7)
+
+
+def test_resolve_defer_date_saturday_rolls_forward():
+    # 2026-07-06 is a Monday
+    assert resolve_defer_date("saturday", date(2026, 7, 6)) == date(2026, 7, 11)
+
+
+def test_resolve_defer_date_saturday_from_saturday_rolls_full_week():
+    # today already being Saturday must not be a no-op
+    assert resolve_defer_date("saturday", date(2026, 7, 11)) == date(2026, 7, 18)
+
+
+def test_resolve_defer_date_unknown_target_raises():
+    with pytest.raises(ValueError):
+        resolve_defer_date("next tuesday", date(2026, 7, 6))

@@ -72,3 +72,60 @@ def test_shell_has_no_stray_control_chars():
     shell = render_shell()
     assert "\x15" not in shell
     assert "▸" in shell  # the collapse arrow, as a real character
+
+
+def test_shell_declares_new_interaction_functions():
+    shell = render_shell()
+    for needle in ("function deferTask", "function toggleManage", "function toggleProjectVis"):
+        assert needle in shell, needle
+
+
+def test_week_strip_renders_labels_and_counts(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["schedule_html"]
+    assert '<div class="week-strip">' in html
+    assert "Today" in html
+    assert "Tmrw" in html
+    assert '<div class="peek">Tomorrow: free all day</div>' in html
+
+
+def test_week_strip_unavailable_note(minimal_model):
+    minimal_model.week_error = True
+    state = render_state(minimal_model, None, [])
+    assert "week unavailable" in state["schedule_html"]
+
+
+def test_overdue_badge_shows_count(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert '<h2>Overdue<span class="badge">1</span></h2>' in html
+
+
+def test_overdue_badge_absent_when_nothing_overdue(minimal_model):
+    minimal_model.overdue = []
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert '<h2>Overdue</h2>' in html
+    assert "badge" not in html
+
+
+def test_defer_chips_render_on_overdue_and_due_today_not_upcoming(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert html.count("defer-chips") == 2  # overdue row + due-today row, not upcoming
+    assert 'data-when="today"' in html
+    assert 'data-when="tomorrow"' in html
+    assert 'data-when="saturday"' in html
+    assert "deferTask(this)" in html
+
+
+def test_manage_toggle_lists_all_projects_with_visibility_state(minimal_model):
+    state = render_state(minimal_model, None, [])
+    html = state["tasks_html"]
+    assert 'id="manage-list"' in html
+    assert 'id="manageBtn"' in html
+    assert 'toggleManage()' in html
+    assert 'data-stem="agentic-os"' in html
+    assert 'data-stem="boardom"' in html
+    assert 'class="pm-row visible"' in html  # agentic-os: not hidden
+    assert 'class="pm-row" data-stem="boardom"' in html  # boardom: hidden
