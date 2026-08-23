@@ -533,3 +533,44 @@ def test_dispatch_status_reports_nothing_active(env, monkeypatch):
     monkeypatch.setattr(dispatch, "active_dispatch", lambda: None)
     result = run_action(_ctx(env), {"action": "dispatch_status"})
     assert "no active dispatch" in result.lower()
+
+
+def test_start_dispatch_resolves_project_name_via_read_project_path(env, monkeypatch):
+    """Verify _start_dispatch_action uses read_project_path (not Path.expanduser)
+    to resolve project names, matching the pattern used by _resume_project."""
+    from agentic_os import dispatch
+
+    calls = []
+
+    def mock_read_project_path(brain_root, project_name):
+        calls.append(("read_project_path", brain_root, project_name))
+        return "~/opencode-projects/FinTrack"
+
+    def mock_start_dispatch(client, project_path, task):
+        calls.append(("start_dispatch", str(project_path), task))
+        return dispatch.DispatchRecord(
+            "d1", "FinTrack", task, "sesn_1", project_path, "running",
+            "2026-08-23T00:00:00", None, "sevt_1",
+        )
+
+    monkeypatch.setattr("agentic_os.actions.read_project_path", mock_read_project_path)
+    monkeypatch.setattr(dispatch, "start_dispatch", mock_start_dispatch)
+
+    result = ACTIONS["propose_dispatch"].handler(_ctx(env), {"project": "FinTrack", "task": "fix parser"})
+    assert "dispatch d1" in result
+    assert ("read_project_path", env, "FinTrack") in calls
+    # The resolved path should be passed to start_dispatch, not the bare project name
+    assert any("start_dispatch" in str(c) and "FinTrack" not in str(c).split("start_dispatch")[1].split(")")[0] for c in calls)
+
+
+def test_start_dispatch_raises_on_project_with_no_path_line(env, monkeypatch):
+    """Verify _start_dispatch_action raises ValueError if project has no Path: line."""
+    from agentic_os import dispatch
+
+    def mock_read_project_path(brain_root, project_name):
+        return None
+
+    monkeypatch.setattr("agentic_os.actions.read_project_path", mock_read_project_path)
+
+    with pytest.raises(ValueError, match="has no Path: line"):
+        ACTIONS["propose_dispatch"].handler(_ctx(env), {"project": "NoPath", "task": "fix it"})

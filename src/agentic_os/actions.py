@@ -303,9 +303,11 @@ def _propose_dispatch(ctx: ActionContext, cmd: dict) -> str:
 def _start_dispatch_action(ctx: ActionContext, cmd: dict) -> str:
     import anthropic
 
-    from . import config
-
-    project_path = Path(cmd["project"]).expanduser()
+    project_name = cmd["project"]
+    project_path = read_project_path(ctx.brain_root, project_name)
+    if project_path is None:
+        raise ValueError(f"project {project_name!r} has no Path: line in project file")
+    project_path = Path(project_path).expanduser()
     record = _dispatch_module.start_dispatch(anthropic.Anthropic(), project_path, cmd["task"])
     return f"dispatch {record.id} on {cmd['project']}: {record.status}"
 
