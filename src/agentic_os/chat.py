@@ -114,6 +114,9 @@ Executes immediately.
 project update his own CLAUDE.md already mandates by hand ("current state, blocked on, \
 next steps"), as one call. Use when the user says something like "log that", "update the \
 project file", or wraps up work on a named project. Executes immediately.
+- {{"action": "propose_dispatch", "project": "...", "task": "..."}} — propose an autonomous coding session on a project — requires user confirmation before it starts.
+- {{"action": "answer_dispatch", "dispatch_id": "...", "answer": "..."}} — answer a paused dispatch's pending question so it can resume.
+- {{"action": "dispatch_status"}} — report on the currently active dispatch, if any.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.

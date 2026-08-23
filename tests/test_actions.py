@@ -492,3 +492,44 @@ def test_log_project_action_prepends_dated_update(env):
     text = (env / "projects" / "agentic-os.md").read_text()
     assert f"**Update {TODAY.isoformat()}: shipped panel port**" in text
     assert text.index("**Update") < text.index("old body")
+
+
+# --- dispatch actions (propose_dispatch / answer_dispatch / dispatch_status) ----
+
+def test_propose_dispatch_registered_as_confirm():
+    assert ACTIONS["propose_dispatch"].execute == "confirm"
+    assert ACTIONS["propose_dispatch"].propose is not None
+
+
+def test_propose_dispatch_describes_task_without_starting_it(env, monkeypatch):
+    from agentic_os import dispatch
+
+    calls = []
+    monkeypatch.setattr(dispatch, "start_dispatch", lambda *a, **k: calls.append(1))
+    description = ACTIONS["propose_dispatch"].propose(
+        _ctx(env), {"project": "FinTrack", "task": "fix the SMS parser"}
+    )
+    assert "FinTrack" in description
+    assert "fix the SMS parser" in description
+    assert calls == []
+
+
+def test_dispatch_status_reports_active_dispatch(env, monkeypatch):
+    from agentic_os import dispatch
+
+    record = dispatch.DispatchRecord(
+        "d1", "FinTrack", "fix it", "sesn_1", "/tmp/wt", "paused_needs_input",
+        "2026-08-23T00:00:00", "Should I rename the class?", "sevt_1",
+    )
+    monkeypatch.setattr(dispatch, "active_dispatch", lambda: record)
+    result = run_action(_ctx(env), {"action": "dispatch_status"})
+    assert "FinTrack" in result
+    assert "Should I rename the class?" in result
+
+
+def test_dispatch_status_reports_nothing_active(env, monkeypatch):
+    from agentic_os import dispatch
+
+    monkeypatch.setattr(dispatch, "active_dispatch", lambda: None)
+    result = run_action(_ctx(env), {"action": "dispatch_status"})
+    assert "no active dispatch" in result.lower()

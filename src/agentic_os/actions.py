@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from . import calendar_source, calendar_write, iterm, mac_apps, spotify
+from . import dispatch as _dispatch_module
 from .brain import BrainStore
 from .capture import submit_capture
 from .directives import append_directive
@@ -291,6 +292,41 @@ def _log_project(ctx: ActionContext, cmd: dict) -> str:
     return f"logged on {cmd['project']}: {text}"
 
 
+def _propose_dispatch(ctx: ActionContext, cmd: dict) -> str:
+    project = cmd.get("project")
+    task = cmd.get("task")
+    if not project or not task:
+        raise ValueError("propose_dispatch needs non-empty 'project' and 'task'")
+    return f"Dispatch a coding session on {project}: {task}"
+
+
+def _start_dispatch_action(ctx: ActionContext, cmd: dict) -> str:
+    import anthropic
+
+    from . import config
+
+    project_path = Path(cmd["project"]).expanduser()
+    record = _dispatch_module.start_dispatch(anthropic.Anthropic(), project_path, cmd["task"])
+    return f"dispatch {record.id} on {cmd['project']}: {record.status}"
+
+
+def _answer_dispatch(ctx: ActionContext, cmd: dict) -> str:
+    import anthropic
+
+    _dispatch_module.answer_dispatch(anthropic.Anthropic(), cmd["dispatch_id"], cmd["answer"])
+    return f"answered dispatch {cmd['dispatch_id']}"
+
+
+def _dispatch_status(ctx: ActionContext, cmd: dict) -> str:
+    record = _dispatch_module.active_dispatch()
+    if record is None:
+        return "No active dispatch."
+    status_line = f"dispatch on {record.project}: {record.status}"
+    if record.pending_question:
+        status_line += f" — waiting on you: {record.pending_question}"
+    return status_line
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
@@ -317,6 +353,9 @@ ACTIONS: dict[str, ActionSpec] = {
     "resume_project": ActionSpec("immediate", _resume_project),
     "append_project_note": ActionSpec("immediate", _append_project_note),
     "log_project": ActionSpec("immediate", _log_project),
+    "propose_dispatch": ActionSpec("confirm", _start_dispatch_action, propose=_propose_dispatch),
+    "answer_dispatch": ActionSpec("immediate", _answer_dispatch),
+    "dispatch_status": ActionSpec("immediate", _dispatch_status),
 }
 
 
