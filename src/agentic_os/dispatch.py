@@ -7,6 +7,7 @@ full design reasoning behind every constraint enforced here.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -175,7 +176,247 @@ def active_dispatch() -> DispatchRecord | None:
 _CD_PATTERN = re.compile(r"\bcd\s+(\S+)")
 
 
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+# Hard read-denies, resolved against Path.home() at call time. The home-wide
+# deny below already covers all of these; they are stated explicitly as
+# defense-in-depth and as an executable record of what must never be readable.
+SENSITIVE_HOME_SUBPATHS = (
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    "brain",
+    ".claude",
+    "Masters 27",
+    "coding-projects/CREDS-PENDING-ROTATION",
+)
+
+# Temp roots are read-denied: they hold other processes' scratch data, and the
+# sandboxed command gets its own TMPDIR inside the worktree instead.
+_TEMP_ROOTS = (
+    "/tmp",
+    "/private/tmp",
+    "/var/tmp",
+    "/private/var/tmp",
+    # The per-user temp/cache hierarchy behind $TMPDIR on macOS.
+    "/var/folders",
+    "/private/var/folders",
+)
+
+# The narrow set of paths under $HOME that ordinary dev tooling must read.
+# Credential-bearing files (.netrc, .config/gh, .aws) are deliberately absent.
+_HOME_READ_ALLOW_LITERALS = (".gitconfig", ".gitignore_global")
+_HOME_READ_ALLOW_SUBPATHS = (
+    ".config/git",
+    ".npm",
+    ".cache",
+    "Library/Caches",
+    ".nvm",
+    ".pyenv",
+    ".cargo",
+    ".rustup",
+    ".local",
+    "go",
+)
+
+# Env vars withheld from the sandboxed command. Confining *file* reads is
+# pointless if the same secrets arrive in the environment: this process really
+# does hold ANTHROPIC_API_KEY etc. SSH_AUTH_SOCK goes too — an agent socket
+# would let a dispatch authenticate as the user (e.g. push to any remote)
+# without ever reading ~/.ssh, which is denied anyway.
+_SECRET_ENV_MARKERS = (
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "AUTH",
+    "COOKIE",
+    "SESSION",
+)
+
+# Device nodes that must stay writable or git/python/npm break outright.
+_WRITABLE_DEVICES = (
+    "/dev/null",
+    "/dev/zero",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/tty",
+    "/dev/ptmx",
+    "/dev/dtracehelper",
+    "/dev/stdin",
+    "/dev/stdout",
+    "/dev/stderr",
+)
+
+
+def _sbpl_string(value: object) -> str:
+    """Escape a value for use inside a Seatbelt profile string literal.
+
+    An unescaped backslash does not raise — it silently makes the rule match
+    nothing, so escaping here is load-bearing, not cosmetic.
+    """
+    text = str(value)
+    if "\n" in text or "\x00" in text:
+        raise ValueError(f"path unsafe to embed in a sandbox profile: {text!r}")
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _git_dirs(worktree_resolved: Path) -> list[Path]:
+    """Return the worktree's own git dir and the repo's common git dir.
+
+    A dispatch works in a *linked* worktree, whose git metadata lives outside
+    the worktree; without write access to these, `git add`/`git commit` fail.
+    """
+    dirs: list[Path] = []
+    for flag in ("--absolute-git-dir", "--git-common-dir"):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(worktree_resolved), "rev-parse", flag],
+                capture_output=True, text=True, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return dirs
+        if proc.returncode != 0 or not proc.stdout.strip():
+            continue
+        candidate = Path(proc.stdout.strip())
+        if not candidate.is_absolute():
+            candidate = worktree_resolved / candidate
+        resolved = candidate.resolve()
+        if resolved not in dirs:
+            dirs.append(resolved)
+    return dirs
+
+
+def _sandbox_tmpdir(worktree_resolved: Path, git_dirs: list[Path]) -> Path:
+    """Private TMPDIR for the sandboxed command.
+
+    Preferred location is inside the git dir so it never shows up as untracked
+    noise in `git status`; falls back to the worktree when there is no repo.
+    """
+    if git_dirs:
+        return git_dirs[0] / "kai-sandbox-tmp"
+    return worktree_resolved / ".kai-sandbox-tmp"
+
+
+def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
+    """The environment handed to a confined command: secrets stripped, TMPDIR
+    redirected into the worktree so nothing needs host temp write access."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not any(marker in name.upper() for marker in _SECRET_ENV_MARKERS)
+    }
+    env["TMPDIR"] = str(sandbox_tmp)
+    return env
+
+
+def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -> str:
+    """Build the kernel-enforced confinement profile for one command.
+
+    Seatbelt resolves rules by *specificity*, not file order (a more specific
+    subpath beats a broader one whichever way round they are written), and it
+    evaluates the final resolved vnode, so symlink traversal cannot escape it.
+    """
+    worktree = worktree_path.resolve()
+    home = Path.home().resolve()
+    git_dirs = _git_dirs(worktree) if git_dirs is None else git_dirs
+    sandbox_tmp = _sandbox_tmpdir(worktree, git_dirs)
+
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(allow process-exec)",
+        "(allow process-fork)",
+        "(allow sysctl-read)",
+        "(allow mach-lookup)",
+        "(allow iokit-get-properties)",
+        # Network stays open: dispatches legitimately run git fetch / pip
+        # install / npm install. Filesystem confinement is this task's scope.
+        "(allow network*)",
+        # Reads: broadly allowed so system toolchains under /usr, /opt and
+        # /System work, then clawed back over everything user-owned.
+        "(allow file-read*)",
+        f'(deny file-read* (subpath "{_sbpl_string(home)}"))',
+    ]
+    lines += [
+        f'(deny file-read* (subpath "{_sbpl_string(root)}"))' for root in _TEMP_ROOTS
+    ]
+    # Traversal needs metadata on every component en route to the worktree, and
+    # bash's `cd` builtin canonicalises via stat() on each one — without this it
+    # fails with a misleading ENOTDIR. Metadata only; file *contents* under
+    # these roots stay denied.
+    for root in (home, *(Path(root) for root in _TEMP_ROOTS)):
+        lines.append(f'(allow file-read-metadata (subpath "{_sbpl_string(root)}"))')
+    lines += [
+        f'(deny file-read* (subpath "{_sbpl_string(home / relative)}"))'
+        for relative in SENSITIVE_HOME_SUBPATHS
+    ]
+    lines += [
+        f'(allow file-read* (literal "{_sbpl_string(home / name)}"))'
+        for name in _HOME_READ_ALLOW_LITERALS
+    ]
+    lines += [
+        f'(allow file-read* (subpath "{_sbpl_string(home / relative)}"))'
+        for relative in _HOME_READ_ALLOW_SUBPATHS
+    ]
+    # Any .env outside the worktree is off limits; the worktree's own .env
+    # stays readable because the worktree allow below is more specific.
+    lines.append(r'(deny file-read* (regex #"\.env$"))')
+
+    # Writes: the worktree, its git metadata, its private temp dir, devices.
+    lines.append(f'(allow file-write* (subpath "{_sbpl_string(worktree)}"))')
+    lines += [
+        f'(allow file-write* (subpath "{_sbpl_string(git_dir)}"))'
+        for git_dir in git_dirs
+    ]
+    lines.append(f'(allow file-write* (subpath "{_sbpl_string(sandbox_tmp)}"))')
+    lines += [
+        f'(allow file-write* (literal "{_sbpl_string(device)}"))'
+        for device in _WRITABLE_DEVICES
+    ]
+    lines.append('(allow file-write* (subpath "/dev/fd"))')
+
+    # Git hooks and git config are command-execution vectors that the *human's*
+    # unsandboxed git would later run, so they stay unwritable even though the
+    # surrounding worktree and git dir are writable.
+    for git_dir in [*git_dirs, worktree / ".git"]:
+        lines.append(f'(deny file-write* (subpath "{_sbpl_string(git_dir / "hooks")}"))')
+        lines.append(f'(deny file-write* (literal "{_sbpl_string(git_dir / "config")}"))')
+        lines.append(
+            f'(deny file-write* (literal "{_sbpl_string(git_dir / "config.worktree")}"))'
+        )
+        # Sibling worktrees' metadata (i.e. other dispatches) is off limits; this
+        # worktree's own git dir is deeper, so its allow above still wins.
+        lines.append(
+            f'(deny file-write* (subpath "{_sbpl_string(git_dir / "worktrees")}"))'
+        )
+
+    # Most specific read rules, stated last: the dispatch can always read its
+    # own worktree and git metadata even when nested under a denied ancestor.
+    lines.append(f'(allow file-read* (subpath "{_sbpl_string(worktree)}"))')
+    lines += [
+        f'(allow file-read* (subpath "{_sbpl_string(git_dir)}"))'
+        for git_dir in git_dirs
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def run_confined_command(command: str, worktree_path: Path) -> str:
+    """Run `command` confined to `worktree_path`, enforced by macOS Seatbelt.
+
+    The `cd`-target regex below is a cheap, friendly first-line check only; it
+    is trivially bypassable (bare absolute paths, quote splicing, `$VAR`
+    expansion, `pushd`, same-command symlinks) and is NOT the guarantee. The
+    guarantee is `sandbox-exec`: writes outside the worktree, and reads of
+    anything user-owned outside it, are refused by the kernel.
+
+    Sandbox-level refusals are not raised as Python errors — the command's own
+    "Operation not permitted" stderr is returned so the dispatched agent can
+    see what it did wrong and adapt, exactly as for any failed shell command.
+    Only the regex pre-check raises `PermissionError`.
+    """
     worktree_resolved = worktree_path.resolve()
     for cd_target in _CD_PATTERN.findall(command):
         candidate = (worktree_resolved / cd_target).resolve() if not Path(cd_target).is_absolute() \
@@ -183,8 +424,23 @@ def run_confined_command(command: str, worktree_path: Path) -> str:
         if worktree_resolved != candidate and worktree_resolved not in candidate.parents:
             raise PermissionError(f"command escapes the worktree: cd target {cd_target!r}")
 
+    if not Path(SANDBOX_EXEC).exists():
+        # Fail closed: without the kernel boundary there is no confinement.
+        raise RuntimeError(
+            f"{SANDBOX_EXEC} not available; refusing to run a dispatch command unconfined"
+        )
+
+    git_dirs = _git_dirs(worktree_resolved)
+    sandbox_tmp = _sandbox_tmpdir(worktree_resolved, git_dirs)
+    sandbox_tmp.mkdir(parents=True, exist_ok=True)
+
     result = subprocess.run(
-        command, shell=True, cwd=worktree_resolved,
+        [
+            SANDBOX_EXEC, "-p", _seatbelt_profile(worktree_resolved, git_dirs),
+            "/bin/sh", "-c", command,
+        ],
+        cwd=worktree_resolved,
+        env=sandboxed_env(sandbox_tmp),
         capture_output=True, text=True, timeout=300,
     )
     return (result.stdout or "") + (result.stderr or "")

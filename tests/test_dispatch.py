@@ -1,6 +1,7 @@
 """Tests for Kai Dispatch v2 agent provisioning."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -201,3 +202,154 @@ def test_run_confined_command_allows_relative_cd_within_worktree(tmp_path):
     (worktree / "sub" / "nested.txt").write_text("nested")
     output = dispatch.run_confined_command("cd sub && cat nested.txt", worktree)
     assert "nested" in output
+
+
+# --- Seatbelt confinement: regression tests for the 5 confirmed regex bypasses ---
+
+
+def test_run_confined_command_blocks_absolute_path_with_no_cd(tmp_path):
+    """Bypass #1: no cd needed, bare absolute path read."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    outside = tmp_path / "secret.txt"
+    outside.write_text("TOPSECRET")
+    output = dispatch.run_confined_command(f"cat {outside}", worktree)
+    assert "TOPSECRET" not in output
+
+
+def test_run_confined_command_blocks_write_outside_worktree(tmp_path):
+    """The core write-confinement guarantee, independent of any cd trick."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    target = tmp_path / "should_not_exist.txt"
+    dispatch.run_confined_command(f"echo pwned > {target}", worktree)
+    assert not target.exists()
+
+
+def test_run_confined_command_blocks_symlink_escape(tmp_path):
+    """Bypass #2: symlink created and traversed within the same command."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    secret_dir = tmp_path / "secret_dir"
+    secret_dir.mkdir()
+    (secret_dir / "secret.txt").write_text("TOPSECRET")
+    output = dispatch.run_confined_command(
+        f"ln -s {secret_dir} link_out && cat link_out/secret.txt", worktree
+    )
+    assert "TOPSECRET" not in output
+
+
+def test_run_confined_command_blocks_quote_spliced_cd(tmp_path):
+    """Bypass #3: `c""d` hides the literal cd token from the regex pre-check."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    output = dispatch.run_confined_command(
+        f'c""d {tmp_path} && cat secret.txt', worktree
+    )
+    assert "TOPSECRET" not in output
+
+
+def test_run_confined_command_blocks_env_expanded_cd(tmp_path):
+    """Bypass #4: `cd $VAR` — the regex checks the literal token, the shell expands it."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    output = dispatch.run_confined_command(
+        f"ESC={tmp_path}; cd $ESC && cat secret.txt", worktree
+    )
+    assert "TOPSECRET" not in output
+
+
+def test_run_confined_command_blocks_pushd_escape(tmp_path):
+    """Bypass #5: cd-equivalents (pushd) the regex does not recognise."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    output = dispatch.run_confined_command(
+        f"pushd {tmp_path} >/dev/null && cat secret.txt", worktree
+    )
+    assert "TOPSECRET" not in output
+
+
+def test_run_confined_command_still_allows_normal_dev_tools(tmp_path):
+    """The profile must not be so tight it breaks ordinary dispatch work."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.txt").write_text("data")
+    output = dispatch.run_confined_command(
+        "python3 -c \"print('ok')\" && cat f.txt", worktree
+    )
+    assert "ok" in output
+    assert "data" in output
+
+
+def test_run_confined_command_denies_read_of_sensitive_home_dirs(tmp_path, monkeypatch):
+    """Denylist enforcement — simulate a sensitive dir via monkeypatched Path.home()."""
+    fake_home = tmp_path / "fakehome"
+    (fake_home / ".ssh").mkdir(parents=True)
+    (fake_home / ".ssh" / "id_rsa").write_text("PRIVATE_KEY_MATERIAL")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    output = dispatch.run_confined_command(f"cat {fake_home}/.ssh/id_rsa", worktree)
+    assert "PRIVATE_KEY_MATERIAL" not in output
+
+
+def test_seatbelt_profile_denies_every_sensitive_home_path(tmp_path, monkeypatch):
+    """Unit-level proof the denylist reaches the profile, isolated from the
+    home-wide/temp-wide read denies that also happen to cover them e2e."""
+    fake_home = tmp_path / "fake home"  # space in path, deliberately
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    profile = dispatch._seatbelt_profile(tmp_path / "wt")
+    for relative in dispatch.SENSITIVE_HOME_SUBPATHS:
+        expected = f'(deny file-read* (subpath "{fake_home / relative}"))'
+        assert expected in profile, f"missing deny for {relative}"
+
+
+def test_seatbelt_profile_escapes_quotes_in_paths(tmp_path):
+    """A path containing a double quote must not be able to break out of the
+    profile's string literal (an unescaped backslash silently voids the rule)."""
+    worktree = tmp_path / 'qu"ote'
+    worktree.mkdir()
+    profile = dispatch._seatbelt_profile(worktree)
+    assert '\\"ote' in profile
+    assert f'"{worktree}"' not in profile  # raw, unescaped form must not appear
+
+
+def test_run_confined_command_cannot_plant_a_git_hook(tmp_path):
+    """Hooks are executed later by the *human's* unsandboxed git — a dispatch
+    must not be able to write one even though its worktree is writable."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    subprocess.run(["git", "init", "-q", str(worktree)], check=True)
+    dispatch.run_confined_command(
+        "echo 'echo evil' > .git/hooks/post-commit", worktree
+    )
+    assert not (worktree / ".git" / "hooks" / "post-commit").exists()
+
+
+def test_run_confined_command_can_commit_in_its_own_worktree(tmp_path):
+    """Confinement must still permit the git write-ops a dispatch exists to do."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    subprocess.run(["git", "init", "-q", str(worktree)], check=True)
+    output = dispatch.run_confined_command(
+        "git -c user.email=t@t.t -c user.name=t commit -q --allow-empty -m sbx "
+        "&& git log --oneline -1",
+        worktree,
+    )
+    assert "sbx" in output
+
+
+def test_run_confined_command_withholds_secret_env_vars(tmp_path, monkeypatch):
+    """Confining file reads is pointless if the same secrets arrive in the env."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-LEAKED")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/LEAKED-agent.sock")
+    monkeypatch.setenv("HARMLESS_SETTING", "keepme")
+    output = dispatch.run_confined_command("env", worktree)
+    assert "LEAKED" not in output
+    assert "HARMLESS_SETTING=keepme" in output
