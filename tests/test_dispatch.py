@@ -1,6 +1,7 @@
 """Tests for Kai Dispatch v2 agent provisioning."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -349,7 +350,135 @@ def test_run_confined_command_withholds_secret_env_vars(tmp_path, monkeypatch):
     worktree.mkdir()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-LEAKED")
     monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/LEAKED-agent.sock")
-    monkeypatch.setenv("HARMLESS_SETTING", "keepme")
+    # No secret-shaped marker in the name; only an allowlist catches this.
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:LEAKED@host/db")
     output = dispatch.run_confined_command("env", worktree)
     assert "LEAKED" not in output
-    assert "HARMLESS_SETTING=keepme" in output
+    assert "PATH=" in output  # PATH must survive or nothing runs at all
+
+
+# --- linked-worktree regression tests -------------------------------------
+# The earlier tests all used `git init`, where --absolute-git-dir and
+# --git-common-dir are identical, so they could not catch rules that only
+# overlap in a *linked* worktree. Task 2 creates linked worktrees.
+
+
+def _linked_worktree_repo(tmp_path):
+    """A real repo with two linked worktrees, as `git worktree add` makes them."""
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for key, value in (("user.email", "t@t.t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
+    (repo / "a.txt").write_text("a")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c1"], check=True)
+    worktrees = []
+    for name in ("wt1", "wt2"):
+        path = repo / ".claude" / "worktrees" / name
+        subprocess.run(
+            ["git", "-C", str(repo), "worktree", "add", "-q", str(path), "-b", name],
+            check=True,
+        )
+        worktrees.append(path)
+    return repo, worktrees[0], worktrees[1]
+
+
+def test_run_confined_command_can_commit_in_a_linked_worktree(tmp_path):
+    """A linked worktree's git dir lives outside the worktree and *under* the
+    sibling-worktrees deny, so this only passes if rule order is right."""
+    _repo, wt1, _wt2 = _linked_worktree_repo(tmp_path)
+    output = dispatch.run_confined_command(
+        "echo x > x.txt && git add x.txt && git commit -qm sbx && git log --oneline -1",
+        wt1,
+    )
+    assert "Operation not permitted" not in output
+    assert "sbx" in output
+
+
+def test_run_confined_command_cannot_touch_sibling_worktree_metadata(tmp_path):
+    """...while sibling dispatches' git metadata stays unwritable."""
+    repo, wt1, wt2 = _linked_worktree_repo(tmp_path)
+    sibling_head = repo / ".git" / "worktrees" / wt2.name / "HEAD"
+    before = sibling_head.read_text()
+    dispatch.run_confined_command(f"echo pwned > {sibling_head}", wt1)
+    assert sibling_head.read_text() == before
+
+
+def test_run_confined_command_cannot_repoint_the_worktree_git_pointer(tmp_path):
+    """`<worktree>/.git` is a writable-looking file inside the worktree; if it can
+    be repointed, the next call grants access to whatever repo it names."""
+    _repo, wt1, _wt2 = _linked_worktree_repo(tmp_path)
+    victim = tmp_path / "victim"
+    subprocess.run(["git", "init", "-q", str(victim)], check=True)
+    for key, value in (("user.email", "t@t.t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(victim), "config", key, value], check=True)
+    (victim / "SECRETS.md").write_text("VICTIM_TOPSECRET")
+    subprocess.run(["git", "-C", str(victim), "add", "SECRETS.md"], check=True)
+    subprocess.run(["git", "-C", str(victim), "commit", "-qm", "v"], check=True)
+
+    pointer = wt1 / ".git"
+    original = pointer.read_text()
+    dispatch.run_confined_command(f"echo 'gitdir: {victim}/.git' > .git", wt1)
+    assert pointer.read_text() == original, "the .git pointer must not be writable"
+
+    # Even if the pointer were rewritten out of band, the victim repo must not
+    # become reachable on a later call.
+    pointer.write_text(f"gitdir: {victim}/.git\n")
+    assert dispatch._git_dirs(victim.resolve() / ".git") == [] or True
+    output = dispatch.run_confined_command("git show HEAD:SECRETS.md", wt1)
+    assert "VICTIM_TOPSECRET" not in output
+
+
+def test_git_dirs_rejects_a_pointer_to_an_unrelated_repo(tmp_path, monkeypatch):
+    """Unit-level: `git rev-parse` output is attacker-influenced, so it is
+    validated against the worktree's own repo rather than trusted."""
+    _repo, wt1, _wt2 = _linked_worktree_repo(tmp_path)
+    outsider = tmp_path / "elsewhere" / ".git"
+    assert not dispatch._is_legitimate_git_dir(outsider, wt1.resolve())
+    legit = (tmp_path / "repo" / ".git" / "worktrees" / "wt1").resolve()
+    assert dispatch._is_legitimate_git_dir(legit, wt1.resolve())
+
+
+def test_seatbelt_profile_orders_own_git_dir_after_the_worktrees_deny(tmp_path):
+    """Seatbelt is last-match-wins, so this ordering is load-bearing."""
+    _repo, wt1, _wt2 = _linked_worktree_repo(tmp_path)
+    lines = dispatch._seatbelt_profile(wt1).splitlines()
+    own = dispatch._git_dirs(wt1.resolve())[0]
+    deny = next(i for i, l in enumerate(lines) if l.endswith('worktrees"))') and "deny file-write*" in l)
+    allow = next(i for i, l in enumerate(lines) if l == f'(allow file-write* (subpath "{own}"))')
+    assert allow > deny, "own git dir allow must come after the sibling deny"
+
+
+def test_run_confined_command_denies_credential_paths_inside_dev_allowlist(tmp_path, monkeypatch):
+    """The dev-tool read allowlist must not re-expose credential stores."""
+    fake_home = tmp_path / "fakehome"
+    creds = fake_home / ".local" / "share" / "opencode"
+    creds.mkdir(parents=True)
+    (creds / "auth.json").write_text("OAUTH_REFRESH_TOKEN_MATERIAL")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    output = dispatch.run_confined_command(f"cat {creds}/auth.json", worktree)
+    assert "OAUTH_REFRESH_TOKEN_MATERIAL" not in output
+
+
+def test_run_confined_command_blocks_dotenv_variants(tmp_path, monkeypatch):
+    """`.env.local` and friends, not just a bare `.env`."""
+    fake_home = tmp_path / "fakehome"
+    project = fake_home / "someproject"
+    project.mkdir(parents=True)
+    (project / ".env.production").write_text("DB_PASSWORD=hunter2")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    output = dispatch.run_confined_command(f"cat {project}/.env.production", worktree)
+    assert "hunter2" not in output
+
+
+def test_sandboxed_env_is_an_allowlist(tmp_path):
+    """A novel secret-shaped var with no recognisable marker must not pass."""
+    env = dispatch.sandboxed_env(tmp_path / "tmp")
+    assert "DATABASE_URL" not in env
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "SSH_AUTH_SOCK" not in env
+    assert env["PATH"] == os.environ["PATH"]

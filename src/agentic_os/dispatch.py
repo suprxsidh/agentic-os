@@ -204,37 +204,62 @@ _TEMP_ROOTS = (
 )
 
 # The narrow set of paths under $HOME that ordinary dev tooling must read.
-# Credential-bearing files (.netrc, .config/gh, .aws) are deliberately absent.
+# Scoped to specific children rather than whole roots: `~/.cache`, `~/.local`,
+# `~/Library/Caches` and `~/.npm` all hold live credentials in practice (a
+# HuggingFace token, opencode's OAuth refresh/access tokens), so allowing those
+# roots wholesale handed them to a dispatch that has open network egress.
 _HOME_READ_ALLOW_LITERALS = (".gitconfig", ".gitignore_global")
 _HOME_READ_ALLOW_SUBPATHS = (
     ".config/git",
-    ".npm",
-    ".cache",
-    "Library/Caches",
+    ".npm/_cacache",
+    ".cache/pip",
+    ".cache/uv",
+    ".cache/node",
+    ".cache/go-build",
+    "Library/Caches/Homebrew",
+    "Library/Caches/pip",
+    "Library/Caches/uv",
+    "Library/Caches/ms-playwright",
+    ".local/bin",
+    ".local/lib",
     ".nvm",
     ".pyenv",
-    ".cargo",
+    ".cargo/bin",
+    ".cargo/registry",
     ".rustup",
-    ".local",
-    "go",
+    "go/pkg",
 )
 
-# Env vars withheld from the sandboxed command. Confining *file* reads is
-# pointless if the same secrets arrive in the environment: this process really
-# does hold ANTHROPIC_API_KEY etc. SSH_AUTH_SOCK goes too — an agent socket
-# would let a dispatch authenticate as the user (e.g. push to any remote)
-# without ever reading ~/.ssh, which is denied anyway.
-_SECRET_ENV_MARKERS = (
-    "KEY",
-    "TOKEN",
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "CREDENTIAL",
-    "AUTH",
-    "COOKIE",
-    "SESSION",
+# Credential-shaped paths inside the roots above. The allowlist no longer
+# reaches them, but they are denied explicitly (emitted after the allows, which
+# is what makes it stick) so widening an entry above cannot silently re-expose
+# them. Not exhaustive — a denylist here is a backstop, not the mechanism.
+_CREDENTIAL_DENY_SUBPATHS = (
+    ".cache/huggingface",
+    ".local/share/opencode",
+    ".local/share/gh",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/op",
+    "Library/Caches/JetBrains",
 )
+
+# Environment handed to the sandboxed command, as an ALLOWLIST. Confining file
+# reads is pointless if the same secrets arrive in the env — this process really
+# does hold ANTHROPIC_API_KEY etc. A marker denylist was tried first and decays
+# silently: `config.load_env` imports whatever the user later adds to `.env`,
+# and `DATABASE_URL=postgres://user:pw@host` matches no secret-shaped marker.
+# SSH_AUTH_SOCK is deliberately absent — an agent socket would let a dispatch
+# authenticate as the user (push to any remote) without reading ~/.ssh.
+_ENV_ALLOW_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TZ", "TMPDIR",
+    "LANG", "LANGUAGE", "PWD", "SHLVL", "MallocNanoZone",
+    # Toolchain roots — locations, not credentials.
+    "NVM_DIR", "PYENV_ROOT", "RUSTUP_HOME", "CARGO_HOME", "GOPATH", "GOROOT",
+    "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "VIRTUAL_ENV", "CONDA_PREFIX",
+})
+_ENV_ALLOW_PREFIXES = ("LC_",)
 
 # Device nodes that must stay writable or git/python/npm break outright.
 _WRITABLE_DEVICES = (
@@ -263,12 +288,41 @@ def _sbpl_string(value: object) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
+_GIT_DIRS_CACHE: dict[Path, list[Path]] = {}
+
+
+def _is_legitimate_git_dir(candidate: Path, worktree_resolved: Path) -> bool:
+    """True only if `candidate` belongs to the repo the worktree actually lives in.
+
+    `<worktree>/.git` is writable by the dispatch (it is inside the worktree), and
+    in a linked worktree it is just a text file containing `gitdir: <path>`. Git
+    will happily follow that pointer to *any* directory that looks like a git dir,
+    so `git rev-parse` output is attacker-controlled input, not a fact. Requiring
+    the git dir to be `<A>/.git` (or nested under it) for some ancestor `A` of the
+    worktree pins it to the real repo: a pointer aimed at an unrelated repository
+    fails this check.
+    """
+    for ancestor in (worktree_resolved, *worktree_resolved.parents):
+        root = ancestor / ".git"
+        if candidate == root or root in candidate.parents:
+            return True
+    return False
+
+
 def _git_dirs(worktree_resolved: Path) -> list[Path]:
     """Return the worktree's own git dir and the repo's common git dir.
 
     A dispatch works in a *linked* worktree, whose git metadata lives outside
     the worktree; without write access to these, `git add`/`git commit` fail.
+
+    Resolved once per worktree and cached: a dispatch that repoints
+    `<worktree>/.git` mid-session must not be able to change the profile it runs
+    under on the next call. Any candidate outside the worktree's own repo is
+    discarded outright.
     """
+    if worktree_resolved in _GIT_DIRS_CACHE:
+        return list(_GIT_DIRS_CACHE[worktree_resolved])
+
     dirs: list[Path] = []
     for flag in ("--absolute-git-dir", "--git-common-dir"):
         try:
@@ -277,15 +331,17 @@ def _git_dirs(worktree_resolved: Path) -> list[Path]:
                 capture_output=True, text=True, timeout=15,
             )
         except (OSError, subprocess.SubprocessError):
-            return dirs
+            break
         if proc.returncode != 0 or not proc.stdout.strip():
             continue
         candidate = Path(proc.stdout.strip())
         if not candidate.is_absolute():
             candidate = worktree_resolved / candidate
         resolved = candidate.resolve()
-        if resolved not in dirs:
+        if resolved not in dirs and _is_legitimate_git_dir(resolved, worktree_resolved):
             dirs.append(resolved)
+
+    _GIT_DIRS_CACHE[worktree_resolved] = list(dirs)
     return dirs
 
 
@@ -301,12 +357,12 @@ def _sandbox_tmpdir(worktree_resolved: Path, git_dirs: list[Path]) -> Path:
 
 
 def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
-    """The environment handed to a confined command: secrets stripped, TMPDIR
-    redirected into the worktree so nothing needs host temp write access."""
+    """The environment handed to a confined command: allowlisted names only,
+    TMPDIR redirected into the worktree so no host temp write access is needed."""
     env = {
         name: value
         for name, value in os.environ.items()
-        if not any(marker in name.upper() for marker in _SECRET_ENV_MARKERS)
+        if name in _ENV_ALLOW_NAMES or name.startswith(_ENV_ALLOW_PREFIXES)
     }
     env["TMPDIR"] = str(sandbox_tmp)
     return env
@@ -315,13 +371,24 @@ def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
 def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -> str:
     """Build the kernel-enforced confinement profile for one command.
 
-    Seatbelt resolves rules by *specificity*, not file order (a more specific
-    subpath beats a broader one whichever way round they are written), and it
-    evaluates the final resolved vnode, so symlink traversal cannot escape it.
+    **Rule precedence is LAST MATCH WINS.** Specificity is not a tiebreaker at
+    all: a narrow `allow` written before a broader `deny` is overridden by that
+    later deny. The one exception is an *unfiltered* rule (e.g. a bare
+    `(allow file-read*)` with no path filter), which acts as a baseline and does
+    not override later filtered rules. So this profile is emitted strictly
+    broadest-first, and every exception must come after the rule it carves out
+    of. Getting this backwards silently breaks git, or silently grants access.
+
+    Seatbelt evaluates the final resolved vnode, so symlink traversal cannot
+    escape, and the sandbox is inherited across fork/exec and cannot be widened.
     """
     worktree = worktree_path.resolve()
     home = Path.home().resolve()
     git_dirs = _git_dirs(worktree) if git_dirs is None else git_dirs
+    # _git_dirs() returns [own_git_dir, common_git_dir]; they are identical (and
+    # so collapse to one entry) in a plain non-worktree repo.
+    own_git_dir = git_dirs[0] if git_dirs else None
+    common_git_dir = git_dirs[-1] if git_dirs else None
     sandbox_tmp = _sandbox_tmpdir(worktree, git_dirs)
 
     lines = [
@@ -335,24 +402,20 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
         # Network stays open: dispatches legitimately run git fetch / pip
         # install / npm install. Filesystem confinement is this task's scope.
         "(allow network*)",
-        # Reads: broadly allowed so system toolchains under /usr, /opt and
-        # /System work, then clawed back over everything user-owned.
-        "(allow file-read*)",
-        f'(deny file-read* (subpath "{_sbpl_string(home)}"))',
     ]
+
+    # ---- reads: unfiltered baseline, then clawed back over everything user-owned
+    lines.append("(allow file-read*)")
+    lines.append(f'(deny file-read* (subpath "{_sbpl_string(home)}"))')
     lines += [
         f'(deny file-read* (subpath "{_sbpl_string(root)}"))' for root in _TEMP_ROOTS
     ]
     # Traversal needs metadata on every component en route to the worktree, and
     # bash's `cd` builtin canonicalises via stat() on each one — without this it
-    # fails with a misleading ENOTDIR. Metadata only; file *contents* under
-    # these roots stay denied.
+    # fails with a misleading ENOTDIR. Metadata only; contents stay denied.
     for root in (home, *(Path(root) for root in _TEMP_ROOTS)):
         lines.append(f'(allow file-read-metadata (subpath "{_sbpl_string(root)}"))')
-    lines += [
-        f'(deny file-read* (subpath "{_sbpl_string(home / relative)}"))'
-        for relative in SENSITIVE_HOME_SUBPATHS
-    ]
+    # Dev-tool allowlist, then the credential backstop *after* it so the denies win.
     lines += [
         f'(allow file-read* (literal "{_sbpl_string(home / name)}"))'
         for name in _HOME_READ_ALLOW_LITERALS
@@ -361,16 +424,37 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
         f'(allow file-read* (subpath "{_sbpl_string(home / relative)}"))'
         for relative in _HOME_READ_ALLOW_SUBPATHS
     ]
-    # Any .env outside the worktree is off limits; the worktree's own .env
-    # stays readable because the worktree allow below is more specific.
-    lines.append(r'(deny file-read* (regex #"\.env$"))')
-
-    # Writes: the worktree, its git metadata, its private temp dir, devices.
-    lines.append(f'(allow file-write* (subpath "{_sbpl_string(worktree)}"))')
     lines += [
-        f'(allow file-write* (subpath "{_sbpl_string(git_dir)}"))'
+        f'(deny file-read* (subpath "{_sbpl_string(home / relative)}"))'
+        for relative in _CREDENTIAL_DENY_SUBPATHS
+    ]
+    lines += [
+        f'(deny file-read* (subpath "{_sbpl_string(home / relative)}"))'
+        for relative in SENSITIVE_HOME_SUBPATHS
+    ]
+    # Covers .env, .env.local, .env.production, ... anywhere outside the worktree.
+    lines.append(r'(deny file-read* (regex #"/\.env(\.|$)"))')
+    # Last read rules: the dispatch can always read its own worktree and the git
+    # metadata of its own repo, even nested under a denied ancestor.
+    lines.append(f'(allow file-read* (subpath "{_sbpl_string(worktree)}"))')
+    lines += [
+        f'(allow file-read* (subpath "{_sbpl_string(git_dir)}"))'
         for git_dir in git_dirs
     ]
+
+    # ---- writes: worktree, then the repo's git metadata, then the carve-outs
+    lines.append(f'(allow file-write* (subpath "{_sbpl_string(worktree)}"))')
+    if common_git_dir is not None:
+        lines.append(f'(allow file-write* (subpath "{_sbpl_string(common_git_dir)}"))')
+        # Sibling worktrees (other dispatches) are off limits...
+        lines.append(
+            f'(deny file-write* (subpath "{_sbpl_string(common_git_dir / "worktrees")}"))'
+        )
+    if own_git_dir is not None:
+        # ...but this worktree's own git dir lives under that path, so its allow
+        # must be re-stated AFTER the deny above or `git add` cannot take an
+        # index.lock. This ordering is the whole reason precedence matters here.
+        lines.append(f'(allow file-write* (subpath "{_sbpl_string(own_git_dir)}"))')
     lines.append(f'(allow file-write* (subpath "{_sbpl_string(sandbox_tmp)}"))')
     lines += [
         f'(allow file-write* (literal "{_sbpl_string(device)}"))'
@@ -380,26 +464,19 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
 
     # Git hooks and git config are command-execution vectors that the *human's*
     # unsandboxed git would later run, so they stay unwritable even though the
-    # surrounding worktree and git dir are writable.
-    for git_dir in [*git_dirs, worktree / ".git"]:
+    # surrounding worktree and git dir are writable. Emitted last, after every
+    # write allow they carve out of.
+    for git_dir in {*git_dirs, worktree / ".git"}:
         lines.append(f'(deny file-write* (subpath "{_sbpl_string(git_dir / "hooks")}"))')
         lines.append(f'(deny file-write* (literal "{_sbpl_string(git_dir / "config")}"))')
         lines.append(
             f'(deny file-write* (literal "{_sbpl_string(git_dir / "config.worktree")}"))'
         )
-        # Sibling worktrees' metadata (i.e. other dispatches) is off limits; this
-        # worktree's own git dir is deeper, so its allow above still wins.
-        lines.append(
-            f'(deny file-write* (subpath "{_sbpl_string(git_dir / "worktrees")}"))'
-        )
-
-    # Most specific read rules, stated last: the dispatch can always read its
-    # own worktree and git metadata even when nested under a denied ancestor.
-    lines.append(f'(allow file-read* (subpath "{_sbpl_string(worktree)}"))')
-    lines += [
-        f'(allow file-read* (subpath "{_sbpl_string(git_dir)}"))'
-        for git_dir in git_dirs
-    ]
+    # In a linked worktree `<worktree>/.git` is a *file* holding `gitdir: <path>`.
+    # Left writable, a dispatch could repoint it at any other repository on disk
+    # and gain read+write to that repo's object store. Denying the path itself
+    # does not affect children, so a plain in-worktree `.git` directory still works.
+    lines.append(f'(deny file-write* (literal "{_sbpl_string(worktree / ".git")}"))')
     return "\n".join(lines) + "\n"
 
 
