@@ -16,7 +16,13 @@ from .brain import BrainStore
 from .capture import submit_capture
 from .directives import append_directive
 from .loops import mute_loop
-from .projects_reader import complete_next_action
+from .projects_reader import (
+    append_project_note,
+    complete_next_action,
+    log_project,
+    project_summary,
+    read_project_path,
+)
 
 
 @dataclass
@@ -257,6 +263,34 @@ def _run_terminal_command(ctx: ActionContext, cmd: dict) -> str:
     return iterm.run_command(cmd["command"])
 
 
+def _resume_project(ctx: ActionContext, cmd: dict) -> str:
+    """Kai's answer to "I find it easier to just do it myself": cd + reopen
+    brain notes + re-read next actions, composed into one verb. Opening a
+    directory is the same low-risk AppleScript as open_terminal_dir, so
+    this executes immediately rather than confirm-gated."""
+    project = cmd["project"]
+    title, next_actions = project_summary(ctx.brain_root, project)
+    path = read_project_path(ctx.brain_root, project)
+    parts = [f"resumed {title}"]
+    parts.append(iterm.open_dir(path) if path else "no Path: line in project file — nothing to cd into")
+    parts.append("next: " + "; ".join(next_actions) if next_actions else "no next actions listed")
+    return " — ".join(parts)
+
+
+def _append_project_note(ctx: ActionContext, cmd: dict) -> str:
+    """Routes a note to a specific project file instead of the flat brain
+    inbox — same trust level as save_fact/add_task, so immediate."""
+    text = append_project_note(ctx.brain_root, cmd["project"], cmd["text"], when=ctx.today)
+    return f"noted on {cmd['project']}: {text}"
+
+
+def _log_project(ctx: ActionContext, cmd: dict) -> str:
+    """The end-of-work-block project-file update CLAUDE.md already mandates
+    by hand, made a one-call action."""
+    text = log_project(ctx.brain_root, cmd["project"], cmd["text"], when=ctx.today)
+    return f"logged on {cmd['project']}: {text}"
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
@@ -280,6 +314,9 @@ ACTIONS: dict[str, ActionSpec] = {
     "run_terminal_command": ActionSpec(
         "confirm", _run_terminal_command, propose=_propose_run_terminal_command
     ),
+    "resume_project": ActionSpec("immediate", _resume_project),
+    "append_project_note": ActionSpec("immediate", _append_project_note),
+    "log_project": ActionSpec("immediate", _log_project),
 }
 
 

@@ -402,3 +402,93 @@ def test_capability_names_matches_registry():
     assert "list_events" in names
     assert "delete_events" in names
     assert "save_directive" in names
+    assert "resume_project" in names
+    assert "append_project_note" in names
+    assert "log_project" in names
+
+
+# --- project verbs (resume_project / append_project_note / log_project) ----
+
+
+def _write_project(brain: Path, stem: str, body: str) -> None:
+    projects = brain / "projects"
+    projects.mkdir(exist_ok=True)
+    (projects / f"{stem}.md").write_text(body)
+
+
+def test_resume_project_registered_as_immediate():
+    assert ACTIONS["resume_project"].execute == "immediate"
+    assert ACTIONS["resume_project"].propose is None
+
+
+def test_resume_project_opens_iterm_and_reports_next_actions(env, monkeypatch):
+    from agentic_os import iterm
+
+    _write_project(
+        env, "agentic-os",
+        "# 🚀 Agentic OS\n\n**Path:** ~/agentic-os\n\n## Next 3 actions\n1. Ship the panel port\n",
+    )
+    calls = []
+    monkeypatch.setattr(iterm, "open_dir", lambda path: calls.append(path) or f"Opened iTerm at {path}.")
+    result = run_action(_ctx(env), {"action": "resume_project", "project": "agentic-os"})
+    assert calls == ["~/agentic-os"]
+    assert "resumed 🚀 Agentic OS" in result
+    assert "Opened iTerm at ~/agentic-os." in result
+    assert "Ship the panel port" in result
+
+
+def test_resume_project_without_path_line_skips_iterm(env, monkeypatch):
+    from agentic_os import iterm
+
+    _write_project(env, "deck", "# Deck\n\n## Next 3 actions\n1. Finish slides\n")
+    monkeypatch.setattr(iterm, "open_dir", lambda path: pytest.fail("should not be called"))
+    result = run_action(_ctx(env), {"action": "resume_project", "project": "deck"})
+    assert "no Path:" in result
+    assert "Finish slides" in result
+
+
+def test_resume_project_no_next_actions_says_so(env, monkeypatch):
+    from agentic_os import iterm
+
+    _write_project(env, "deck", "# Deck\n\n**Path:** ~/deck\n")
+    monkeypatch.setattr(iterm, "open_dir", lambda path: "Opened iTerm.")
+    result = run_action(_ctx(env), {"action": "resume_project", "project": "deck"})
+    assert "no next actions listed" in result
+
+
+def test_resume_project_unknown_project_raises(env):
+    with pytest.raises(ValueError):
+        run_action(_ctx(env), {"action": "resume_project", "project": "nope"})
+
+
+def test_append_project_note_registered_as_immediate():
+    assert ACTIONS["append_project_note"].execute == "immediate"
+    assert ACTIONS["append_project_note"].propose is None
+
+
+def test_append_project_note_action_writes_to_project_file(env):
+    _write_project(env, "vyoma", "# Vyoma\n\n## Next 3 actions\n1. Revive it\n")
+    result = run_action(
+        _ctx(env), {"action": "append_project_note", "project": "vyoma", "text": "check domain renewal"}
+    )
+    assert "noted on vyoma" in result
+    assert "check domain renewal" in result
+    text = (env / "projects" / "vyoma.md").read_text()
+    assert "## Notes" in text
+    assert "check domain renewal" in text
+
+
+def test_log_project_registered_as_immediate():
+    assert ACTIONS["log_project"].execute == "immediate"
+    assert ACTIONS["log_project"].propose is None
+
+
+def test_log_project_action_prepends_dated_update(env):
+    _write_project(env, "agentic-os", "# 🚀 Agentic OS\n\n**Path:** ~/agentic-os\n\nold body\n")
+    result = run_action(
+        _ctx(env), {"action": "log_project", "project": "agentic-os", "text": "shipped panel port"}
+    )
+    assert "logged on agentic-os" in result
+    text = (env / "projects" / "agentic-os.md").read_text()
+    assert f"**Update {TODAY.isoformat()}: shipped panel port**" in text
+    assert text.index("**Update") < text.index("old body")

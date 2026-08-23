@@ -102,6 +102,18 @@ window and runs "command" in it. This actually executes a shell command, so \
 it is PROPOSED to the user for confirmation, not executed immediately. Never \
 invent a destructive command; if the user's request is vague about what to \
 run, ask instead of guessing.
+- {{"action": "resume_project", "project": "..."}} — "I want to get back into X" / \
+"pull up X": opens a new iTerm window cd'd into the project's directory and reports \
+its next 3 actions in one move. "project" must be one of the project names shown in \
+context; never invent one. Executes immediately (same trust level as open_terminal_dir).
+- {{"action": "append_project_note", "project": "...", "text": "..."}} — routes a note \
+to a SPECIFIC project's file instead of the flat inbox save_fact would use. Use this \
+instead of save_fact whenever the user's note is clearly about one named project. \
+Executes immediately.
+- {{"action": "log_project", "project": "...", "text": "..."}} — the end-of-work-block \
+project update his own CLAUDE.md already mandates by hand ("current state, blocked on, \
+next steps"), as one call. Use when the user says something like "log that", "update the \
+project file", or wraps up work on a named project. Executes immediately.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.
