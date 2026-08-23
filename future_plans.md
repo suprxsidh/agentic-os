@@ -5,7 +5,7 @@ Parked ideas — nothing here blocks v1. Promote deliberately, one at a time.
 ## From the approved spec
 
 - **Free-slot nudge** (phase-2 toggle, designed in): calendar gap ≥45min during work hours + open freelance tasks → notification. Pure rules, no LLM cost. Context: interning at one company + freelancing for two; free slots at work are when freelance work should surface.
-- **Kai 2.0 absorption:** port Spotify control, audio, iTerm2 integration from `~/Kai 2.0` once the core is stable. Kai's separate memory DB gets migrated into `~/brain/`.
+- ~~**Kai 2.0 absorption:** port Spotify control, audio, iTerm2 integration from `~/Kai 2.0` once the core is stable.~~ Done 2026-08-20 (`46e88eb`) — Spotify/iTerm ported and wired into `actions.py`, legacy audio/STT/TTS ported inert behind a `voice-legacy` extra. Memory DB reviewed and deliberately NOT migrated (pure voice-test transcripts, no durable facts); `~/Kai 2.0` archived to `~/_archive/kai-2.0-2026-08-20.zip` and deleted.
 - **Calendar write:** create/edit events (v1 is read-only EventKit).
 - **Provider swap:** work Anthropic key dies 2026-07-31 → switch primary to Gemini key, third-party (free NVIDIA OpenAI-compatible endpoint) as fallback. Adapter interface already designed for this.
 - **`claude -p` subscription backend:** headless Claude Code on the surviving subscription accounts as a zero-marginal-cost LLM backend behind the same adapter interface.
@@ -85,3 +85,22 @@ Voice pillars for the persona-layer session (deferred, run after visual spec app
 - Never corporate. No "how may I assist". Teases about his forgetfulness; her whole identity is that she doesn't forget.
 
 ## Idea (ask before building): Kai audio voice via macOS AVSpeechSynthesizer (pyobjc, zero new deps) — she could literally speak briefs/nudges. User asked "when do we set up personality" and noted she's text-only.
+
+## Practicality/delight design pass (2026-08-20, Fable, post-trust-fixes) — user said "look into this later," not building now
+
+Baseline this pass assumes: never-silent reply floor, same-day session resume, durable directives, sphere grouping, `list_events`/`delete_events`, Kai rebrand + right-edge panel anchor, Spotify/iTerm/legacy-voice port — all live (`46e88eb`/`13e6d95`).
+
+**Voice verdict — don't build full push-to-talk next; supersedes/refines the parked "UI polish" (2026-07-04) and AVSpeechSynthesizer idea above.** Reasoning: he's keyboard-resident all session, typing into the panel is already faster than talking for every interaction Kai supports; the `2026-08-19-kai-voice-design.md` spec's risk (TCC-under-launchd, multi-night SDD build) is front-loaded on the *input* half, while the "she talks" delight is entirely on the cheaper *output* half. Recommendation if he wants voice at all: ship a **speak-out-only probe** first (TTS via the helper design or plain `AVSpeechSynthesizer`), leave full PTT parked (spec stays valid, un-invalidated) unless he genuinely misses talking back after using speak-out for a couple weeks. **His call, not a build decision** — the voice spec recorded PTT as a fixed requirement.
+
+**Visual verdict — cherry-pick `kai-panel-v6.html`'s interaction ideas, reject its rendering layer.** Worth building: defer chips on task rows (roll to today/tmrw/sat — no such action exists yet, called out as the single best idea in the mockup), a week strip + tomorrow peek (today costs an LLM round-trip via `list_events` just to see tomorrow), an overdue count badge, a persistent project "Manage" visibility toggle (16 projects currently all render at once). Not worth it: v6's full-viewport particle field (re-solves the already-shipped, already-approved aurora shader in `aurora_render.py` for churn, no practicality gain), a second task-input box (redundant with the existing `!date @client #tag` capture), and the full-viewport premise itself (the shipped anchored-dropdown shape is the right one for fast summon/dismiss).
+
+**New practicality gap, post-trust-fixes**: Kai can report on projects but can't act at the project grain — no verb to resume a project (cd + reopen brain notes + re-read next actions is still fully manual), no way to route a note to a specific project instead of the flat inbox, no low-friction path for the end-of-work-block project-file update his own CLAUDE.md already mandates (Kai has all the pieces, no composing verb). Also flagged as unaudited: whether the provider fallback chain is now silently slow, since the work Anthropic key died 2026-07-31 and `PROVIDER_ORDER` was never revisited after — connects to the "Provider swap" line item elsewhere in this doc.
+
+**Build order recommended, when he picks this up:**
+1. Provider latency audit (cheap, ~1 evening, everything conversational sits on top of it — do this first)
+2. Panel practicality port from v6: defer chips, week strip + tomorrow peek, overdue badge, Manage toggle w/ `state_dir()` persistence (1-2 nights, pure webview HTML/JS + thin Python, zero RAM-gate exposure)
+3. Project verbs: `resume_project` / `append_project_note` / `log_project` (1 night, registry-only additions reusing the just-ported iTerm module) — the direct answer to "I find it easier to do things myself"
+4. Voice speak-out probe (TTS only) — product decision, not a default build
+5. "Dispatch v2" (Kai runs an overnight fix autonomously) — product decision, deserves its own future brainstorm, not scoped here
+
+Explicit decisions reserved for user: (a) voice at all, staged TTS-first vs. the spec's fixed PTT requirement; (b) confirm aurora shader stays, v6 particle field retired; (c) whether dispatch v2 is worth a future brainstorm.
