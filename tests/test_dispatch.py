@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -482,3 +483,116 @@ def test_sandboxed_env_is_an_allowlist(tmp_path):
     assert "ANTHROPIC_API_KEY" not in env
     assert "SSH_AUTH_SOCK" not in env
     assert env["PATH"] == os.environ["PATH"]
+
+
+class _FakeStreamEvent:
+    def __init__(self, type_, **kwargs):
+        self.type = type_
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+class _StreamCtx:
+    def __init__(self, events):
+        self._events = events
+
+    def __enter__(self):
+        return iter(self._events)
+
+    def __exit__(self, *a):
+        return False
+
+
+class _FakeSessionsForStart:
+    """Mirrors the real SDK shape: client.beta.sessions.create(...) and
+    client.beta.sessions.events.stream()/.send() — NOT sessions.stream()/
+    .send() directly. See python/managed-agents/README.md."""
+
+    def __init__(self, events_sequence):
+        self.created_kwargs = None
+        self.sent_events = []
+        self.events = self._FakeEvents(events_sequence, self.sent_events)
+
+    def create(self, **kwargs):
+        self.created_kwargs = kwargs
+        return _FakeStreamEvent("session", id="sesn_fake1")
+
+    class _FakeEvents:
+        def __init__(self, events_sequence, sent_events_sink):
+            self._events_sequence = events_sequence
+            self._sent_events_sink = sent_events_sink
+
+        def stream(self, session_id):
+            return _StreamCtx(self._events_sequence)
+
+        def send(self, session_id, events):
+            self._sent_events_sink.append(events)
+
+
+def test_start_dispatch_refuses_when_one_already_active(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    existing = dispatch.DispatchRecord("d1", "FinTrack", "x", "s1", "/tmp/d1", "running", "2026-08-23T00:00:00", None, None)
+    dispatch.save_dispatch_record(existing)
+    with pytest.raises(RuntimeError, match="already active"):
+        dispatch.start_dispatch(client=None, project_path=Path.home() / "agentic-os", task_description="anything")
+
+
+def test_start_dispatch_marks_done_on_end_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: tmp_path / "dispatch_config.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: tmp_path / "wt")
+    monkeypatch.setattr(dispatch, "run_confined_command", lambda cmd, wt: "ok")
+    monkeypatch.setattr(uuid, "uuid4", lambda: "fixedid")
+
+    events = [
+        _FakeStreamEvent("agent.message", content=[]),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+
+    class _FakeSessions(_FakeSessionsForStart):
+        pass
+
+    fake_sessions = _FakeSessions(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.start_dispatch(_FakeClient(), Path.home() / "agentic-os", "fix the thing")
+
+    assert record.status == "done"
+    assert fake_sessions.created_kwargs["budget"] == {
+        "type": "limit", "max_list_cost": {"amount": "500", "currency": "USD"},
+    }
+    reloaded = dispatch.load_dispatch_record(record.id)
+    assert reloaded.status == "done"
+
+
+def test_start_dispatch_pauses_on_ask_user_and_persists_question(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: tmp_path / "dispatch_config.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: tmp_path / "wt")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_ask1", name="ask_user",
+            input={"question": "Should I rename the class?"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("requires_action")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.start_dispatch(_FakeClient(), Path.home() / "agentic-os", "fix the thing")
+
+    assert record.status == "paused_needs_input"
+    assert record.pending_question == "Should I rename the class?"

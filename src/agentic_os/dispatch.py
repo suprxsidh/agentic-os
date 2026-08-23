@@ -10,7 +10,9 @@ import json
 import os
 import re
 import subprocess
+import uuid
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 
 import anthropic
@@ -521,3 +523,90 @@ def run_confined_command(command: str, worktree_path: Path) -> str:
         capture_output=True, text=True, timeout=300,
     )
     return (result.stdout or "") + (result.stderr or "")
+
+
+def _handle_stream(client, session_id: str, worktree_path: Path, record: DispatchRecord) -> DispatchRecord:
+    with client.beta.sessions.events.stream(session_id=session_id) as stream:
+        for event in stream:
+            if event.type == "agent.custom_tool_use" and event.name == "ask_user":
+                record.status = "paused_needs_input"
+                record.pending_question = event.input["question"]
+                record.pending_question_event_id = event.id
+                save_dispatch_record(record)
+                return record
+            if event.type == "agent.custom_tool_use" and event.name == "run_command":
+                try:
+                    output = run_confined_command(event.input["command"], worktree_path)
+                    is_error = False
+                except PermissionError as exc:
+                    output = str(exc)
+                    is_error = True
+                client.beta.sessions.events.send(
+                    session_id=session_id,
+                    events=[{
+                        "type": "user.custom_tool_result",
+                        "custom_tool_use_id": event.id,
+                        "content": [{"type": "text", "text": output}],
+                        **({"is_error": True} if is_error else {}),
+                    }],
+                )
+            if event.type == "session.status_idle":
+                reason = event.stop_reason.type
+                if reason == "requires_action":
+                    continue
+                elif reason == "end_turn":
+                    record.status = "done"
+                elif reason == "budget_reached":
+                    record.status = "paused_budget"
+                else:
+                    record.status = "failed"
+                save_dispatch_record(record)
+                return record
+    record.status = "failed"
+    save_dispatch_record(record)
+    return record
+
+
+def start_dispatch(client, project_path: Path, task_description: str) -> DispatchRecord:
+    if active_dispatch() is not None:
+        raise RuntimeError("a dispatch is already active — only one at a time")
+
+    agent_id, environment_id = ensure_agent_and_environment(client)
+    dispatch_id = str(uuid.uuid4())[:8]
+    worktree_path = create_dispatch_worktree(project_path, dispatch_id)
+
+    session = client.beta.sessions.create(
+        agent=agent_id,
+        environment_id=environment_id,
+        budget={"type": "limit", "max_list_cost": {"amount": "500", "currency": "USD"}},
+    )
+    record = DispatchRecord(
+        id=dispatch_id, project=str(project_path), task_description=task_description,
+        session_id=session.id, worktree_path=str(worktree_path), status="running",
+        started_at=datetime.now().isoformat(), pending_question=None, pending_question_event_id=None,
+    )
+    save_dispatch_record(record)
+
+    client.beta.sessions.events.send(
+        session_id=session.id,
+        events=[{"type": "user.message", "content": [{"type": "text", "text": task_description}]}],
+    )
+    return _handle_stream(client, session.id, worktree_path, record)
+
+
+def answer_dispatch(client, dispatch_id: str, answer: str) -> None:
+    record = load_dispatch_record(dispatch_id)
+    if record is None or record.status != "paused_needs_input":
+        raise ValueError(f"dispatch {dispatch_id} is not waiting on a question")
+    client.beta.sessions.events.send(
+        session_id=record.session_id,
+        events=[{
+            "type": "user.custom_tool_result",
+            "custom_tool_use_id": record.pending_question_event_id,
+            "content": [{"type": "text", "text": answer}],
+        }],
+    )
+    record.status = "running"
+    record.pending_question = None
+    save_dispatch_record(record)
+    _handle_stream(client, record.session_id, Path(record.worktree_path), record)
