@@ -7,6 +7,7 @@ full design reasoning behind every constraint enforced here.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -169,3 +170,21 @@ def active_dispatch() -> DispatchRecord | None:
         if raw["status"] in ACTIVE_STATUSES:
             return DispatchRecord(**raw)
     return None
+
+
+_CD_PATTERN = re.compile(r"\bcd\s+(\S+)")
+
+
+def run_confined_command(command: str, worktree_path: Path) -> str:
+    worktree_resolved = worktree_path.resolve()
+    for cd_target in _CD_PATTERN.findall(command):
+        candidate = (worktree_resolved / cd_target).resolve() if not Path(cd_target).is_absolute() \
+            else Path(cd_target).resolve()
+        if worktree_resolved != candidate and worktree_resolved not in candidate.parents:
+            raise PermissionError(f"command escapes the worktree: cd target {cd_target!r}")
+
+    result = subprocess.run(
+        command, shell=True, cwd=worktree_resolved,
+        capture_output=True, text=True, timeout=300,
+    )
+    return (result.stdout or "") + (result.stderr or "")

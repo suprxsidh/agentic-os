@@ -171,3 +171,33 @@ def test_active_dispatch_returns_none_when_nothing_active(tmp_path, monkeypatch)
     done = dispatch.DispatchRecord("d1", "FinTrack", "x", "s1", "/tmp/d1", "done", "2026-08-23T00:00:00", None, None)
     dispatch.save_dispatch_record(done)
     assert dispatch.active_dispatch() is None
+
+
+def test_run_confined_command_executes_inside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "file.txt").write_text("hello")
+    output = dispatch.run_confined_command("cat file.txt", worktree)
+    assert "hello" in output
+
+
+def test_run_confined_command_rejects_absolute_cd_outside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.run_confined_command(f"cd {tmp_path.parent} && ls", worktree)
+
+
+def test_run_confined_command_rejects_relative_escape(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.run_confined_command("cd ../../ && ls", worktree)
+
+
+def test_run_confined_command_allows_relative_cd_within_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    (worktree / "sub").mkdir(parents=True)
+    (worktree / "sub" / "nested.txt").write_text("nested")
+    output = dispatch.run_confined_command("cd sub && cat nested.txt", worktree)
+    assert "nested" in output
