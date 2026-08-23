@@ -7,6 +7,7 @@ full design reasoning behind every constraint enforced here.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import anthropic
@@ -87,3 +88,36 @@ def ensure_agent_and_environment(client: anthropic.Anthropic) -> tuple[str, str]
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps({"agent_id": agent.id, "environment_id": environment.id}))
     return agent.id, environment.id
+
+
+ALLOWED_PROJECT_ROOTS = (
+    "opencode-projects",
+    "claudecode-projects",
+    "coding-projects",
+    "agentic-os",
+)
+
+
+def is_allowed_project_path(path: Path) -> bool:
+    """True only if `path` is the allowlisted root itself or genuinely
+    nested under one — never a substring/prefix match, and never anything
+    under a work directory, unconditionally."""
+    home = Path.home()
+    resolved = path.expanduser().resolve()
+    for root_name in ALLOWED_PROJECT_ROOTS:
+        root = (home / root_name).resolve()
+        if resolved == root or root in resolved.parents:
+            return True
+    return False
+
+
+def create_dispatch_worktree(project_path: Path, dispatch_id: str) -> Path:
+    if not is_allowed_project_path(project_path):
+        raise PermissionError(f"{project_path} is not in the dispatch allowlist")
+    worktree_path = project_path / ".claude" / "worktrees" / f"dispatch-{dispatch_id}"
+    branch = f"dispatch-{dispatch_id}"
+    subprocess.run(
+        ["git", "-C", str(project_path), "worktree", "add", str(worktree_path), "-b", branch],
+        check=True, capture_output=True, text=True,
+    )
+    return worktree_path
