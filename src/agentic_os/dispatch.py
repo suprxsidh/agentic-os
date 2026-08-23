@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import anthropic
+
 from . import config
 
 AGENT_TOOLSET_TYPE = "agent_toolset_20260401"
@@ -23,15 +25,18 @@ SYSTEM_PROMPT = (
     "and wait for an answer — do not guess, do not stall silently."
 )
 
-config_path = Path.home() / "brain" / "kai" / "dispatch_config.json"
+def _dispatch_config_path() -> Path:
+    """Return path to dispatch config, respecting AGENTIC_BRAIN override."""
+    return config.brain_root() / "kai" / "dispatch_config.json"
 
 
-def ensure_agent_and_environment(client) -> tuple[str, str]:
+def ensure_agent_and_environment(client: anthropic.Anthropic) -> tuple[str, str]:
     """Ensure agent and environment exist, creating them if needed.
 
     Returns (agent_id, environment_id) tuple.
     Persists configuration to ~/brain/kai/dispatch_config.json for reuse.
     """
+    config_path = _dispatch_config_path()
     if config_path.exists():
         saved = json.loads(config_path.read_text())
         return saved["agent_id"], saved["environment_id"]

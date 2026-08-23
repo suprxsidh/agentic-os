@@ -41,8 +41,9 @@ class _FakeClient:
 
 def test_creates_agent_and_environment(tmp_path, monkeypatch):
     """Test that ensure_agent_and_environment creates new agent and environment."""
+    config_path = tmp_path / "kai" / "dispatch_config.json"
     monkeypatch.setattr(
-        dispatch, "config_path", tmp_path / "kai" / "dispatch_config.json"
+        dispatch, "_dispatch_config_path", lambda: config_path
     )
 
     client = _FakeClient()
@@ -51,8 +52,8 @@ def test_creates_agent_and_environment(tmp_path, monkeypatch):
     assert (agent_id, environment_id) == ("agent_test123", "env_test456")
 
     # Verify config was persisted
-    assert dispatch.config_path.exists()
-    saved = json.loads(dispatch.config_path.read_text())
+    assert config_path.exists()
+    saved = json.loads(config_path.read_text())
     assert saved == {"agent_id": "agent_test123", "environment_id": "env_test456"}
 
 
@@ -64,22 +65,10 @@ def test_reuses_existing_config(tmp_path, monkeypatch):
         json.dumps({"agent_id": "agent_existing", "environment_id": "env_existing"})
     )
 
-    monkeypatch.setattr(dispatch, "config_path", config_path)
+    monkeypatch.setattr(
+        dispatch, "_dispatch_config_path", lambda: config_path
+    )
 
-    class _ExplodingClient:
-        class agents:
-            @staticmethod
-            def create(**kwargs):
-                raise AssertionError("must not recreate agent if config already exists")
-
-        class environments:
-            @staticmethod
-            def create(**kwargs):
-                raise AssertionError("must not recreate environment if config already exists")
-
-        beta = agents  # Python scope trick: assign class to make it `.beta.agents` and `.beta.environments`
-
-    # Create a proper class with nested attributes
     class _ExplodingAgents:
         @staticmethod
         def create(**kwargs):
