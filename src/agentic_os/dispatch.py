@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import anthropic
@@ -121,3 +122,50 @@ def create_dispatch_worktree(project_path: Path, dispatch_id: str) -> Path:
         check=True, capture_output=True, text=True,
     )
     return worktree_path
+
+
+ACTIVE_STATUSES = {"running", "paused_needs_input", "paused_budget"}
+
+
+@dataclass
+class DispatchRecord:
+    id: str
+    project: str
+    task_description: str
+    session_id: str
+    worktree_path: str
+    status: str  # proposed | running | paused_needs_input | paused_budget | done | failed
+    started_at: str
+    pending_question: str | None
+    pending_question_event_id: str | None
+
+
+def _dispatches_registry_path() -> Path:
+    return config.brain_root() / "kai" / "dispatches.json"
+
+
+def _load_all_records() -> dict[str, dict]:
+    path = _dispatches_registry_path()
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text())
+
+
+def save_dispatch_record(record: DispatchRecord) -> None:
+    path = _dispatches_registry_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    all_records = _load_all_records()
+    all_records[record.id] = asdict(record)
+    path.write_text(json.dumps(all_records, indent=2))
+
+
+def load_dispatch_record(dispatch_id: str) -> DispatchRecord | None:
+    raw = _load_all_records().get(dispatch_id)
+    return DispatchRecord(**raw) if raw else None
+
+
+def active_dispatch() -> DispatchRecord | None:
+    for raw in _load_all_records().values():
+        if raw["status"] in ACTIVE_STATUSES:
+            return DispatchRecord(**raw)
+    return None

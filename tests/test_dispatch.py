@@ -138,3 +138,36 @@ def test_create_dispatch_worktree_creates_real_git_worktree(tmp_path, monkeypatc
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert branch == "dispatch-abc123"
+
+
+def test_save_and_load_dispatch_record_roundtrips(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    record = dispatch.DispatchRecord(
+        id="abc123", project="FinTrack", task_description="fix the thing",
+        session_id="sesn_1", worktree_path="/tmp/wt", status="running",
+        started_at="2026-08-23T12:00:00", pending_question=None, pending_question_event_id=None,
+    )
+    dispatch.save_dispatch_record(record)
+    loaded = dispatch.load_dispatch_record("abc123")
+    assert loaded == record
+
+
+def test_load_dispatch_record_unknown_id_returns_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    assert dispatch.load_dispatch_record("nope") is None
+
+
+def test_active_dispatch_returns_running_or_paused_record(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    done = dispatch.DispatchRecord("d1", "FinTrack", "x", "s1", "/tmp/d1", "done", "2026-08-23T00:00:00", None, None)
+    running = dispatch.DispatchRecord("d2", "FinTrack", "y", "s2", "/tmp/d2", "running", "2026-08-23T01:00:00", None, None)
+    dispatch.save_dispatch_record(done)
+    dispatch.save_dispatch_record(running)
+    assert dispatch.active_dispatch() == running
+
+
+def test_active_dispatch_returns_none_when_nothing_active(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    done = dispatch.DispatchRecord("d1", "FinTrack", "x", "s1", "/tmp/d1", "done", "2026-08-23T00:00:00", None, None)
+    dispatch.save_dispatch_record(done)
+    assert dispatch.active_dispatch() is None
