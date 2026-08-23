@@ -96,6 +96,25 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
   2026-07-15 — anthropic FIRST because Gemini 503s fell back to NIM at 14-30s and
   the user closed the panel. REVISIT after the work key dies Jul 31: anthropic
   can't be primary then, so the slow-fallback problem returns.
+- **Provider latency audit (2026-08-23, live, cache-busted nonces to dodge the
+  literal-text-caching quirk above):** the "work key died Jul 31" premise this
+  revisit note assumed turned out NOT true as of today — the ANTHROPIC_API_KEY
+  currently in `.env` is live and answering normally. 22 anthropic calls across
+  three runs: median 0.90-1.58s, p90 ~1.7s, 2 outliers (9.6s/11.4s, ~9%) — all
+  in the very first call of a fresh interpreter, consistent with cold TLS/connection
+  setup rather than a systematic issue. 22 gemini calls: median 0.87-1.33s, same
+  ~9% cold-start outlier pattern, otherwise indistinguishable from anthropic on
+  latency alone. openai_compat (NIM nemotron-super-49b, both tiers) stayed the
+  clear outlier: median 8.6-13.6s, one run hit 26s, 2/3 smart-tier calls in one
+  batch timed out at the 30s cap — matches the existing "NIM 14-30s" note above.
+  **Verdict: PROVIDER_ORDER left unchanged.** anthropic-first is already optimal
+  by this data — the two fast/comparable providers are ahead of the slow one,
+  which is exactly where the order already puts them. Re-audit if/when the
+  anthropic key actually does die (this note's "died Jul 31" premise was stale —
+  don't assume it without checking `agentic canary` or a repeat of this audit
+  first). This audit did NOT touch the separate, deliberately-deferred gateway
+  reliability bugs above (cache poisoning, tool-injection hijack) — those are
+  correctness issues, not latency, and the user already said wait on those.
 - Provider adapters MUST map every failure to ProviderError (5xx, connect errors,
   malformed success bodies) so ProviderChain fails over. Never let raise_for_status()
   or a raw httpx exception escape — Gemini's URL-bearing messages leak the API key.
