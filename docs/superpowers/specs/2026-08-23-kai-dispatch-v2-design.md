@@ -28,7 +28,7 @@ documented platform primitives instead of a bespoke log-scraper. See Architectur
 | Question | Decision |
 |---|---|
 | Who starts a dispatch? | Kai can propose one (on request or, later, on her own noticing); the user always approves before it starts. Kai never starts one unasked. |
-| Backend | Anthropic Managed Agents API, self-hosted sandbox (`EnvironmentWorker` running locally against a real worktree) — not the `claude` CLI directly, not opencode/ox-alpha. |
+| Backend | Anthropic Managed Agents API, self-hosted sandbox — `dispatch.py` itself executes every tool call (custom `run_command` plus custom `read`/`write`/`edit`/`glob`/`grep`) via macOS Seatbelt (`sandbox-exec`); not the `claude` CLI directly, not opencode/ox-alpha. |
 | Directory scope | All personal project roots (`~/opencode-projects`, `~/claudecode-projects`, `~/coding-projects`, `~/agentic-os` itself). Work/EEN directories are permanently denied, unconditionally, regardless of any other setting. |
 | Merge model | Dispatched work always stays on its own branch/worktree. Nothing is ever auto-merged — merging is always a separate, explicit, later step. |
 | Blocking-question handling | The agent can pause itself mid-session via a custom `ask_user` tool when it hits a genuine decision. Kai notifies immediately (push-style). If unanswered, the dispatch pauses and the pending question persists as visible state in Kai's panel until answered — never a one-shot notification that can be missed, and never an auto-guessed answer. |
@@ -48,17 +48,20 @@ User / Kai's noticing logic
         ├─ git worktree add <project>/.claude/worktrees/dispatch-<id> -b dispatch-<id>
         ├─ ensure Managed Agent config exists (create once, reuse stored ID)
         ├─ sessions.create(agent=<id>, environment=self_hosted, budget={...})
-        ├─ spawn local EnvironmentWorker subprocess, workdir=<worktree path>
-        ├─ open SSE event stream (before sending the kickoff message)
-        └─ send user.message with the task brief
+        ├─ tools: custom-only `run_command`, `read`, `write`, `edit`, `glob`, `grep`, `ask_user`
+        │   — no built-in agent_toolset_20260401 file tools, no separate work-queue worker
+        ├─ open SSE event stream (before sending kickoff message)
+        └─ send user.message task brief
         │
         ▼
-  Background event-loop thread (lives for the dispatch's duration)
+  Background event-loop thread (lives dispatch's duration)
         │
-        ├─ agent.tool_use (bash/file-edit, scoped to worktree) → executes normally,
-        │    no per-call confirmation — this is what makes it "autonomous"
+        ├─ agent.custom_tool_use (run_command/read/write/edit/glob/grep) → dispatch.py
+        │    executes directly via run_confined_command(), confined by macOS
+        │    Seatbelt (sandbox-exec) profile scoped to worktree — no per-call
+        │    confirmation, what makes it "autonomous"
         ├─ agent.custom_tool_use (ask_user) → notify user immediately, pause,
-        │    persist as visible panel state until user.custom_tool_result answers it
+        │    persist visible panel state until user.custom_tool_result answers it
         ├─ session.status_idle, stop_reason=end_turn → mark dispatch "done", notify
         ├─ session.status_idle, stop_reason=retries_exhausted → mark "failed", notify
         └─ session.status_idle, stop_reason=budget_reached → mark "paused_budget", notify
@@ -81,8 +84,10 @@ User / Kai's noticing logic
 - **`actions.py` additions**: `propose_dispatch` (confirm-gated), `answer_dispatch`
   (routes the user's answer back as `user.custom_tool_result`), and a status verb so the
   user can ask "what's happening with the dispatch on X."
-- **The local `EnvironmentWorker` subprocess** — spawned by `dispatch.py`, torn down when
-  the dispatch reaches a terminal or budget-paused state.
+- **No separate worker process.** Every tool call — `run_command` plus five file tools
+  (`read`, `write`, `edit`, `glob`, `grep`) — executed synchronously inside `dispatch.py`'s
+  own event loop via `run_confined_command()`, wrapped in macOS Seatbelt (`sandbox-exec`)
+  profile scoped to the dispatch's worktree. No separate work-queue polling.
 
 ## Security model — two distinct mechanisms, not one
 
@@ -91,17 +96,20 @@ worth being explicit about why: a single "ask before every action" policy would 
 the point of unattended overnight work, so the design splits enforcement into two
 different layers with different trust models:
 
-1. **Structural boundary (never askable, never overridable by confirmation).** The
-   worker's tool execution is scoped to the dispatch's own worktree directory. An attempt
-   to read or write outside it fails with an error the agent must work around — it is not
-   something a `tool_confirmation` can "allow," because the whole point is that it should
-   be *impossible*, not merely *asked about*. **This is currently an open risk, not a
-   verified guarantee** — it's unconfirmed whether the self-hosted worker's `workdir` is a
-   hard jail or just a starting cwd the agent's own bash tool could `cd` out of. The
-   implementation plan must include an explicit "try to escape the worktree" test before
-   this is trusted, mirroring the exact class of bug this session already hit once with a
-   different tool (a headless coding agent that died silently after reading outside its
-   granted directory) — the lesson here is to verify the boundary is real, not assume it.
+1. **Structural boundary (never askable, never overridable confirmation).** Every
+   tool call the agent makes — `run_command` plus five file tools (`read`, `write`,
+   `edit`, `glob`, `grep`) — runs through `run_confined_command()`, which executes
+   it under macOS Seatbelt (`sandbox-exec`) using a profile built fresh per call,
+   scoped to the dispatch's worktree (see `_seatbelt_profile()` in `dispatch.py`).
+   This is a kernel-enforced boundary, not a `workdir` convention the agent's bash
+   tool could `cd` out of: file writes outside the worktree and reads of anything
+   user-owned outside it are refused by the kernel itself, regardless of `cd` tricks,
+   symlinks, quoting, absolute paths, or environment-variable expansion. This has
+   been verified empirically, not assumed — the implementation found and closed 8
+   concrete escape attempts (5 originally specified, 3 more discovered independently)
+   plus 2 further Seatbelt-precedence bugs during adversarial review (see Task 4 v2
+   entries in the SDD ledger). There is exactly one confinement mechanism to reason
+   about, not two.
 2. **Judgment-gated pause (human-in-the-loop, by the agent's own choice).** A custom
    `ask_user` tool the agent invokes deliberately when it hits a genuine product/design
    decision it shouldn't guess at. This drives the notify → pause → persist behavior
