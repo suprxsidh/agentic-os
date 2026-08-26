@@ -259,7 +259,7 @@ def handle_chat_message(
         commands = json.loads(match.group(1))
         for cmd in commands:
             actions_taken.append(_dispatch(ctx, cmd, pending))
-    except (KeyError, ValueError, TypeError, IndexError, json.JSONDecodeError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError, json.JSONDecodeError) as exc:
         # malformed JSON / non-list payload — same catch-all as Phase 4
         get_logger().warning("chat action batch malformed: %s", exc)
         actions_taken.append(f"error executing action: {exc}")
@@ -289,7 +289,7 @@ def _dispatch(ctx: ActionContext, cmd: dict, pending: list[PendingAction]) -> st
     except CalendarWriteDenied:
         log.warning("action denied (calendar access): %s", action)
         return _ACCESS_MSG
-    except (KeyError, ValueError, TypeError, IndexError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError) as exc:
         log.warning("action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
 
@@ -308,7 +308,7 @@ def execute_pending(
     except CalendarWriteDenied:
         log.warning("confirmed action denied (calendar access): %s", action)
         return _ACCESS_MSG
-    except (KeyError, ValueError, TypeError, IndexError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError) as exc:
         log.warning("confirmed action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
     log.info("confirmed action executed: %s — %s", action, result)

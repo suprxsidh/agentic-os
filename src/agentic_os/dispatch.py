@@ -746,7 +746,7 @@ def _handle_stream(client, session_id: str, worktree_path: Path, record: Dispatc
                 try:
                     output = _run_confined_tool(event.name, event.input, worktree_path)
                     is_error = False
-                except PermissionError as exc:
+                except (PermissionError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     output = str(exc)
                     is_error = True
                 client.beta.sessions.events.send(
@@ -779,15 +779,23 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
     if active_dispatch() is not None:
         raise RuntimeError("a dispatch is already active — only one at a time")
 
-    agent_id, environment_id = ensure_agent_and_environment(client)
     dispatch_id = str(uuid.uuid4())[:8]
-    worktree_path = create_dispatch_worktree(project_path, dispatch_id)
+    try:
+        agent_id, environment_id = ensure_agent_and_environment(client)
+        worktree_path = create_dispatch_worktree(project_path, dispatch_id)
+        session = client.beta.sessions.create(
+            agent=agent_id,
+            environment_id=environment_id,
+            budget={"type": "limit", "max_list_cost": {"amount": "500", "currency": "USD"}},
+        )
+    except Exception as exc:
+        # Nothing has been written to the registry yet, so the one-dispatch
+        # lock was never taken — there is nothing to unwind. This catches
+        # git-worktree-add failures, the missing-sandbox-exec fail-closed
+        # RuntimeError, and any Anthropic API error uniformly, since the
+        # caller only needs one guarantee here: never a wedged lock.
+        raise RuntimeError(f"failed to start dispatch: {exc}") from exc
 
-    session = client.beta.sessions.create(
-        agent=agent_id,
-        environment_id=environment_id,
-        budget={"type": "limit", "max_list_cost": {"amount": "500", "currency": "USD"}},
-    )
     record = DispatchRecord(
         id=dispatch_id, project=str(project_path), task_description=task_description,
         session_id=session.id, worktree_path=str(worktree_path), status="running",
@@ -795,11 +803,19 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
     )
     save_dispatch_record(record)
 
-    client.beta.sessions.events.send(
-        session_id=session.id,
-        events=[{"type": "user.message", "content": [{"type": "text", "text": task_description}]}],
-    )
-    return _handle_stream(client, session.id, worktree_path, record)
+    try:
+        client.beta.sessions.events.send(
+            session_id=session.id,
+            events=[{"type": "user.message", "content": [{"type": "text", "text": task_description}]}],
+        )
+        return _handle_stream(client, session.id, worktree_path, record)
+    except Exception as exc:
+        # The registry already holds this record as "running" — leaving it
+        # there on any failure here would wedge every future dispatch
+        # forever (C2). Mark it failed so active_dispatch() stops seeing it.
+        record.status = "failed"
+        save_dispatch_record(record)
+        raise RuntimeError(f"dispatch {dispatch_id} failed after starting: {exc}") from exc
 
 
 def answer_dispatch(client, dispatch_id: str, answer: str) -> None:

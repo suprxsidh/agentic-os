@@ -1048,3 +1048,92 @@ def test_save_dispatch_record_writes_atomically_no_tmp_file_left_behind(tmp_path
     leftover = [p for p in tmp_path.iterdir() if p.name != "dispatches.json"]
     assert leftover == []
     assert dispatch.load_dispatch_record("d1") == record
+
+
+# ---- C2: start_dispatch must never leave a wedged "running" record ----
+
+
+def test_start_dispatch_raises_cleanly_when_worktree_creation_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+
+    def _boom(project_path, dispatch_id):
+        raise subprocess.CalledProcessError(1, ["git", "worktree", "add"])
+
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", _boom)
+
+    with pytest.raises(RuntimeError, match="failed to start dispatch"):
+        dispatch.start_dispatch(client=None, project_path=tmp_path / "proj", task_description="x")
+
+    assert dispatch.active_dispatch() is None
+    assert not (tmp_path / "dispatches.json").exists()
+
+
+def test_start_dispatch_marks_failed_on_kickoff_failure(tmp_path, monkeypatch):
+    """A failure after the registry write (e.g. the kickoff events.send call)
+    must not leave the record wedged in an ACTIVE_STATUSES status forever."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+    worktree = tmp_path / "wt"
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: worktree)
+
+    class _FakeSessionObj:
+        id = "sesn_fail1"
+
+    class _ExplodingEvents:
+        def send(self, **kwargs):
+            raise RuntimeError("network blip")
+
+    class _FakeSessionsExplodingSend:
+        events = _ExplodingEvents()
+
+        def create(self, **kwargs):
+            return _FakeSessionObj()
+
+    class _FakeBetaExplodingSend:
+        sessions = _FakeSessionsExplodingSend()
+
+    class _FakeClientExplodingSend:
+        beta = _FakeBetaExplodingSend()
+
+    with pytest.raises(RuntimeError, match="failed after starting"):
+        dispatch.start_dispatch(_FakeClientExplodingSend(), tmp_path / "proj", "do the thing")
+
+    all_ids = list(dispatch._load_all_records())
+    assert len(all_ids) == 1
+    saved = dispatch.load_dispatch_record(all_ids[0])
+    assert saved.status == "failed"
+    assert dispatch.active_dispatch() is None
+
+
+def test_start_dispatch_reports_missing_sandbox_as_tool_error_not_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: tmp_path / "wt")
+
+    def _boom(command, worktree_path):
+        raise RuntimeError("/usr/bin/sandbox-exec not available; refusing to run a dispatch command unconfined")
+
+    monkeypatch.setattr(dispatch, "run_confined_command", _boom)
+
+    events = [
+        _FakeStreamEvent("agent.custom_tool_use", id="sevt_run1", name="run_command", input={"command": "ls"}),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.start_dispatch(_FakeClient(), Path.home() / "agentic-os", "fix the thing")
+
+    assert record.status == "done"
+    # sent_events[0] is the kickoff "user.message" send that start_dispatch
+    # issues before _handle_stream runs; the tool-result send for the
+    # run_command call is the next one.
+    sent = fake_sessions.sent_events[1][0]
+    assert sent["is_error"] is True
+    assert "sandbox-exec not available" in sent["content"][0]["text"]
