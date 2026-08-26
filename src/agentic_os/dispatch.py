@@ -304,12 +304,15 @@ _HOME_READ_ALLOW_SUBPATHS = (
     "Library/Caches/ms-playwright",
     ".local/bin",
     ".local/lib",
+    ".local/share/uv",
     ".nvm",
     ".pyenv",
     ".cargo/bin",
     ".cargo/registry",
     ".rustup",
+    "go/bin",
     "go/pkg",
+    ".bun/bin",
 )
 
 # Credential-shaped paths inside the roots above. The allowlist no longer
@@ -355,6 +358,12 @@ _WRITABLE_DEVICES = (
     "/dev/stdin",
     "/dev/stdout",
     "/dev/stderr",
+)
+
+# Home paths that must be writable for package managers and build tools.
+# npm install writes to ~/.npm/_cacache for offline-install support.
+_HOME_WRITE_ALLOW_SUBPATHS = (
+    ".npm/_cacache",
 )
 
 
@@ -542,13 +551,21 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
         f'(allow file-write* (literal "{_sbpl_string(device)}"))'
         for device in _WRITABLE_DEVICES
     ]
+    lines += [
+        f'(allow file-write* (subpath "{_sbpl_string(home / relative)}"))'
+        for relative in _HOME_WRITE_ALLOW_SUBPATHS
+    ]
     lines.append('(allow file-write* (subpath "/dev/fd"))')
 
     # Git hooks and git config are command-execution vectors that the *human's*
     # unsandboxed git would later run, so they stay unwritable even though the
     # surrounding worktree and git dir are writable. Emitted last, after every
     # write allow they carve out of.
-    for git_dir in {*git_dirs, worktree / ".git"}:
+    # Ordered dedupe (not set): set literal here made emission order
+    # depend on iteration order, unnecessary given just paths to deny-write.
+    # Hygiene fix, not fix intermittent test flake once wrongly attributed it
+    # — flake's real cause uv-managed-Python PATH gap fixed above.
+    for git_dir in list(dict.fromkeys([*git_dirs, worktree / ".git"])):
         lines.append(f'(deny file-write* (subpath "{_sbpl_string(git_dir / "hooks")}"))')
         lines.append(f'(deny file-write* (literal "{_sbpl_string(git_dir / "config")}"))')
         lines.append(

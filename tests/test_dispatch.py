@@ -1316,3 +1316,47 @@ def test_start_dispatch_tears_down_worktree_when_handle_stream_raises(tmp_path, 
     assert not worktree.exists()
     saved = dispatch.load_dispatch_record("12345678")
     assert saved.status == "failed"
+
+
+# ---- I3/I4/set-literal dedupe fixes ----
+
+
+def test_seatbelt_profile_allows_uv_go_and_bun_toolchain_paths(tmp_path, monkeypatch):
+    """I3: python3 resolved through uv-managed venv shim needs read access
+    to base install under ~/.local/share/uv; ~/go/bin and ~/.bun/bin
+    denied while sibling toolchain paths allowed."""
+    fake_home = tmp_path / "fakehome"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    profile = dispatch._seatbelt_profile(tmp_path / "wt")
+    for relative in (".local/share/uv", "go/bin", ".bun/bin"):
+        expected = f'(allow file-read* (subpath "{fake_home / relative}"))'
+        assert expected in profile, f"missing allow {relative}"
+
+
+def test_seatbelt_profile_allows_npm_cache_write(tmp_path, monkeypatch):
+    """I4: ~/.npm/_cacache read-allowed but never write-allowed, breaking
+    npm install EPERM looks like root-owned-cache problem."""
+    fake_home = tmp_path / "fakehome"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    profile = dispatch._seatbelt_profile(tmp_path / "wt")
+    npm_cache = fake_home / ".npm" / "_cacache"
+    expected = f'(allow file-write* (subpath "{npm_cache}"))'
+    assert expected in profile, "missing write-allow for ~/.npm/_cacache"
+
+
+def test_seatbelt_profile_dedupes_git_dir_hooks_denies(tmp_path):
+    """Set-literal iteration order bug: every distinct git dir gets exactly
+    one hooks-deny, never zero, never duplicated. Hygiene fix, not fix
+    intermittent flake once wrongly attributed it — flake's real cause
+    uv-managed-Python PATH gap fixed above."""
+    repo, wt1, _wt2 = _linked_worktree_repo(tmp_path)
+    profile = dispatch._seatbelt_profile(wt1)
+    own_git_dir = repo / ".git" / "worktrees" / wt1.name
+    common_git_dir = repo / ".git"
+    worktree_git_file = wt1 / ".git"
+    for git_dir in (own_git_dir, common_git_dir, worktree_git_file):
+        hooks_path = git_dir / "hooks"
+        hooks_line = f'(deny file-write* (subpath "{hooks_path}"))'
+        assert profile.count(hooks_line) == 1, f"expected exactly one hooks-deny for {git_dir}"
