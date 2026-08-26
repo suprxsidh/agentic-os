@@ -1269,3 +1269,50 @@ def test_start_dispatch_tears_down_orphaned_worktree_when_session_create_fails(t
     assert "dispatch-12345678" not in branches
     assert dispatch.active_dispatch() is None
     assert not (tmp_path / "dispatches.json").exists()
+
+
+def test_start_dispatch_tears_down_worktree_when_handle_stream_raises(tmp_path, monkeypatch):
+    """If _handle_stream itself raises (e.g. a stream/API error) rather than
+    returning normally with a terminal status, its own terminal-state
+    teardown wiring never runs — the function never reaches its return. This
+    exception is caught one level up, in start_dispatch's second try/except
+    (the one covering the kickoff events.send + _handle_stream call), which
+    must tear down the worktree itself in that case."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+
+    mock_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setattr(uuid, "uuid4", lambda: mock_uuid)
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, "12345678")
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: worktree)
+
+    def _boom(client, session_id, worktree_path, record):
+        raise RuntimeError("stream exploded")
+
+    monkeypatch.setattr(dispatch, "_handle_stream", _boom)
+
+    class _FakeSessionObj:
+        id = "sesn_boom1"
+
+    class _FakeEvents:
+        def send(self, **kwargs):
+            pass
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+        def create(self, **kwargs):
+            return _FakeSessionObj()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    with pytest.raises(RuntimeError, match="failed after starting"):
+        dispatch.start_dispatch(_FakeClient(), repo, "do the thing")
+
+    assert not worktree.exists()
+    saved = dispatch.load_dispatch_record("12345678")
+    assert saved.status == "failed"

@@ -857,7 +857,15 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
         # The registry already holds this record as "running" — leaving it
         # there on any failure here would wedge every future dispatch
         # forever (C2). Mark it failed so active_dispatch() stops seeing it.
+        #
+        # If _handle_stream itself raised (rather than returning normally
+        # with a terminal status), its own terminal-state teardown wiring
+        # never ran — the function never reached its return. This is the
+        # one remaining path that sets a terminal status without tearing
+        # down the worktree, so it is done here, best-effort, same as
+        # everywhere else.
         record.status = "failed"
+        _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
         save_dispatch_record(record)
         raise RuntimeError(f"dispatch {dispatch_id} failed after starting: {exc}") from exc
 
