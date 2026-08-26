@@ -641,8 +641,16 @@ def edit_file(path: str, old_string: str, new_string: str, worktree_path: Path) 
     """Replace exactly one occurrence of old_string with new_string in a
     file. Reads and writes both go through run_confined_command; the string
     substitution itself happens in this process on plain text, touching no
-    filesystem path outside what read_file/write_file already confined."""
+    filesystem path outside what read_file/write_file already confined.
+
+    run_confined_command concatenates stdout+stderr with no exit-code check,
+    so a failed read (target missing) must be caught here, before its stderr
+    text ever gets treated as file content — otherwise a coincidental
+    substring match on old_string would splice that stderr into a newly
+    written file."""
     target = _resolve_in_worktree(path, worktree_path)
+    if not target.is_file():
+        return f"error: {path} not found"
     current = run_confined_command(f"cat -- {shlex.quote(str(target))}", worktree_path)
     count = current.count(old_string)
     if count == 0:
@@ -669,10 +677,11 @@ def glob_files(pattern: str, worktree_path: Path) -> str:
 
 def grep_files(pattern: str, worktree_path: Path, path: str | None = None) -> str:
     """Search for pattern (a plain grep pattern, not a shell glob) inside
-    path (default: the whole worktree), confined via run_confined_command."""
-    target = path or "."
-    if path is not None:
-        _resolve_in_worktree(path, worktree_path)
+    path (default: the whole worktree), confined via run_confined_command.
+    Searches the *resolved* path (same pattern as read_file/write_file/
+    edit_file) rather than the raw string, so the escape check it runs
+    actually governs what gets searched."""
+    target = str(_resolve_in_worktree(path, worktree_path)) if path is not None else "."
     command = f"grep -rn --exclude-dir=.git -- {shlex.quote(pattern)} {shlex.quote(target)}"
     output = run_confined_command(command, worktree_path)
     return output or "no matches"
@@ -684,21 +693,35 @@ _CONFINED_TOOL_NAMES = {"run_command", "read", "write", "edit", "glob", "grep"}
 def _run_confined_tool(name: str, tool_input: dict, worktree_path: Path) -> str:
     """Dispatch one confined custom-tool call to its implementation. Every
     name here executes through run_confined_command()'s Seatbelt profile —
-    there is no other confinement mechanism and no built-in file toolset."""
-    if name == "run_command":
-        return run_confined_command(tool_input["command"], worktree_path)
-    if name == "read":
-        return read_file(tool_input["path"], worktree_path)
-    if name == "write":
-        return write_file(tool_input["path"], tool_input["content"], worktree_path)
-    if name == "edit":
-        return edit_file(
-            tool_input["path"], tool_input["old_string"], tool_input["new_string"], worktree_path
-        )
-    if name == "glob":
-        return glob_files(tool_input["pattern"], worktree_path)
-    if name == "grep":
-        return grep_files(tool_input["pattern"], worktree_path, tool_input.get("path"))
+    there is no other confinement mechanism and no built-in file toolset.
+
+    KeyError (the model omitted a schema-required field) and
+    UnicodeDecodeError (a tool targeted a file that isn't text — subprocess's
+    text=True mode raises this itself) are caught here and turned into a
+    plain error string: the same recoverable shape run_command's own shell
+    failures and edit_file's own validation errors already return. Only a
+    worktree escape (PermissionError) is a hard boundary violation, and it is
+    deliberately left to propagate — _handle_stream treats that differently.
+    """
+    try:
+        if name == "run_command":
+            return run_confined_command(tool_input["command"], worktree_path)
+        if name == "read":
+            return read_file(tool_input["path"], worktree_path)
+        if name == "write":
+            return write_file(tool_input["path"], tool_input["content"], worktree_path)
+        if name == "edit":
+            return edit_file(
+                tool_input["path"], tool_input["old_string"], tool_input["new_string"], worktree_path
+            )
+        if name == "glob":
+            return glob_files(tool_input["pattern"], worktree_path)
+        if name == "grep":
+            return grep_files(tool_input["pattern"], worktree_path, tool_input.get("path"))
+    except KeyError as exc:
+        return f"error: {name} call is missing required field {exc}"
+    except UnicodeDecodeError as exc:
+        return f"error: {name} could not decode file contents as text: {exc}"
     raise AssertionError(f"unreachable: unhandled confined tool {name!r}")
 
 

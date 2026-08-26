@@ -749,3 +749,279 @@ def test_handle_stream_executes_read_tool_and_sends_result(tmp_path, monkeypatch
     sent = fake_sessions.sent_events[0][0]
     assert "file contents" in sent["content"][0]["text"]
     assert "is_error" not in sent
+
+
+# ---- Finding 1: malformed tool input / binary content must not crash the loop ----
+
+
+def test_run_confined_tool_returns_error_string_for_missing_field(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    result = dispatch._run_confined_tool("write", {"path": "out.txt"}, worktree)
+    assert "error" in result
+    assert not (worktree / "out.txt").exists()
+
+
+def test_run_confined_tool_returns_error_string_for_binary_content(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "bin.dat").write_bytes(b"\xff\xfe\x00\x01binary")
+    result = dispatch._run_confined_tool("read", {"path": "bin.dat"}, worktree)
+    assert "error" in result
+
+
+def test_handle_stream_survives_malformed_tool_call(tmp_path, monkeypatch):
+    """A tool call missing a schema-required field (e.g. the model omits
+    `content` on a `write` call) must produce a recoverable error result,
+    not crash the whole dispatch."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_bad1", name="write",
+            input={"path": "out.txt"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    sent = fake_sessions.sent_events[0][0]
+    assert "error" in sent["content"][0]["text"]
+    assert not (worktree / "out.txt").exists()
+
+
+def test_handle_stream_survives_binary_file_read(tmp_path, monkeypatch):
+    """Reading a non-text file must not raise UnicodeDecodeError out of
+    _handle_stream."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "bin.dat").write_bytes(b"\xff\xfe\x00\x01binary")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_bin1", name="read",
+            input={"path": "bin.dat"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    sent = fake_sessions.sent_events[0][0]
+    assert "error" in sent["content"][0]["text"]
+
+
+# ---- Finding 2: edit_file must not splice a failed read's stderr into content ----
+
+
+def test_edit_file_errors_when_target_does_not_exist(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    result = dispatch.edit_file("missing.py", "old", "new", worktree)
+    assert "error" in result
+    assert "not found" in result
+    assert not (worktree / "missing.py").exists()
+
+
+# ---- Finding 3: grep_files must search the resolved path, not the raw string ----
+
+
+def test_grep_files_searches_resolved_subpath(tmp_path):
+    worktree = tmp_path / "wt"
+    (worktree / "sub").mkdir(parents=True)
+    (worktree / "sub" / "f.py").write_text("def foo():\n    pass\n")
+    (worktree / "other.py").write_text("def foo():\n    pass\n")
+    result = dispatch.grep_files("def foo", worktree, path="sub")
+    assert "sub/f.py" in result
+    assert "other.py" not in result
+
+
+def test_grep_files_blocks_path_outside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("pattern")
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.grep_files("pattern", worktree, str(tmp_path / "secret.txt"))
+
+
+# ---- Finding 4: end-to-end dispatch coverage for write/edit/glob/grep, and escape
+# ---- attempts for edit/glob ----
+
+
+def test_edit_file_blocks_path_outside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("value = 1")
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.edit_file(str(tmp_path / "secret.txt"), "value = 1", "value = 42", worktree)
+    assert (tmp_path / "secret.txt").read_text() == "value = 1"
+
+
+def test_glob_files_ignores_path_traversal_attempt(tmp_path):
+    """glob_files takes no separate path argument — a `../` prefix on the
+    pattern is stripped to a basename glob and searched only inside the
+    worktree, so a file outside it can never be matched."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "outside.py").write_text("")
+    result = dispatch.glob_files("../outside.py", worktree)
+    assert "outside.py" not in result
+
+
+def test_handle_stream_executes_write_tool_and_sends_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_write1", name="write",
+            input={"path": "out.txt", "content": "new content"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    assert (worktree / "out.txt").read_text() == "new content"
+    sent = fake_sessions.sent_events[0][0]
+    assert "is_error" not in sent
+
+
+def test_handle_stream_executes_edit_tool_and_sends_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("value = 1\n")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_edit1", name="edit",
+            input={"path": "f.py", "old_string": "value = 1", "new_string": "value = 42"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    assert (worktree / "f.py").read_text() == "value = 42\n"
+    sent = fake_sessions.sent_events[0][0]
+    assert "is_error" not in sent
+
+
+def test_handle_stream_executes_glob_tool_and_sends_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "a.py").write_text("")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_glob1", name="glob",
+            input={"pattern": "*.py"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    sent = fake_sessions.sent_events[0][0]
+    assert "a.py" in sent["content"][0]["text"]
+    assert "is_error" not in sent
+
+
+def test_handle_stream_executes_grep_tool_and_sends_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("def foo():\n    return 1\n")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_grep1", name="grep",
+            input={"pattern": "def foo"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    sent = fake_sessions.sent_events[0][0]
+    assert "f.py" in sent["content"][0]["text"]
+    assert "is_error" not in sent
