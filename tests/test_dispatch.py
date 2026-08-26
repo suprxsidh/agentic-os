@@ -596,3 +596,101 @@ def test_start_dispatch_pauses_on_ask_user_and_persists_question(tmp_path, monke
 
     assert record.status == "paused_needs_input"
     assert record.pending_question == "Should I rename the class?"
+
+
+def test_read_file_returns_contents_inside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "a.txt").write_text("hello world")
+    assert "hello world" in dispatch.read_file("a.txt", worktree)
+
+
+def test_read_file_blocks_path_outside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.read_file(str(tmp_path / "secret.txt"), worktree)
+
+
+def test_write_file_creates_file_with_content(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    dispatch.write_file("out.txt", "some content\nwith a newline", worktree)
+    assert (worktree / "out.txt").read_text() == "some content\nwith a newline"
+
+
+def test_write_file_creates_parent_directories(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    dispatch.write_file("nested/dir/out.txt", "data", worktree)
+    assert (worktree / "nested" / "dir" / "out.txt").read_text() == "data"
+
+
+def test_write_file_blocks_path_outside_worktree(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    with pytest.raises(PermissionError, match="escapes the worktree"):
+        dispatch.write_file(str(tmp_path / "escape.txt"), "x", worktree)
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_edit_file_replaces_unique_occurrence(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("value = 1\nother = 2\n")
+    result = dispatch.edit_file("f.py", "value = 1", "value = 42", worktree)
+    assert "edited" in result
+    assert (worktree / "f.py").read_text() == "value = 42\nother = 2\n"
+
+
+def test_edit_file_errors_when_old_string_not_found(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("value = 1\n")
+    result = dispatch.edit_file("f.py", "not there", "x", worktree)
+    assert "not found" in result
+    assert (worktree / "f.py").read_text() == "value = 1\n"
+
+
+def test_edit_file_errors_when_old_string_not_unique(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("x = 1\nx = 1\n")
+    result = dispatch.edit_file("f.py", "x = 1", "x = 2", worktree)
+    assert "must be unique" in result
+    assert (worktree / "f.py").read_text() == "x = 1\nx = 1\n"
+
+
+def test_glob_files_finds_matching_files_recursively(tmp_path):
+    worktree = tmp_path / "wt"
+    (worktree / "sub").mkdir(parents=True)
+    (worktree / "a.py").write_text("")
+    (worktree / "sub" / "b.py").write_text("")
+    (worktree / "c.txt").write_text("")
+    result = dispatch.glob_files("*.py", worktree)
+    assert "a.py" in result
+    assert "b.py" in result
+    assert "c.txt" not in result
+
+
+def test_glob_files_returns_message_when_no_matches(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    assert dispatch.glob_files("*.nonexistent", worktree) == "no files matched"
+
+
+def test_grep_files_finds_matching_lines(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("def foo():\n    return 1\n")
+    result = dispatch.grep_files("def foo", worktree)
+    assert "f.py" in result
+    assert "def foo" in result
+
+
+def test_grep_files_returns_message_when_no_matches(tmp_path):
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "f.py").write_text("nothing interesting\n")
+    assert dispatch.grep_files("needle", worktree) == "no matches"

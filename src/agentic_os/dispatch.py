@@ -6,9 +6,11 @@ full design reasoning behind every constraint enforced here.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import uuid
 from dataclasses import asdict, dataclass
@@ -523,6 +525,87 @@ def run_confined_command(command: str, worktree_path: Path) -> str:
         capture_output=True, text=True, timeout=300,
     )
     return (result.stdout or "") + (result.stderr or "")
+
+
+def _resolve_in_worktree(path_str: str, worktree_path: Path) -> Path:
+    """Resolve a tool-supplied path against the worktree. This is a cheap,
+    friendly precheck only — exactly like the `cd`-target regex in
+    run_confined_command, it exists to fail fast with a clear message before
+    even reaching the kernel. The Seatbelt profile inside run_confined_command
+    is what actually enforces the boundary if this check is somehow bypassed."""
+    worktree_resolved = worktree_path.resolve()
+    candidate = Path(path_str)
+    resolved = (
+        (worktree_resolved / candidate).resolve()
+        if not candidate.is_absolute()
+        else candidate.resolve()
+    )
+    if worktree_resolved != resolved and worktree_resolved not in resolved.parents:
+        raise PermissionError(f"path escapes the worktree: {path_str!r}")
+    return resolved
+
+
+def read_file(path: str, worktree_path: Path) -> str:
+    """Read a file's contents, confined to worktree_path via the same
+    Seatbelt profile run_confined_command uses for run_command."""
+    target = _resolve_in_worktree(path, worktree_path)
+    return run_confined_command(f"cat -- {shlex.quote(str(target))}", worktree_path)
+
+
+def write_file(path: str, content: str, worktree_path: Path) -> str:
+    """Write content to a file, creating parent directories as needed,
+    confined to worktree_path. Content is base64-encoded before it enters
+    the shell command string so no amount of quoting/newlines in it can
+    break out of the command — only the base64 alphabet reaches the shell."""
+    target = _resolve_in_worktree(path, worktree_path)
+    encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    command = (
+        f"mkdir -p -- {shlex.quote(str(target.parent))} && "
+        f"printf '%s' {shlex.quote(encoded)} | base64 -d > {shlex.quote(str(target))}"
+    )
+    output = run_confined_command(command, worktree_path)
+    return output or f"wrote {len(content)} bytes to {path}"
+
+
+def edit_file(path: str, old_string: str, new_string: str, worktree_path: Path) -> str:
+    """Replace exactly one occurrence of old_string with new_string in a
+    file. Reads and writes both go through run_confined_command; the string
+    substitution itself happens in this process on plain text, touching no
+    filesystem path outside what read_file/write_file already confined."""
+    target = _resolve_in_worktree(path, worktree_path)
+    current = run_confined_command(f"cat -- {shlex.quote(str(target))}", worktree_path)
+    count = current.count(old_string)
+    if count == 0:
+        return f"error: old_string not found in {path}"
+    if count > 1:
+        return f"error: old_string appears {count} times in {path}; must be unique"
+    updated = current.replace(old_string, new_string, 1)
+    encoded = base64.b64encode(updated.encode("utf-8")).decode("ascii")
+    command = f"printf '%s' {shlex.quote(encoded)} | base64 -d > {shlex.quote(str(target))}"
+    output = run_confined_command(command, worktree_path)
+    return output or f"edited {path}"
+
+
+def glob_files(pattern: str, worktree_path: Path) -> str:
+    """List files whose name matches pattern's final path component,
+    searched recursively from the worktree root (recursive search already
+    covers any leading **/ in pattern, so only the basename glob is passed
+    to find)."""
+    name_pattern = pattern.rsplit("/", 1)[-1]
+    command = f"find . -type f -name {shlex.quote(name_pattern)} -not -path './.git/*' | sort"
+    output = run_confined_command(command, worktree_path)
+    return output or "no files matched"
+
+
+def grep_files(pattern: str, worktree_path: Path, path: str | None = None) -> str:
+    """Search for pattern (a plain grep pattern, not a shell glob) inside
+    path (default: the whole worktree), confined via run_confined_command."""
+    target = path or "."
+    if path is not None:
+        _resolve_in_worktree(path, worktree_path)
+    command = f"grep -rn --exclude-dir=.git -- {shlex.quote(pattern)} {shlex.quote(target)}"
+    output = run_confined_command(command, worktree_path)
+    return output or "no matches"
 
 
 def _handle_stream(client, session_id: str, worktree_path: Path, record: DispatchRecord) -> DispatchRecord:
