@@ -1195,10 +1195,18 @@ def test_cancel_dispatch_rejects_non_active_status(tmp_path, monkeypatch):
         dispatch.cancel_dispatch("d1")
 
 
-def test_start_dispatch_marks_done_tears_down_worktree_and_branch(tmp_path, monkeypatch):
-    """_handle_stream's 'done' path must also tear down the worktree/branch,
-    not just mark the record — otherwise the worktree lingers forever since
-    nothing else in the module polls a terminal-status record."""
+def _branch_exists(repo, dispatch_id):
+    return f"dispatch-{dispatch_id}" in subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", f"dispatch-{dispatch_id}"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+
+
+def test_start_dispatch_marks_done_tears_down_worktree_but_keeps_branch(tmp_path, monkeypatch):
+    """_handle_stream's 'done' path tears down the worktree (disk space and
+    `git worktree list` clutter) but must NOT delete the branch: a successful
+    dispatch's entire deliverable is the branch and the commits on it, left
+    for the user to review. `git branch -D` here destroys that work."""
     monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
     monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: tmp_path / "dispatch_config.json")
     monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
@@ -1223,11 +1231,50 @@ def test_start_dispatch_marks_done_tears_down_worktree_and_branch(tmp_path, monk
 
     assert record.status == "done"
     assert not worktree.exists()
-    branches = subprocess.run(
-        ["git", "-C", str(repo), "branch", "--list", "dispatch-12345678"],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    assert "dispatch-12345678" not in branches
+    assert _branch_exists(repo, "12345678"), (
+        "a successful dispatch's branch is its deliverable — it must survive teardown"
+    )
+
+
+def test_handle_stream_failed_status_tears_down_worktree_but_keeps_branch(tmp_path, monkeypatch):
+    """A dispatch that fails partway through may still have real commits on
+    its branch. The worktree goes; the branch (and its history) stays."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, "fail0001")
+    record = dispatch.DispatchRecord(
+        "fail0001", str(repo), "fix it", "sesn_1", str(worktree), "running",
+        "2026-08-26T00:00:00", None, None,
+    )
+    dispatch.save_dispatch_record(record)
+
+    events = [
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("refusal")),
+    ]
+
+    class _FakeEvents:
+        def stream(self, session_id):
+            return _StreamCtx(events)
+
+        def send(self, **kwargs):
+            pass
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "failed"
+    assert not worktree.exists()
+    assert _branch_exists(repo, "fail0001"), (
+        "a failed dispatch may still hold real commits — branch must survive"
+    )
+    assert dispatch.active_dispatch() is None
 
 
 # ---- Additional requirement: worktree orphaned by a first-block failure
@@ -1262,11 +1309,10 @@ def test_start_dispatch_tears_down_orphaned_worktree_when_session_create_fails(t
         dispatch.start_dispatch(_FakeClient(), repo, "do the thing")
 
     assert not worktree.exists()
-    branches = subprocess.run(
-        ["git", "-C", str(repo), "branch", "--list", "dispatch-12345678"],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    assert "dispatch-12345678" not in branches
+    assert not _branch_exists(repo, "12345678"), (
+        "no record, no session, no commits ever existed here — the branch is pure "
+        "orphan garbage and must be deleted along with the worktree"
+    )
     assert dispatch.active_dispatch() is None
     assert not (tmp_path / "dispatches.json").exists()
 
@@ -1316,6 +1362,10 @@ def test_start_dispatch_tears_down_worktree_when_handle_stream_raises(tmp_path, 
     assert not worktree.exists()
     saved = dispatch.load_dispatch_record("12345678")
     assert saved.status == "failed"
+    assert _branch_exists(repo, "12345678"), (
+        "the session was live and the agent may have committed before the stream "
+        "blew up — the branch must survive"
+    )
 
 
 # ---- I3/I4/set-literal dedupe fixes ----
@@ -1334,32 +1384,66 @@ def test_seatbelt_profile_allows_uv_go_and_bun_toolchain_paths(tmp_path, monkeyp
         assert expected in profile, f"missing allow {relative}"
 
 
-def test_seatbelt_profile_allows_npm_cache_write(tmp_path, monkeypatch):
-    """I4: ~/.npm/_cacache read-allowed but never write-allowed, breaking
-    npm install EPERM looks like root-owned-cache problem."""
+def test_seatbelt_profile_never_grants_access_to_the_host_npm_cache(tmp_path, monkeypatch):
+    """The host's ~/.npm/_cacache is read back by the user's own UNSANDBOXED
+    `npm install` later, so a dispatch able to write there can plant cache
+    entries the host would then trust and execute — the same sandbox-to-host
+    code-execution vector the git hooks/config denies already close. npm's
+    cache is redirected into the sandbox tmpdir instead, so neither a
+    write-allow nor a read-allow for the host path is warranted any more."""
     fake_home = tmp_path / "fakehome"
     fake_home.mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
     profile = dispatch._seatbelt_profile(tmp_path / "wt")
     npm_cache = fake_home / ".npm" / "_cacache"
-    expected = f'(allow file-write* (subpath "{npm_cache}"))'
-    assert expected in profile, "missing write-allow for ~/.npm/_cacache"
+    assert f'(allow file-write* (subpath "{npm_cache}"))' not in profile
+    assert f'(allow file-read* (subpath "{npm_cache}"))' not in profile
+    assert ".npm/_cacache" not in dispatch._HOME_WRITE_ALLOW_SUBPATHS
+    assert ".npm/_cacache" not in dispatch._HOME_READ_ALLOW_SUBPATHS
 
 
-def test_run_confined_command_can_write_into_npm_cache(tmp_path, monkeypatch):
-    """I4 e2e: npm install needs write access to ~/.npm/_cacache for offline
-    install support; confirm kernel actually permits the write and file lands
-    on disk."""
+def test_sandboxed_env_redirects_npm_cache_into_the_sandbox_tmpdir(tmp_path):
+    """npm_config_cache must point inside the sandbox's own scratch dir (which
+    is already write-allowed as part of the worktree/git-dir tree) rather than
+    at the host cache."""
+    sandbox_tmp = tmp_path / "kai-sandbox-tmp"
+    env = dispatch.sandboxed_env(sandbox_tmp)
+    assert env["npm_config_cache"] == str(sandbox_tmp / "npm-cache")
+    assert str(Path.home() / ".npm") not in env["npm_config_cache"]
+
+
+def test_run_confined_command_writes_npm_cache_into_sandbox_not_host(tmp_path, monkeypatch):
+    """e2e replacement for the old 'npm cache is host-writable' test, now
+    proving the opposite. An npm-install-shaped write through
+    $npm_config_cache succeeds (it lands in the sandbox tmpdir), while a
+    direct write to the real ~/.npm/_cacache is refused by the kernel and
+    leaves the host path untouched."""
     fake_home = tmp_path / "fakehome"
-    (fake_home / ".npm" / "_cacache").mkdir(parents=True)
+    host_cache = fake_home / ".npm" / "_cacache"
+    host_cache.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
     worktree = tmp_path / "wt"
     worktree.mkdir()
+
     output = dispatch.run_confined_command(
-        f"echo cached > {fake_home}/.npm/_cacache/entry.tmp", worktree
+        'mkdir -p "$npm_config_cache/content-v2" && '
+        'echo cached > "$npm_config_cache/content-v2/entry.tmp" && '
+        'echo "$npm_config_cache"',
+        worktree,
     )
     assert "Operation not permitted" not in output
-    assert (fake_home / ".npm" / "_cacache" / "entry.tmp").read_text().strip() == "cached"
+    sandbox_cache = Path(output.strip().splitlines()[-1])
+    assert (sandbox_cache / "content-v2" / "entry.tmp").read_text().strip() == "cached"
+    expected_cache = dispatch._sandbox_tmpdir(
+        worktree.resolve(), dispatch._git_dirs(worktree.resolve())
+    ) / "npm-cache"
+    assert sandbox_cache == expected_cache
+
+    denied = dispatch.run_confined_command(
+        f"echo planted > {host_cache}/entry.tmp", worktree
+    )
+    assert "Operation not permitted" in denied or "Permission denied" in denied
+    assert not (host_cache / "entry.tmp").exists()
 
 
 def test_seatbelt_profile_hooks_deny_order_deterministic(tmp_path):
@@ -1414,3 +1498,186 @@ def test_run_confined_command_can_read_from_uv_managed_path(tmp_path, monkeypatc
     )
     assert "Permission denied" not in output
     assert "uv_works" in output
+
+
+# ---- Finding 2: answer_dispatch must never wedge the one-dispatch lock ----
+
+
+def _paused_dispatch(tmp_path, monkeypatch, dispatch_id="ans00001"):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, dispatch_id)
+    record = dispatch.DispatchRecord(
+        dispatch_id, str(repo), "fix it", "sesn_1", str(worktree), "paused_needs_input",
+        "2026-08-26T00:00:00", "Rename the class?", "sevt_1",
+    )
+    dispatch.save_dispatch_record(record)
+    return repo, worktree, record
+
+
+def test_answer_dispatch_marks_failed_when_events_send_raises(tmp_path, monkeypatch):
+    """C2 at the resume call site: if events.send blows up, the record must
+    not be left in an ACTIVE_STATUS, or every future dispatch is blocked."""
+    repo, worktree, _ = _paused_dispatch(tmp_path, monkeypatch)
+
+    class _FakeEvents:
+        def send(self, **kwargs):
+            raise RuntimeError("API unavailable")
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    with pytest.raises(RuntimeError, match="failed while answering"):
+        dispatch.answer_dispatch(_FakeClient(), "ans00001", "yes")
+
+    saved = dispatch.load_dispatch_record("ans00001")
+    assert saved.status == "failed"
+    assert dispatch.active_dispatch() is None
+    assert _branch_exists(repo, "ans00001"), (
+        "real agent work may exist on this branch — teardown must pass delete_branch=False"
+    )
+
+
+def test_answer_dispatch_marks_failed_when_handle_stream_raises(tmp_path, monkeypatch):
+    """Same guarantee for the second unwrapped call in answer_dispatch."""
+    repo, worktree, _ = _paused_dispatch(tmp_path, monkeypatch, "ans00002")
+
+    def _boom(client, session_id, worktree_path, record):
+        raise RuntimeError("stream exploded")
+
+    monkeypatch.setattr(dispatch, "_handle_stream", _boom)
+
+    class _FakeEvents:
+        def send(self, **kwargs):
+            pass
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    with pytest.raises(RuntimeError, match="failed while answering"):
+        dispatch.answer_dispatch(_FakeClient(), "ans00002", "yes")
+
+    saved = dispatch.load_dispatch_record("ans00002")
+    assert saved.status == "failed"
+    assert dispatch.active_dispatch() is None
+    assert _branch_exists(repo, "ans00002")
+
+
+def test_answer_dispatch_clears_pending_question_event_id(tmp_path, monkeypatch):
+    """cancel_dispatch already clears both fields; answering must too, or a
+    stale event id lingers on a record that is no longer waiting on anything."""
+    repo, worktree, _ = _paused_dispatch(tmp_path, monkeypatch, "ans00003")
+
+    def _finish(client, session_id, worktree_path, record):
+        record.status = "done"
+        dispatch.save_dispatch_record(record)
+        return record
+
+    monkeypatch.setattr(dispatch, "_handle_stream", _finish)
+
+    class _FakeEvents:
+        def send(self, **kwargs):
+            pass
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    dispatch.answer_dispatch(_FakeClient(), "ans00003", "yes")
+
+    saved = dispatch.load_dispatch_record("ans00003")
+    assert saved.pending_question is None
+    assert saved.pending_question_event_id is None
+
+
+# ---- Finding 4: wrong-typed tool arguments are recoverable, not fatal ----
+
+
+@pytest.mark.parametrize(
+    "name,tool_input",
+    [
+        ("read", {"path": 123}),
+        ("read", {"path": ["a.txt"]}),
+        ("write", {"path": 123, "content": "x"}),
+        ("write", {"path": "a.txt", "content": 42}),
+        ("edit", {"path": 123, "old_string": "a", "new_string": "b"}),
+        ("glob", {"pattern": 5}),
+        ("grep", {"pattern": 5}),
+        ("grep", {"pattern": "x", "path": 7}),
+        ("run_command", {"command": 99}),
+    ],
+)
+def test_run_confined_tool_returns_error_string_for_wrong_typed_argument(
+    tmp_path, name, tool_input
+):
+    """A schema-typed field supplied with the wrong type raises TypeError (or
+    AttributeError) deep inside pathlib/shlex. That must come back as an
+    is_error tool result the model can see and retry, not crash the whole
+    dispatch over one bad argument."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "a.txt").write_text("hello")
+
+    result = dispatch._run_confined_tool(name, tool_input, worktree)
+
+    assert isinstance(result, str)
+    assert result.startswith("error:")
+
+
+def test_handle_stream_survives_wrong_typed_tool_call(tmp_path, monkeypatch):
+    """End to end: a wrong-typed argument sends an is_error tool result back
+    up the stream instead of propagating out of _handle_stream (which, per
+    Finding 1, used to trigger a destructive teardown)."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    record = dispatch.DispatchRecord(
+        "t1", str(tmp_path), "x", "sesn_1", str(worktree), "running",
+        "2026-08-26T00:00:00", None, None,
+    )
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", name="read", id="tu_1", input={"path": 123}
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    sent = []
+
+    class _FakeEvents:
+        def stream(self, session_id):
+            return _StreamCtx(events)
+
+        def send(self, session_id, events):
+            sent.append(events)
+
+    class _FakeSessions:
+        events = _FakeEvents()
+
+    class _FakeBeta:
+        sessions = _FakeSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    assert sent, "a tool result should still have been sent back"
+    text = sent[0][0]["content"][0]["text"]
+    assert text.startswith("error:")

@@ -525,6 +525,9 @@ def test_dispatch_status_reports_active_dispatch(env, monkeypatch):
     result = run_action(_ctx(env), {"action": "dispatch_status"})
     assert "FinTrack" in result
     assert "Should I rename the class?" in result
+    # cancel_dispatch(dispatch_id) is otherwise unreachable: nothing else
+    # surfaces the id back into the conversation once it scrolls out of context.
+    assert "d1" in result
 
 
 def test_dispatch_status_reports_nothing_active(env, monkeypatch):

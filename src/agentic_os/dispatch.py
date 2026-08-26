@@ -293,7 +293,9 @@ _TEMP_ROOTS = (
 _HOME_READ_ALLOW_LITERALS = (".gitconfig", ".gitignore_global")
 _HOME_READ_ALLOW_SUBPATHS = (
     ".config/git",
-    ".npm/_cacache",
+    # `.npm/_cacache` is deliberately absent: npm's cache is redirected into
+    # the sandbox tmpdir (see sandboxed_env), so npm never consults the host
+    # one, and there is no reason to leave a read channel open into it.
     ".cache/pip",
     ".cache/uv",
     ".cache/node",
@@ -361,10 +363,18 @@ _WRITABLE_DEVICES = (
 )
 
 # Home paths that must be writable for package managers and build tools.
-# npm install writes to ~/.npm/_cacache for offline-install support.
-_HOME_WRITE_ALLOW_SUBPATHS = (
-    ".npm/_cacache",
-)
+#
+# Deliberately empty. `~/.npm/_cacache` used to be here so `npm install` would
+# work inside the sandbox, but that same directory is read back by the user's
+# own UNSANDBOXED `npm install` later — a dispatch (or anything it fetches,
+# since outbound network is allowed) could plant cache entries the host would
+# then trust and execute. npm's cache is redirected into the sandbox tmpdir
+# via `npm_config_cache` in sandboxed_env() instead, so no host write of the
+# npm cache is needed at all. Kept as an extension point, but anything added
+# here must survive the same question the git hooks/config denies answer:
+# "would the human's unsandboxed tooling later execute what a dispatch wrote
+# here?" If yes, redirect it into the sandbox instead of allowing the write.
+_HOME_WRITE_ALLOW_SUBPATHS: tuple[str, ...] = ()
 
 
 def _sbpl_string(value: object) -> str:
@@ -456,6 +466,14 @@ def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
         if name in _ENV_ALLOW_NAMES or name.startswith(_ENV_ALLOW_PREFIXES)
     }
     env["TMPDIR"] = str(sandbox_tmp)
+    # npm's cache is redirected into the sandbox's own scratch dir rather than
+    # granting a write-allow for ~/.npm/_cacache. That host directory is read
+    # back by the user's OWN UNSANDBOXED `npm install` later, so a dispatch
+    # able to write there (or anything it fetches — outbound network is
+    # allowed) could plant cache entries the host would then trust and
+    # execute. Same category as the git hooks/config denies below, which exist
+    # precisely because the human's unsandboxed git would later run them.
+    env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
     return env
 
 
@@ -720,13 +738,22 @@ def _run_confined_tool(name: str, tool_input: dict, worktree_path: Path) -> str:
     name here executes through run_confined_command()'s Seatbelt profile —
     there is no other confinement mechanism and no built-in file toolset.
 
-    KeyError (the model omitted a schema-required field) and
-    UnicodeDecodeError (a tool targeted a file that isn't text — subprocess's
-    text=True mode raises this itself) are caught here and turned into a
-    plain error string: the same recoverable shape run_command's own shell
-    failures and edit_file's own validation errors already return. Only a
-    worktree escape (PermissionError) is a hard boundary violation, and it is
-    deliberately left to propagate — _handle_stream treats that differently.
+    Recoverable model mistakes are caught here and turned into a plain error
+    string — the same shape run_command's own shell failures and edit_file's
+    own validation errors already return, which _handle_stream sends back as
+    an is_error tool result so the model can see the mistake and retry:
+
+      - KeyError: the model omitted a schema-required field.
+      - UnicodeDecodeError: a tool targeted a file that isn't text
+        (subprocess's text=True mode raises this itself).
+      - TypeError / AttributeError: the model supplied a schema-typed field
+        with the wrong type ({"path": 123}, {"path": ["a.txt"]}), which blows
+        up deep inside pathlib/shlex/str. Crashing the entire dispatch over
+        one bad argument defeats the point of the is_error mechanism.
+
+    Only a worktree escape (PermissionError) is a hard boundary violation, and
+    it is deliberately left to propagate — _handle_stream treats that
+    differently.
     """
     try:
         if name == "run_command":
@@ -747,15 +774,36 @@ def _run_confined_tool(name: str, tool_input: dict, worktree_path: Path) -> str:
         return f"error: {name} call is missing required field {exc}"
     except UnicodeDecodeError as exc:
         return f"error: {name} could not decode file contents as text: {exc}"
+    except (TypeError, AttributeError) as exc:
+        return f"error: {name} call has a wrongly-typed argument: {exc}"
     raise AssertionError(f"unreachable: unhandled confined tool {name!r}")
 
 
-def _teardown_dispatch_worktree(worktree_path: Path, project_path: Path, dispatch_id: str) -> None:
-    """Best-effort cleanup of a finished dispatch's worktree, branch, and (as
-    part of the worktree's own private git-dir, which `git worktree remove`
-    deletes as a unit) the kai-sandbox-tmp scratch dir run_confined_command
-    planted inside it. Never raises — a teardown failure must not mask the
-    dispatch's real status or crash the caller.
+def _teardown_dispatch_worktree(
+    worktree_path: Path, project_path: Path, dispatch_id: str, delete_branch: bool
+) -> None:
+    """Best-effort cleanup of a finished dispatch's worktree and (as part of
+    the worktree's own private git-dir, which `git worktree remove` deletes as
+    a unit) the kai-sandbox-tmp scratch dir run_confined_command planted
+    inside it. Never raises — a teardown failure must not mask the dispatch's
+    real status or crash the caller.
+
+    The worktree always goes: that is what reclaims disk space and keeps
+    `git worktree list` honest. The *branch* is a different matter and is
+    deleted only when `delete_branch=True`.
+
+    `git branch -D` force-deletes regardless of merge status, so deleting the
+    branch of a dispatch that did real work destroys every commit the agent
+    made — which is the entire deliverable. The whole model is that dispatched
+    work stays on its own branch for the user to review, and "done" means
+    "branch ready for review". So:
+
+      - delete_branch=True  — an explicit user cancel, or a pre-record orphan
+        from start_dispatch's first except block. Nothing meaningful ever
+        happened on the branch; no commits exist to preserve.
+      - delete_branch=False — every terminal state reached with a live
+        session behind it ("done", "failed", or a _handle_stream that raised
+        mid-flight). Real agent work may exist on the branch; keep it.
 
     Takes the worktree path, project path, and dispatch id directly (rather
     than a DispatchRecord) so it can also be called from start_dispatch's
@@ -771,6 +819,8 @@ def _teardown_dispatch_worktree(worktree_path: Path, project_path: Path, dispatc
         )
     except (subprocess.CalledProcessError, OSError):
         pass
+    if not delete_branch:
+        return
     try:
         subprocess.run(
             ["git", "-C", str(project_path), "branch", "-D", branch],
@@ -816,13 +866,18 @@ def _handle_stream(client, session_id: str, worktree_path: Path, record: Dispatc
                 else:
                     record.status = "failed"
                 if record.status in ("done", "failed"):
+                    # delete_branch=False: "done" means the branch is ready for
+                    # review, and even "failed" can sit on top of real commits.
                     _teardown_dispatch_worktree(
-                        Path(record.worktree_path), Path(record.project), record.id
+                        Path(record.worktree_path), Path(record.project), record.id,
+                        delete_branch=False,
                     )
                 save_dispatch_record(record)
                 return record
     record.status = "failed"
-    _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
+    _teardown_dispatch_worktree(
+        Path(record.worktree_path), Path(record.project), record.id, delete_branch=False
+    )
     save_dispatch_record(record)
     return record
 
@@ -852,9 +907,13 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
         # failure (e.g. the immediately-following sessions.create call
         # raised), a real worktree/branch was left on disk with no
         # DispatchRecord ever written to find it later — tear it down
-        # best-effort here, before re-raising.
+        # best-effort here, before re-raising. delete_branch=True: no session
+        # ever existed, so nothing was ever committed on that branch; it is
+        # pure orphan garbage, not a deliverable.
         if worktree_path is not None:
-            _teardown_dispatch_worktree(worktree_path, project_path, dispatch_id)
+            _teardown_dispatch_worktree(
+                worktree_path, project_path, dispatch_id, delete_branch=True
+            )
         raise RuntimeError(f"failed to start dispatch: {exc}") from exc
 
     record = DispatchRecord(
@@ -880,29 +939,53 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
         # never ran — the function never reached its return. This is the
         # one remaining path that sets a terminal status without tearing
         # down the worktree, so it is done here, best-effort, same as
-        # everywhere else.
+        # everywhere else. delete_branch=False: the session was live and the
+        # agent may already have committed before the stream blew up.
         record.status = "failed"
-        _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
+        _teardown_dispatch_worktree(
+            Path(record.worktree_path), Path(record.project), record.id, delete_branch=False
+        )
         save_dispatch_record(record)
         raise RuntimeError(f"dispatch {dispatch_id} failed after starting: {exc}") from exc
 
 
 def answer_dispatch(client, dispatch_id: str, answer: str) -> None:
+    """Resume a paused dispatch by answering its ask_user question.
+
+    Both remote calls below are wrapped in the same shape start_dispatch's
+    second except block uses. Without it this is C2 all over again at a
+    different call site: the record sits in an ACTIVE_STATUS ('running', or
+    'paused_needs_input' if events.send is what raised), active_dispatch()
+    keeps seeing it, and the one-dispatch lock is wedged forever.
+    """
     record = load_dispatch_record(dispatch_id)
     if record is None or record.status != "paused_needs_input":
         raise ValueError(f"dispatch {dispatch_id} is not waiting on a question")
-    client.beta.sessions.events.send(
-        session_id=record.session_id,
-        events=[{
-            "type": "user.custom_tool_result",
-            "custom_tool_use_id": record.pending_question_event_id,
-            "content": [{"type": "text", "text": answer}],
-        }],
-    )
-    record.status = "running"
-    record.pending_question = None
-    save_dispatch_record(record)
-    _handle_stream(client, record.session_id, Path(record.worktree_path), record)
+    try:
+        client.beta.sessions.events.send(
+            session_id=record.session_id,
+            events=[{
+                "type": "user.custom_tool_result",
+                "custom_tool_use_id": record.pending_question_event_id,
+                "content": [{"type": "text", "text": answer}],
+            }],
+        )
+        record.status = "running"
+        record.pending_question = None
+        # cancel_dispatch already clears both fields; the question has now been
+        # answered, so the event id it was waiting on is stale too.
+        record.pending_question_event_id = None
+        save_dispatch_record(record)
+        _handle_stream(client, record.session_id, Path(record.worktree_path), record)
+    except Exception as exc:
+        # delete_branch=False: this dispatch has been running for a while and
+        # very likely has real commits on its branch (Finding 1).
+        record.status = "failed"
+        _teardown_dispatch_worktree(
+            Path(record.worktree_path), Path(record.project), record.id, delete_branch=False
+        )
+        save_dispatch_record(record)
+        raise RuntimeError(f"dispatch {dispatch_id} failed while answering: {exc}") from exc
 
 
 def cancel_dispatch(dispatch_id: str) -> DispatchRecord:
@@ -916,7 +999,11 @@ def cancel_dispatch(dispatch_id: str) -> DispatchRecord:
         raise ValueError(f"no dispatch record for id {dispatch_id!r}")
     if record.status not in ACTIVE_STATUSES:
         raise ValueError(f"dispatch {dispatch_id} is not active (status={record.status!r})")
-    _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
+    # delete_branch=True: an explicit user cancel says the work is unwanted,
+    # so unlike the terminal-state paths there is nothing to preserve.
+    _teardown_dispatch_worktree(
+        Path(record.worktree_path), Path(record.project), record.id, delete_branch=True
+    )
     record.status = "cancelled"
     record.pending_question = None
     record.pending_question_event_id = None

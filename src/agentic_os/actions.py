@@ -323,7 +323,10 @@ def _dispatch_status(ctx: ActionContext, cmd: dict) -> str:
     record = _dispatch_module.active_dispatch()
     if record is None:
         return "No active dispatch."
-    status_line = f"dispatch on {record.project}: {record.status}"
+    # The id has to appear here: cancel_dispatch(dispatch_id) needs it, and
+    # this is the only thing that surfaces it back into the conversation once
+    # the original start_dispatch reply has scrolled out of context.
+    status_line = f"dispatch {record.id} on {record.project}: {record.status}"
     if record.pending_question:
         status_line += f" — waiting on you: {record.pending_question}"
     return status_line
