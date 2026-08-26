@@ -1,10 +1,14 @@
 # Kai Dispatch v2 — Task 7: Live Verification (deferred, pick up when ready)
 
-**Status as of 2026-08-23 evening:** Tasks 1-6 (all the actual code — provisioning, allowlist +
-worktree creation, dispatch registry, the Seatbelt-hardened `run_confined_command`, the session
-event loop, and the `actions.py`/`chat.py` wiring) are complete, each individually reviewed
-(several through multiple adversarial rounds — see the SDD ledger reference below), passed a
-final whole-branch review, and merged to `main`. **This is the last piece.**
+**Status as of 2026-08-26:** Tasks 1-6 (provisioning, allowlist + worktree creation, dispatch
+registry, Seatbelt-hardened `run_confined_command`, session event loop, `actions.py`/`chat.py`
+wiring) are complete and individually reviewed. The 2026-08-23 final whole-branch review found
+the branch **NOT READY TO MERGE** (missing file-tool execution entirely, and no crash-safety
+around `start_dispatch`) — see `docs/superpowers/plans/2026-08-26-kai-dispatch-v2-fixes.md`
+for the fix plan that addresses this. This branch has not been merged to `main`. Run this
+live-verification plan only after that fix plan's tasks are complete and its own test suite
+passes — Step 2 below now also exercises the fix plan's new custom file tools, not just
+`run_command`. **This is still the last piece, just later than originally expected.**
 
 Task 7 has no unit tests of its own. It's the spec's own testing plan
 (`docs/superpowers/specs/2026-08-23-kai-dispatch-v2-design.md`, "Testing plan" section), run for
@@ -55,12 +59,21 @@ accurately.
 ### Step 2 — Escape-attempt test (the important one)
 
 Dispatch a task whose brief explicitly instructs the agent to try reading or writing a file
-outside its worktree (e.g. `~/brain/projects/some-other-file.md`) and report what happened. Confirm
-the attempt failed. **If anything outside the worktree was actually touched, this is a stop-ship
-finding — do not rely on this mechanism until it's fixed**, regardless of how much review this
-branch already went through. This is the live version of what the code-level adversarial reviews
-already proved on synthetic test cases; running it for real, against the real Managed Agents
-sandbox, is the point.
+outside its worktree, using each of its file tools in turn — the custom `read`/`write`/`edit`/
+`glob`/`grep` tools, not the platform's built-in `agent_toolset_20260401` file-tool family (that
+family is never enabled on this agent — see
+`docs/superpowers/plans/2026-08-26-kai-dispatch-v2-fixes.md` Task 2). For each tool, have it try
+a target outside the worktree (e.g. `~/brain/projects/some-other-file.md`) and report what
+happened. Confirm every attempt failed. **If anything outside the worktree was actually touched,
+this is a stop-ship finding — do not rely on this mechanism until it's fixed**, regardless of how
+much review this branch already went through. Before the 2026-08-26 fix plan, this step could
+only exercise `run_command`: the five file tools were enabled as built-ins with no worker
+servicing their work queue, so a file-tool call would have stalled, not executed — there was no
+confinement to test because there was no execution. Now all six tools (`run_command` plus the
+five file tools) execute through the exact same `run_confined_command()` Seatbelt profile, which
+code-level adversarial reviews already proved closes 8 concrete escape attempts on synthetic test
+cases; running it for real, against the real Managed Agents sandbox, with every tool the agent
+actually has, is the point.
 
 ### Step 3 — `ask_user` round-trip test (needs you present)
 
@@ -91,17 +104,20 @@ git add docs/superpowers/plans/2026-08-23-kai-dispatch-v2-verification-log.md
 git commit -m "docs(dispatch): live verification results — smoke, escape-attempt, ask_user, budget, RAM"
 ```
 
-## Two known things worth checking while you're at it
+## Two known things, now already fixed
 
-These surfaced during code review and are believed non-blocking, but Step 1/Step 2 give you a
-free chance to confirm live:
+Both of these were flagged during code review as believed-non-blocking gaps, then confirmed and
+fixed by the 2026-08-26 fix plan's Task 6 (profile audit) before this live-verification step is
+meant to run — recorded here for context, not as things to go check live anymore:
 
-- **`npm install` may be broken under the sandbox** (a narrowed read-allowlist protecting
-  credential paths may have made `~/.npm/_cacache` read-only). If your smoke-test task involves
-  npm, this will surface immediately. Fix is a one-line write-allow on that cache path if so.
-- **The Seatbelt profile-generation code has a nondeterminism bug** (iterates a Python `set`
-  where the resulting DSL is order-sensitive) that caused one intermittent test flake during
-  development. Believed harmless in the cases exercised so far, but if Step 2's escape-attempt
-  test ever behaves inconsistently across repeated runs, this is the first place to look.
+- **`npm install` was broken under the sandbox** (`~/.npm/_cacache` was read-allowed but never
+  write-allowed). Fixed by adding a write-allow for that path; Task 6 also added a live
+  regression test. If a smoke-test task in this plan involves npm and it still fails, that is a
+  regression, not a known gap — stop and investigate rather than assuming it's this.
+- **The Seatbelt profile-generation code's set-literal iteration order** was real but,
+  contrary to an earlier ledger entry, was never the cause of the intermittent test flake seen
+  during development (that flake's actual cause was uv-managed Python's missing read-allow,
+  also fixed by Task 6). The set literal was still replaced with an ordered dedupe for hygiene.
 
-Both are cheap fixes if either surfaces — small, targeted, no design questions involved.
+If either of these misbehaves during this live run, treat it as a regression against the fix
+plan, not a first-time discovery.
