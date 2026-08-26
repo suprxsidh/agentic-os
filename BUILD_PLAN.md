@@ -233,3 +233,89 @@ Also documented (not fixed, not fixable in this repo — see Hard constraints): 
 **2026-07-07 evening sub-session (housekeeping + B2 brainstorm start).** User reported the live empty-reply symptom again (`?blue ocean plan 2 is written`); root-caused via direct-adapter repro (see Hard constraints, gateway point 1) rather than guessing a prompt fix — confirmed the hijack extends past recall questions, confirmed the fact never reached `~/brain`, and manually saved it (`~/brain/memories/chat_facts.md`, brain commit `774c354`). User declined the code-side rescue fix for now. No other code bugs this sub-session — the rest was the planned `distill.py` breadcrumb feature (TDD, all green) and doc corrections, both described in Build order item 11.
 
 **Uncommitted at handoff (2026-07-07 evening):** `git status` shows `CLAUDE.md`, `future_plans.md`, `src/agentic_os/distill.py`, `src/agentic_os/ui/app.py`, `src/agentic_os/ui/panel.py`, `tests/test_distill.py` all modified, nothing staged/committed. `ui/app.py`'s diff (menu-bar title spacing, 10→3 spaces) predates this sub-session and is unrelated to it — untouched, just still sitting there uncommitted. 210/210 tests passing as of this handoff. User has not asked for a commit yet.
+
+## 2026-08-23 — Dispatch v2: Tasks 1-6 complete, final whole-branch review in flight, Task 7 deferred
+
+**What/why:** Kai can propose (user always approves) an autonomous coding session via
+Anthropic's Managed Agents API (self-hosted sandbox), supervised by a new `dispatch.py`.
+Design: `docs/superpowers/specs/2026-08-23-kai-dispatch-v2-design.md` (includes a "Known
+limitations" section — read it, two residual risks were explicitly presented to and accepted
+by the user, don't re-litigate them). Plan: `docs/superpowers/plans/2026-08-23-kai-dispatch-v2.md`.
+
+**Where this actually stands (superseding every earlier note in this section — those described
+a since-resolved earlier handoff mid-Task-1 and are stale):** All 6 code tasks are implemented,
+individually reviewed, and committed on branch `kai-dispatch-v2` (worktree:
+`~/agentic-os/.claude/worktrees/kai-dispatch-v2`, based on `main` at `f3d9fba`, HEAD at
+`ee41258` as of this note). Full history — every task, every fix round, every ruling — is in
+`.superpowers/sdd/2026-08-23-kai-dispatch-v2/progress.md` inside that worktree (git-ignored
+scratch; may be deleted once the branch is finished per the SDD skill's own cleanup step, so
+this note plus `git log` are the durable record if that's gone).
+
+**Task 4 (`run_confined_command`, the security boundary replacing the disabled `bash` tool)
+was the hard part and deserves its own note if you're auditing this later:** its first regex-based
+approach had 5 real bypasses, found before any live use. The user ruled to rebuild it on macOS
+`sandbox-exec` (Seatbelt) instead. An adversarial review of THAT then found 2 more live-demonstrated
+Critical bugs (a rule-ordering bug that broke real `git commit` inside linked worktrees, and a
+profile-poisoning bug letting a dispatch hijack read/write access to *any* git repo on disk,
+demonstrated end-to-end against a denylisted path). Both fixed and independently re-verified live
+across two full review rounds — not just re-read, actually re-attacked with real `sandbox-exec`
+experiments. Don't trust a future "looks done" on this function without equivalent scrutiny.
+
+**The final whole-branch review (Opus, over `f3d9fba..d403f5b`) came back: NOT READY TO MERGE.**
+Full findings in the ledger. Two things you need to know before doing anything else with this
+branch:
+
+1. **C1 — a whole spec-mandated component was never built, by any of the 7 tasks.** The design
+   spec's Architecture section says `dispatch.py` "spawns a local `EnvironmentWorker` subprocess,
+   workdir=<worktree path>" — this is what's supposed to actually execute the built-in file
+   tools (`read`/`write`/`edit`/`glob`/`grep`) with confinement, per
+   `shared/managed-agents-self-hosted-sandboxes.md`'s own worker model. The controller confirmed
+   this directly (grepped both the spec and the plan's own task text) — it's real, not a
+   reviewer misunderstanding. Practical effect: those 5 tools are enabled with `always_allow`
+   and have neither an executor nor a confinement boundary. `run_confined_command`'s Seatbelt
+   work (genuinely excellent, twice adversarially reviewed) covers exactly the 6th tool,
+   `run_command`. This needs real new implementation before Task 7 can mean anything — Task 7's
+   own Step 2 claims a guarantee ("via the read/write/edit tools' own allowed_roots confinement")
+   that doesn't exist yet.
+2. **C2 — `start_dispatch` has zero exception handling**, and the registry marks a dispatch
+   `"running"` before any of the risky work happens. Any failure (a stale worktree dir, a
+   subprocess timeout, a missing `sandbox-exec`, any API error) wedges the one-dispatch-at-a-time
+   lock permanently — no cancel verb, no startup reconciliation, recovery is hand-editing
+   `~/brain/kai/dispatches.json`.
+
+Plus 9 Important findings (registry corruption/atomicity, no teardown of dispatch worktrees, a
+read-allowlist gap that breaks `python3` under a uv-managed venv — THIS, not the previously-
+suspected Seatbelt profile nondeterminism, is what actually caused the intermittent test flake;
+that misattribution is corrected in the ledger — npm still broken, unbounded tool-output size,
+persisted agent config never invalidated, no re-check of the allowlist on the resume path, and
+more). Read the ledger's final-review entry for the complete list and the reviewer's suggested
+commit grouping (one fix for C1, one robustness pass for C2 + friends, one profile-audit pass for
+the PATH/npm gaps).
+
+**Do not merge this branch to `main` as-is.** The `run_confined_command` security work is genuinely
+strong and has earned real trust through two adversarial rounds — but the feature as a whole
+cannot complete a real dispatch yet, and shipping it would put an unenforced security claim (the
+SYSTEM_PROMPT tells the agent it's confined, which is only true for 1 of 6 tools) on `main`. This
+was flagged to the user before any merge happened, since it came in after they'd already said
+"merge everything" — new information should override a stale instruction, not get papered over.
+
+**Task 7 (live verification against the real API) is deliberately deferred, not forgotten.** It
+needs real spend, a real target project, and a human present for one step (answering a paused
+dispatch). Full plan + the one still-open decision (which project to target) is written up at
+`docs/superpowers/plans/2026-08-23-kai-dispatch-v2-task7-live-verification.md` (committed on the
+branch, so it merges with everything else) — read that file directly rather than re-deriving the
+steps here.
+
+**Two known, believed-non-blocking issues to watch for, especially once Task 7 actually runs
+live commands:** (1) `npm install` may be broken under the Seatbelt sandbox (a credential-protecting
+read-allowlist narrowing may have made `~/.npm/_cacache` read-only) — pre-existing since Task 4's
+first Seatbelt commit; two implementer reports falsely claimed it worked, so don't trust an
+unverified claim here again. (2) The Seatbelt profile-generation code iterates a Python `set`
+where the resulting rule order is security-relevant (confirmed causing at least one intermittent
+test flake) — cheap fix (dedupe via a list instead), not yet applied as of this note.
+
+**Separately, still open from earlier the same day (not part of Dispatch v2):** Ghost Town has
+Task 11 built and reviewed but needs the user's own live checkpoint (hold Tab, 2 loop
+boundaries) alongside Task 10's still-pending checkpoint — see `~/opencode-projects/Ghost
+Town`'s own `future_plans.md`. The Ollama→Anthropic backend swap for Ghost Town's case
+generator is a **still-open decision** the user hadn't re-confirmed as of this session.

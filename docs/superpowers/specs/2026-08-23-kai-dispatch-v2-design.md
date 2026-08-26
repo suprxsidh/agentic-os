@@ -161,3 +161,23 @@ default when not otherwise specified.
    confirm it pauses correctly and the registry reflects `paused_budget`.
 5. RAM measurement of `dispatch.py` + the worker subprocess's footprint during an active
    dispatch, per this project's existing RAM-gate discipline.
+
+## Known limitations (discovered during Task 4 implementation, 2026-08-23, accepted)
+
+- **Network egress is unrestricted.** `run_confined_command`'s Seatbelt profile confines the
+  filesystem (writes hard-scoped to the worktree; reads deny most of `$HOME` plus a
+  denylist) but allows all network access. A dispatch cannot exfiltrate content it can't
+  read, but anything it *can* legitimately read (worktree contents, allowed dev-tool paths)
+  could be sent to an arbitrary network endpoint. Accepted as a known gap, matching this
+  task's original filesystem-confinement scope — restricting egress to an allowlist of
+  known dev hosts is a real follow-up task if this ever becomes a live concern, not part
+  of this build.
+- **Git object/ref store is shared with the main repo, not isolated per dispatch.** A
+  dispatch worktree needs write access to the main repo's `.git` internals for ordinary
+  git commands (commit, branch) to function — there's no filesystem-path-based way to
+  scope that access to only the dispatch's own `dispatch-<id>` branch. A rogue or
+  compromised dispatch could theoretically rewrite refs/branches outside its own branch
+  (destructive metadata tampering) — not code execution, not file exfiltration outside the
+  established boundary. Accepted as a documented known limitation. A real fix (a fully
+  separate git clone per dispatch instead of a linked worktree) is a bigger architectural
+  change than this task's scope.
