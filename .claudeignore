@@ -1,0 +1,25 @@
+# Low-value / large / generated content excluded from Claude's context.
+# Mirrors this project's .gitignore, plus a few standard categories it
+# didn't need for git but that are worth keeping out of Claude's context.
+
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+dist/
+build/
+*.egg-info/
+.headroom/
+
+# Not in .gitignore but standard low-value categories
+node_modules/
+*.min.js
+*.min.css
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+uv.lock
+poetry.lock
+Cargo.lock
