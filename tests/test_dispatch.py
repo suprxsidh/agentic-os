@@ -23,6 +23,7 @@ class _FakeEnvironment:
 
 class _FakeAgents:
     def create(self, **kwargs):
+        self.created_kwargs = kwargs
         return _FakeAgent("agent_test123")
 
 
@@ -694,3 +695,57 @@ def test_grep_files_returns_message_when_no_matches(tmp_path):
     worktree.mkdir()
     (worktree / "f.py").write_text("nothing interesting\n")
     assert dispatch.grep_files("needle", worktree) == "no matches"
+
+
+def test_ensure_agent_and_environment_omits_builtin_file_toolset(tmp_path, monkeypatch):
+    """C1 fix: the platform's built-in file-tool family must never be enabled —
+    there is no EnvironmentWorker servicing its separate work queue, so an
+    enabled instance of it would be unclaimed, not merely unconfined."""
+    config_path = tmp_path / "kai" / "dispatch_config.json"
+    monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: config_path)
+    client = _FakeClient()
+    dispatch.ensure_agent_and_environment(client)
+    tool_types = {t["type"] for t in client.beta.agents.created_kwargs["tools"]}
+    assert tool_types == {"custom"}
+    assert "agent_toolset_20260401" not in tool_types
+
+
+def test_ensure_agent_and_environment_registers_five_file_tools(tmp_path, monkeypatch):
+    config_path = tmp_path / "kai" / "dispatch_config.json"
+    monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: config_path)
+    client = _FakeClient()
+    dispatch.ensure_agent_and_environment(client)
+    tool_names = {t["name"] for t in client.beta.agents.created_kwargs["tools"]}
+    assert tool_names == {"run_command", "ask_user", "read", "write", "edit", "glob", "grep"}
+
+
+def test_handle_stream_executes_read_tool_and_sends_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / "a.txt").write_text("file contents")
+
+    events = [
+        _FakeStreamEvent(
+            "agent.custom_tool_use", id="sevt_read1", name="read", input={"path": "a.txt"},
+        ),
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.DispatchRecord(
+        "d1", "proj", "task", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    result = dispatch._handle_stream(_FakeClient(), "sesn_1", worktree, record)
+
+    assert result.status == "done"
+    sent = fake_sessions.sent_events[0][0]
+    assert "file contents" in sent["content"][0]["text"]
+    assert "is_error" not in sent

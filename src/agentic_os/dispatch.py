@@ -21,7 +21,6 @@ import anthropic
 
 from . import config
 
-AGENT_TOOLSET_TYPE = "agent_toolset_20260401"
 SYSTEM_PROMPT = (
     "You are a coding agent dispatched by Kai to work autonomously on one "
     "task in one git worktree. You cannot see or affect anything outside "
@@ -55,16 +54,11 @@ def ensure_agent_and_environment(client: anthropic.Anthropic) -> tuple[str, str]
         system=SYSTEM_PROMPT,
         tools=[
             {
-                "type": AGENT_TOOLSET_TYPE,
-                "default_config": {"enabled": True, "permission_policy": {"type": "always_allow"}},
-                "configs": [{"name": "bash", "enabled": False}],
-            },
-            {
                 "type": "custom",
                 "name": "run_command",
                 "description": (
-                    "Run shell command. Confined to dispatch's worktree — "
-                    "attempting a path outside fails with error."
+                    "Run a shell command. Confined to the dispatch's worktree — "
+                    "attempting a path outside it fails with an error."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -74,10 +68,86 @@ def ensure_agent_and_environment(client: anthropic.Anthropic) -> tuple[str, str]
             },
             {
                 "type": "custom",
+                "name": "read",
+                "description": (
+                    "Read a file's contents. Confined to the dispatch's worktree — "
+                    "attempting a path outside it fails with an error."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                },
+            },
+            {
+                "type": "custom",
+                "name": "write",
+                "description": (
+                    "Write content to a file, creating parent directories as "
+                    "needed. Confined to the dispatch's worktree."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"},
+                    },
+                    "required": ["path", "content"],
+                },
+            },
+            {
+                "type": "custom",
+                "name": "edit",
+                "description": (
+                    "Replace exactly one occurrence of old_string with new_string "
+                    "in a file. Fails if old_string is missing or not unique. "
+                    "Confined to the dispatch's worktree."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "old_string": {"type": "string"},
+                        "new_string": {"type": "string"},
+                    },
+                    "required": ["path", "old_string", "new_string"],
+                },
+            },
+            {
+                "type": "custom",
+                "name": "glob",
+                "description": (
+                    "List files whose name matches pattern (e.g. '*.py'), "
+                    "searched recursively from the worktree root."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"pattern": {"type": "string"}},
+                    "required": ["pattern"],
+                },
+            },
+            {
+                "type": "custom",
+                "name": "grep",
+                "description": (
+                    "Search for a text pattern inside files under path "
+                    "(default: the whole worktree)."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": {"type": "string"},
+                        "path": {"type": "string"},
+                    },
+                    "required": ["pattern"],
+                },
+            },
+            {
+                "type": "custom",
                 "name": "ask_user",
                 "description": (
-                    "Ask human a question if you hit a genuine decision you "
-                    "should not guess at. Pauses session until answered."
+                    "Ask the human a question if you hit a genuine decision you "
+                    "should not guess at. Pauses the session until answered."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -608,6 +678,30 @@ def grep_files(pattern: str, worktree_path: Path, path: str | None = None) -> st
     return output or "no matches"
 
 
+_CONFINED_TOOL_NAMES = {"run_command", "read", "write", "edit", "glob", "grep"}
+
+
+def _run_confined_tool(name: str, tool_input: dict, worktree_path: Path) -> str:
+    """Dispatch one confined custom-tool call to its implementation. Every
+    name here executes through run_confined_command()'s Seatbelt profile —
+    there is no other confinement mechanism and no built-in file toolset."""
+    if name == "run_command":
+        return run_confined_command(tool_input["command"], worktree_path)
+    if name == "read":
+        return read_file(tool_input["path"], worktree_path)
+    if name == "write":
+        return write_file(tool_input["path"], tool_input["content"], worktree_path)
+    if name == "edit":
+        return edit_file(
+            tool_input["path"], tool_input["old_string"], tool_input["new_string"], worktree_path
+        )
+    if name == "glob":
+        return glob_files(tool_input["pattern"], worktree_path)
+    if name == "grep":
+        return grep_files(tool_input["pattern"], worktree_path, tool_input.get("path"))
+    raise AssertionError(f"unreachable: unhandled confined tool {name!r}")
+
+
 def _handle_stream(client, session_id: str, worktree_path: Path, record: DispatchRecord) -> DispatchRecord:
     with client.beta.sessions.events.stream(session_id=session_id) as stream:
         for event in stream:
@@ -617,9 +711,9 @@ def _handle_stream(client, session_id: str, worktree_path: Path, record: Dispatc
                 record.pending_question_event_id = event.id
                 save_dispatch_record(record)
                 return record
-            if event.type == "agent.custom_tool_use" and event.name == "run_command":
+            if event.type == "agent.custom_tool_use" and event.name in _CONFINED_TOOL_NAMES:
                 try:
-                    output = run_confined_command(event.input["command"], worktree_path)
+                    output = _run_confined_tool(event.name, event.input, worktree_path)
                     is_error = False
                 except PermissionError as exc:
                     output = str(exc)
