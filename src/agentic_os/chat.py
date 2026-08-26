@@ -114,6 +114,13 @@ Executes immediately.
 project update his own CLAUDE.md already mandates by hand ("current state, blocked on, \
 next steps"), as one call. Use when the user says something like "log that", "update the \
 project file", or wraps up work on a named project. Executes immediately.
+- {{"action": "propose_dispatch", "project": "...", "task": "..."}} — propose an autonomous \
+coding session on a project — requires user confirmation before it starts.
+- {{"action": "answer_dispatch", "dispatch_id": "...", "answer": "..."}} — answer a paused \
+dispatch's pending question so it can resume.
+- {{"action": "dispatch_status"}} — report on the currently active dispatch, if any.
+- {{"action": "cancel_dispatch", "dispatch_id": "..."}} — cancels the currently active \
+dispatch and tears down its worktree/branch. Executes immediately; there is no undo.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.
@@ -254,7 +261,7 @@ def handle_chat_message(
         commands = json.loads(match.group(1))
         for cmd in commands:
             actions_taken.append(_dispatch(ctx, cmd, pending))
-    except (KeyError, ValueError, TypeError, IndexError, json.JSONDecodeError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError, json.JSONDecodeError) as exc:
         # malformed JSON / non-list payload — same catch-all as Phase 4
         get_logger().warning("chat action batch malformed: %s", exc)
         actions_taken.append(f"error executing action: {exc}")
@@ -284,7 +291,7 @@ def _dispatch(ctx: ActionContext, cmd: dict, pending: list[PendingAction]) -> st
     except CalendarWriteDenied:
         log.warning("action denied (calendar access): %s", action)
         return _ACCESS_MSG
-    except (KeyError, ValueError, TypeError, IndexError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError) as exc:
         log.warning("action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
 
@@ -303,7 +310,7 @@ def execute_pending(
     except CalendarWriteDenied:
         log.warning("confirmed action denied (calendar access): %s", action)
         return _ACCESS_MSG
-    except (KeyError, ValueError, TypeError, IndexError) as exc:
+    except (KeyError, ValueError, TypeError, IndexError, RuntimeError) as exc:
         log.warning("confirmed action failed: %s — %s", action, exc)
         return f"error executing action: {exc}"
     log.info("confirmed action executed: %s — %s", action, result)
