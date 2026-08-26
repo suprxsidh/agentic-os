@@ -224,7 +224,13 @@ def _load_all_records() -> dict[str, dict]:
     path = _dispatches_registry_path()
     if not path.exists():
         return {}
-    return json.loads(path.read_text())
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"dispatch registry at {path} is corrupt JSON ({exc}); manual repair is "
+            "required before starting, resuming, or cancelling any dispatch"
+        ) from exc
 
 
 def save_dispatch_record(record: DispatchRecord) -> None:
@@ -232,7 +238,9 @@ def save_dispatch_record(record: DispatchRecord) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     all_records = _load_all_records()
     all_records[record.id] = asdict(record)
-    path.write_text(json.dumps(all_records, indent=2))
+    tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}")
+    tmp_path.write_text(json.dumps(all_records, indent=2))
+    os.replace(tmp_path, path)
 
 
 def load_dispatch_record(dispatch_id: str) -> DispatchRecord | None:

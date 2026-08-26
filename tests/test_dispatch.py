@@ -544,7 +544,8 @@ def test_start_dispatch_marks_done_on_end_turn(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
     monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: tmp_path / "wt")
     monkeypatch.setattr(dispatch, "run_confined_command", lambda cmd, wt: "ok")
-    monkeypatch.setattr(uuid, "uuid4", lambda: "fixedid")
+    mock_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setattr(uuid, "uuid4", lambda: mock_uuid)
 
     events = [
         _FakeStreamEvent("agent.message", content=[]),
@@ -1025,3 +1026,25 @@ def test_handle_stream_executes_grep_tool_and_sends_result(tmp_path, monkeypatch
     sent = fake_sessions.sent_events[0][0]
     assert "f.py" in sent["content"][0]["text"]
     assert "is_error" not in sent
+
+
+def test_active_dispatch_raises_clear_error_on_corrupt_registry(tmp_path, monkeypatch):
+    registry_path = tmp_path / "dispatches.json"
+    registry_path.write_text("{not valid json")
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: registry_path)
+
+    with pytest.raises(RuntimeError, match="corrupt JSON"):
+        dispatch.active_dispatch()
+
+
+def test_save_dispatch_record_writes_atomically_no_tmp_file_left_behind(tmp_path, monkeypatch):
+    registry_path = tmp_path / "dispatches.json"
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: registry_path)
+    record = dispatch.DispatchRecord(
+        "d1", "FinTrack", "x", "s1", "/tmp/d1", "running", "2026-08-23T00:00:00", None, None
+    )
+    dispatch.save_dispatch_record(record)
+
+    leftover = [p for p in tmp_path.iterdir() if p.name != "dispatches.json"]
+    assert leftover == []
+    assert dispatch.load_dispatch_record("d1") == record
