@@ -210,7 +210,7 @@ class DispatchRecord:
     task_description: str
     session_id: str
     worktree_path: str
-    status: str  # proposed | running | paused_needs_input | paused_budget | done | failed
+    status: str  # proposed | running | paused_needs_input | paused_budget | done | failed | cancelled
     started_at: str
     pending_question: str | None
     pending_question_event_id: str | None
@@ -733,6 +733,36 @@ def _run_confined_tool(name: str, tool_input: dict, worktree_path: Path) -> str:
     raise AssertionError(f"unreachable: unhandled confined tool {name!r}")
 
 
+def _teardown_dispatch_worktree(worktree_path: Path, project_path: Path, dispatch_id: str) -> None:
+    """Best-effort cleanup of a finished dispatch's worktree, branch, and (as
+    part of the worktree's own private git-dir, which `git worktree remove`
+    deletes as a unit) the kai-sandbox-tmp scratch dir run_confined_command
+    planted inside it. Never raises — a teardown failure must not mask the
+    dispatch's real status or crash the caller.
+
+    Takes the worktree path, project path, and dispatch id directly (rather
+    than a DispatchRecord) so it can also be called from start_dispatch's
+    first try block, before any DispatchRecord has been written — e.g. when
+    create_dispatch_worktree succeeds but the immediately-following
+    sessions.create call then fails, which would otherwise leave an orphaned
+    worktree/branch on disk with no record anywhere to find it later."""
+    branch = f"dispatch-{dispatch_id}"
+    try:
+        subprocess.run(
+            ["git", "-C", str(project_path), "worktree", "remove", "--force", str(worktree_path)],
+            check=True, capture_output=True, text=True,
+        )
+    except (subprocess.CalledProcessError, OSError):
+        pass
+    try:
+        subprocess.run(
+            ["git", "-C", str(project_path), "branch", "-D", branch],
+            check=True, capture_output=True, text=True,
+        )
+    except (subprocess.CalledProcessError, OSError):
+        pass
+
+
 def _handle_stream(client, session_id: str, worktree_path: Path, record: DispatchRecord) -> DispatchRecord:
     with client.beta.sessions.events.stream(session_id=session_id) as stream:
         for event in stream:
@@ -768,9 +798,14 @@ def _handle_stream(client, session_id: str, worktree_path: Path, record: Dispatc
                     record.status = "paused_budget"
                 else:
                     record.status = "failed"
+                if record.status in ("done", "failed"):
+                    _teardown_dispatch_worktree(
+                        Path(record.worktree_path), Path(record.project), record.id
+                    )
                 save_dispatch_record(record)
                 return record
     record.status = "failed"
+    _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
     save_dispatch_record(record)
     return record
 
@@ -780,6 +815,7 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
         raise RuntimeError("a dispatch is already active — only one at a time")
 
     dispatch_id = str(uuid.uuid4())[:8]
+    worktree_path = None
     try:
         agent_id, environment_id = ensure_agent_and_environment(client)
         worktree_path = create_dispatch_worktree(project_path, dispatch_id)
@@ -794,6 +830,14 @@ def start_dispatch(client, project_path: Path, task_description: str) -> Dispatc
         # git-worktree-add failures, the missing-sandbox-exec fail-closed
         # RuntimeError, and any Anthropic API error uniformly, since the
         # caller only needs one guarantee here: never a wedged lock.
+        #
+        # But if create_dispatch_worktree already succeeded before this
+        # failure (e.g. the immediately-following sessions.create call
+        # raised), a real worktree/branch was left on disk with no
+        # DispatchRecord ever written to find it later — tear it down
+        # best-effort here, before re-raising.
+        if worktree_path is not None:
+            _teardown_dispatch_worktree(worktree_path, project_path, dispatch_id)
         raise RuntimeError(f"failed to start dispatch: {exc}") from exc
 
     record = DispatchRecord(
@@ -834,3 +878,22 @@ def answer_dispatch(client, dispatch_id: str, answer: str) -> None:
     record.pending_question = None
     save_dispatch_record(record)
     _handle_stream(client, record.session_id, Path(record.worktree_path), record)
+
+
+def cancel_dispatch(dispatch_id: str) -> DispatchRecord:
+    """Cancel the given dispatch: tear down its worktree/branch and mark it
+    'cancelled', freeing the one-dispatch lock ('cancelled' is not in
+    ACTIVE_STATUSES). Does not contact the Anthropic API — the session is
+    simply abandoned; nothing else in this module polls it once the record
+    leaves ACTIVE_STATUSES."""
+    record = load_dispatch_record(dispatch_id)
+    if record is None:
+        raise ValueError(f"no dispatch record for id {dispatch_id!r}")
+    if record.status not in ACTIVE_STATUSES:
+        raise ValueError(f"dispatch {dispatch_id} is not active (status={record.status!r})")
+    _teardown_dispatch_worktree(Path(record.worktree_path), Path(record.project), record.id)
+    record.status = "cancelled"
+    record.pending_question = None
+    record.pending_question_event_id = None
+    save_dispatch_record(record)
+    return record

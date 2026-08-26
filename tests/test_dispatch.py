@@ -1137,3 +1137,135 @@ def test_start_dispatch_reports_missing_sandbox_as_tool_error_not_crash(tmp_path
     sent = fake_sessions.sent_events[1][0]
     assert sent["is_error"] is True
     assert "sandbox-exec not available" in sent["content"][0]["text"]
+
+
+# ---- I7: worktree/branch teardown on terminal state, cancel_dispatch ----
+
+
+def _dispatch_shaped_worktree(tmp_path, dispatch_id):
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for key, value in (("user.email", "t@t.t"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
+    (repo / "a.txt").write_text("a")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c1"], check=True)
+    worktree = repo / ".claude" / "worktrees" / f"dispatch-{dispatch_id}"
+    branch = f"dispatch-{dispatch_id}"
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", str(worktree), "-b", branch], check=True
+    )
+    return repo, worktree
+
+
+def test_cancel_dispatch_tears_down_worktree_and_branch(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, "abc123")
+    record = dispatch.DispatchRecord(
+        "abc123", str(repo), "fix it", "sesn_1", str(worktree), "running",
+        "2026-08-23T00:00:00", None, None,
+    )
+    dispatch.save_dispatch_record(record)
+
+    result = dispatch.cancel_dispatch("abc123")
+
+    assert result.status == "cancelled"
+    assert not worktree.exists()
+    branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", "dispatch-abc123"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert "dispatch-abc123" not in branches
+    assert dispatch.active_dispatch() is None
+
+
+def test_cancel_dispatch_rejects_unknown_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    with pytest.raises(ValueError, match="no dispatch record"):
+        dispatch.cancel_dispatch("nope")
+
+
+def test_cancel_dispatch_rejects_non_active_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    record = dispatch.DispatchRecord(
+        "d1", "FinTrack", "x", "s1", "/tmp/d1", "done", "2026-08-23T00:00:00", None, None
+    )
+    dispatch.save_dispatch_record(record)
+    with pytest.raises(ValueError, match="not active"):
+        dispatch.cancel_dispatch("d1")
+
+
+def test_start_dispatch_marks_done_tears_down_worktree_and_branch(tmp_path, monkeypatch):
+    """_handle_stream's 'done' path must also tear down the worktree/branch,
+    not just mark the record — otherwise the worktree lingers forever since
+    nothing else in the module polls a terminal-status record."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "_dispatch_config_path", lambda: tmp_path / "dispatch_config.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, "12345678")
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: worktree)
+    mock_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setattr(uuid, "uuid4", lambda: mock_uuid)
+
+    events = [
+        _FakeStreamEvent("session.status_idle", stop_reason=_FakeStreamEvent("end_turn")),
+    ]
+    fake_sessions = _FakeSessionsForStart(events)
+
+    class _FakeBeta:
+        sessions = fake_sessions
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    record = dispatch.start_dispatch(_FakeClient(), repo, "fix the thing")
+
+    assert record.status == "done"
+    assert not worktree.exists()
+    branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", "dispatch-12345678"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert "dispatch-12345678" not in branches
+
+
+# ---- Additional requirement: worktree orphaned by a first-block failure
+# after create_dispatch_worktree already succeeded must be torn down ----
+
+
+def test_start_dispatch_tears_down_orphaned_worktree_when_session_create_fails(tmp_path, monkeypatch):
+    """If create_dispatch_worktree succeeds but the immediately-following
+    client.beta.sessions.create call then raises, no DispatchRecord is ever
+    written (the one-dispatch lock is correctly never taken) — but the
+    worktree/branch created moments earlier must not be left orphaned on
+    disk with nothing left to find and clean it up."""
+    monkeypatch.setattr(dispatch, "_dispatches_registry_path", lambda: tmp_path / "dispatches.json")
+    monkeypatch.setattr(dispatch, "ensure_agent_and_environment", lambda client: ("agent_x", "env_x"))
+
+    mock_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setattr(uuid, "uuid4", lambda: mock_uuid)
+    repo, worktree = _dispatch_shaped_worktree(tmp_path, "12345678")
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", lambda project_path, dispatch_id: worktree)
+
+    class _ExplodingSessions:
+        def create(self, **kwargs):
+            raise RuntimeError("API unavailable")
+
+    class _FakeBeta:
+        sessions = _ExplodingSessions()
+
+    class _FakeClient:
+        beta = _FakeBeta()
+
+    with pytest.raises(RuntimeError, match="failed to start dispatch"):
+        dispatch.start_dispatch(_FakeClient(), repo, "do the thing")
+
+    assert not worktree.exists()
+    branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", "dispatch-12345678"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert "dispatch-12345678" not in branches
+    assert dispatch.active_dispatch() is None
+    assert not (tmp_path / "dispatches.json").exists()

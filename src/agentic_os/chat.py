@@ -119,6 +119,8 @@ coding session on a project — requires user confirmation before it starts.
 - {{"action": "answer_dispatch", "dispatch_id": "...", "answer": "..."}} — answer a paused \
 dispatch's pending question so it can resume.
 - {{"action": "dispatch_status"}} — report on the currently active dispatch, if any.
+- {{"action": "cancel_dispatch", "dispatch_id": "..."}} — cancels the currently active \
+dispatch and tears down its worktree/branch. Executes immediately; there is no undo.
 - {{"action": "create_event", "title": "...", "start": "YYYY-MM-DD HH:MM", \
 "end": "YYYY-MM-DD HH:MM", "calendar": "calendar name"}} — creates immediately; omit "end" \
 for a 1-hour event; omit "calendar" unless the user names one.

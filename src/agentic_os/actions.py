@@ -329,6 +329,11 @@ def _dispatch_status(ctx: ActionContext, cmd: dict) -> str:
     return status_line
 
 
+def _cancel_dispatch_action(ctx: ActionContext, cmd: dict) -> str:
+    record = _dispatch_module.cancel_dispatch(cmd["dispatch_id"])
+    return f"cancelled dispatch {record.id}"
+
+
 ACTIONS: dict[str, ActionSpec] = {
     "add_task": ActionSpec("immediate", _add_task),
     "complete_task": ActionSpec("immediate", _complete_task),
@@ -358,6 +363,7 @@ ACTIONS: dict[str, ActionSpec] = {
     "propose_dispatch": ActionSpec("confirm", _start_dispatch_action, propose=_propose_dispatch),
     "answer_dispatch": ActionSpec("immediate", _answer_dispatch),
     "dispatch_status": ActionSpec("immediate", _dispatch_status),
+    "cancel_dispatch": ActionSpec("immediate", _cancel_dispatch_action),
 }
 
 

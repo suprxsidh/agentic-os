@@ -535,6 +535,26 @@ def test_dispatch_status_reports_nothing_active(env, monkeypatch):
     assert "no active dispatch" in result.lower()
 
 
+def test_cancel_dispatch_registered_as_immediate():
+    assert ACTIONS["cancel_dispatch"].execute == "immediate"
+
+
+def test_cancel_dispatch_action_calls_dispatch_module(env, monkeypatch):
+    from agentic_os import dispatch
+
+    record = dispatch.DispatchRecord(
+        "d1", "FinTrack", "fix it", "sesn_1", "/tmp/wt", "cancelled",
+        "2026-08-23T00:00:00", None, None,
+    )
+    calls = []
+    monkeypatch.setattr(
+        dispatch, "cancel_dispatch", lambda dispatch_id: calls.append(dispatch_id) or record
+    )
+    result = run_action(_ctx(env), {"action": "cancel_dispatch", "dispatch_id": "d1"})
+    assert calls == ["d1"]
+    assert "cancelled dispatch d1" in result
+
+
 def test_start_dispatch_resolves_project_name_via_read_project_path(env, monkeypatch):
     """Verify _start_dispatch_action uses read_project_path (not Path.expanduser)
     to resolve project names, matching the pattern used by _resume_project."""
