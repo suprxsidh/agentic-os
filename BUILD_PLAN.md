@@ -323,3 +323,14 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 ## 2026-10-14 Kai round 1
 - Distill dedupes repeats (9fbfec5). Loops expire via `until=` (e1fe0a5). 9 dormant loops muted. Work-key-death loop removed (key is alive).
 - Pushed to private suprxsidh/agentic-os (HEAD e1fe0a5). Open: `test_run_confined_command_still_allows_normal_dev_tools` fails (was failing before this work).
+
+## 2026-10-14 Kai round 5: office morning routine (branch `kai-routines-morning`, not merged, not pushed)
+- Code: `office.py` (fingerprint), `routines.py` (gating, run, switches), `ui/countdown.py` (panel), `RoutineScheduler` in `ui/scheduler.py` (60 s tick + wake). Tests: `tests/test_routines.py`.
+- Dry-run is the default. Live needs `KAI_ROUTINES_DRYRUN=0` or `--live`. Off switch: `agentic routines off` (file `~/.kai/routines-off`); `on` reverses it.
+- Office list: `~/brain/kai/office-macs.txt`. Empty until Suprasidh runs `agentic routines learn-office --confirm`.
+- Journal: one line per run, cancel, failure, and one per day for "already ran" skip. Not-office and weekend skips are silent.
+- Cancel (live) blocks the rest of the day. Dry-run never sets ran or cancelled.
+- Known quirk: on this Mac, `arp` spawned from Python returns nothing, even from a shell script child. So `office.py` also reads the router's DHCP option 224 serial (`ipconfig getsummary`). Whether agentd sees `arp` is not yet checked.
+- Live piece: `~/Eagle Eye Networks/videosearch/.vscode/tasks.json` (new, no prior file). Acts only if `~/.kai/morning-go` holds today's date. Needs one "allow automatic tasks" click in Antigravity.
+- Not verified: Cancel button click, a real agentd run, the Antigravity launch, `/good-morning` as first prompt via the work key (only `/cost` was tried, no key).
+- Next: restart agentd after merge; run two clean dry-runs; then set live.
