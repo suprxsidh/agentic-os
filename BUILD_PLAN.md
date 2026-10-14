@@ -319,3 +319,7 @@ Task 11 built and reviewed but needs the user's own live checkpoint (hold Tab, 2
 boundaries) alongside Task 10's still-pending checkpoint — see `~/opencode-projects/Ghost
 Town`'s own `future_plans.md`. The Ollama→Anthropic backend swap for Ghost Town's case
 generator is a **still-open decision** the user hadn't re-confirmed as of this session.
+
+## 2026-10-14 Kai round 1
+- Distill dedupes repeats (9fbfec5). Loops expire via `until=` (e1fe0a5). 9 dormant loops muted. Work-key-death loop removed (key is alive).
+- Pushed to private suprxsidh/agentic-os (HEAD e1fe0a5). Open: `test_run_confined_command_still_allows_normal_dev_tools` fails (was failing before this work).
