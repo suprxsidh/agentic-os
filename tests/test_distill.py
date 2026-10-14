@@ -241,3 +241,36 @@ def test_distill_sends_transcript_as_single_user_message(tmp_path):
     assert "TRANSCRIPT" in messages[0].content
     assert "Suprasidh:" in messages[0].content
     assert "Kai:" in messages[0].content
+
+
+# --- repeat suppression + proof a new entry is written ---------------------
+
+def test_new_day_writes_new_journal_entry_end_to_end(tmp_path):
+    day = date(2026, 10, 14)
+    chain = _FakeChain("- he chose to keep the work key as primary")
+    distill_conversation(chain, tmp_path, EXCHANGE, day, tmp_path / "state")
+    text = (tmp_path / "kai/journal/2026-10-14.md").read_text()
+    assert text.startswith("# 2026-10-14 (Wednesday)\n")
+    assert "- he chose to keep the work key as primary" in text
+    assert _read_status(tmp_path / "state")["outcome"] == "written"
+
+
+def test_reworded_repeat_of_logged_fact_is_not_appended(tmp_path):
+    first = "- He completed the Nothing Headphone spatial audio PoC follow-up and decided not to continue it."
+    reword = "- He completed follow-up on Nothing Headphone spatial audio PoC and decided not to continue it."
+    distill_conversation(_FakeChain(first), tmp_path, EXCHANGE, TODAY, tmp_path / "s")
+    chain = _FakeChain(reword + "\n- he booked a dentist visit for Friday")
+    distill_conversation(chain, tmp_path, EXCHANGE, TODAY, tmp_path / "s")
+    text = (tmp_path / JOURNAL).read_text()
+    assert text.count("Nothing Headphone") == 1
+    assert "dentist visit" in text
+    assert "ALREADY LOGGED TODAY" in chain.calls[0][1][0].content
+
+
+def test_all_repeats_write_nothing_and_record_skipped(tmp_path):
+    line = "- he moved standup to 14:00"
+    distill_conversation(_FakeChain(line), tmp_path, EXCHANGE, TODAY, tmp_path / "s")
+    before = (tmp_path / JOURNAL).read_text()
+    distill_conversation(_FakeChain(line), tmp_path, EXCHANGE, TODAY, tmp_path / "s")
+    assert (tmp_path / JOURNAL).read_text() == before
+    assert _read_status(tmp_path / "s")["outcome"] == "skipped"

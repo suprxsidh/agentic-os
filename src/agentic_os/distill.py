@@ -14,6 +14,7 @@ entirely and is worth investigating."""
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -29,8 +30,39 @@ _SYSTEM = (
     "tense, refer to him as 'he'. Output only the bullet lines, each "
     "starting with '- '. If the exchange is trivial (e.g. a greeting or a "
     f"bare acknowledgement) and there is nothing substantive to log, output "
-    f"exactly this line and nothing else: {_SKIP_SENTINEL}"
+    f"exactly this line and nothing else: {_SKIP_SENTINEL}\n"
+    "If the transcript is followed by an ALREADY LOGGED section, never repeat "
+    "or reword those facts; log only what is new, or output the line above "
+    "when nothing is new."
 )
+
+# The panel re-distills the whole (resumed) conversation on every hide, so the
+# same facts arrive again and again, reworded. 08-27 got 4 copies of 2 facts.
+_SIMILAR = 0.6
+_WORD = re.compile(r"[a-z0-9_]+")
+_STOP = frozenset("he the a an to of and in on for with now it its is was be".split())
+
+
+def _tokens(line: str) -> frozenset[str]:
+    return frozenset(w for w in _WORD.findall(line.lower()) if w not in _STOP)
+
+
+def _similar(a: frozenset[str], b: frozenset[str]) -> bool:
+    if not a or not b:
+        return False
+    return len(a & b) / min(len(a), len(b)) >= _SIMILAR
+
+
+def _drop_repeats(new: list[str], existing: list[str]) -> list[str]:
+    seen = [_tokens(b) for b in existing]
+    kept: list[str] = []
+    for line in new:
+        tok = _tokens(line)
+        if any(_similar(tok, s) for s in seen):
+            continue
+        kept.append(line)
+        seen.append(tok)
+    return kept
 
 # The cheap tier (haiku) sometimes ignores _SYSTEM on thin exchanges and
 # asks for "the real transcript" instead of following the bullet/sentinel
@@ -51,15 +83,18 @@ def _is_compliant(raw: str) -> bool:
     )
 
 
-def _as_transcript(history: list[ChatMessage]) -> ChatMessage:
+def _as_transcript(
+    history: list[ChatMessage], logged: list[str] | None = None
+) -> ChatMessage:
     """Serialize the exchange into one user message. Passing the history as
     real user/assistant turns made models continue the conversation instead
     of distilling it (reproduced live on both the gateway and Gemini)."""
     who = {"user": "Suprasidh", "assistant": "Kai"}
     lines = [f"{who.get(m.role, m.role)}: {m.content}" for m in history]
-    return ChatMessage(
-        role="user", content="TRANSCRIPT:\n" + "\n".join(lines)
-    )
+    body = "TRANSCRIPT:\n" + "\n".join(lines)
+    if logged:
+        body += "\n\nALREADY LOGGED TODAY:\n" + "\n".join(logged)
+    return ChatMessage(role="user", content=body)
 
 
 def _record_outcome(state_dir: Path, today: date, outcome: str) -> None:
@@ -82,7 +117,13 @@ def distill_conversation(
         if not {"user", "assistant"} <= roles:
             _record_outcome(state_dir, today, "no_exchange")
             return  # no real exchange — make no LLM call at all
-        transcript_msg = _as_transcript(history)
+        path = brain_root / "kai" / "journal" / f"{today.isoformat()}.md"
+        logged = (
+            [l for l in path.read_text().splitlines() if l.startswith("- ")]
+            if path.exists()
+            else []
+        )
+        transcript_msg = _as_transcript(history, logged)
         raw = chain.complete("cheap", _SYSTEM, [transcript_msg]).strip()
         if not raw:
             _record_outcome(state_dir, today, "empty")
@@ -107,8 +148,11 @@ def distill_conversation(
         if not bullets:
             _record_outcome(state_dir, today, "no_bullets")
             return
+        bullets = _drop_repeats(bullets, logged)
+        if not bullets:
+            _record_outcome(state_dir, today, "skipped")  # nothing new
+            return
         summary = "\n".join(bullets)
-        path = brain_root / "kai" / "journal" / f"{today.isoformat()}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         header = f"# {today.isoformat()} ({today:%A})"
         existing = path.read_text() if path.exists() else f"{header}\n"
