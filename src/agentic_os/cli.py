@@ -42,6 +42,27 @@ def _build_chain():
     return ProviderChain(provider_chain_config())
 
 
+def _routines_cmd(args) -> int:
+    from . import office, routines
+
+    current = office.current_fingerprints()
+    known = routines.load_office_macs(brain_root())
+    for iface, mac in sorted(current.items()):
+        print(f"fingerprint {iface}: {mac}  ({'known office' if mac in known else 'not in office list'})")
+    if not current:
+        print("no gateway MAC found (offline?)")
+    if args.action == "status":
+        print(f"office list: {sorted(known) or 'empty, run learn-office'}")
+        print(f"at office: {routines.at_office(current, known)}")
+    elif not args.confirm:
+        print("nothing saved. If the MAC(s) above are the office network, run:")
+        print("  agentic routines learn-office --confirm")
+    else:
+        saved = routines.learn_office(brain_root(), current)
+        print(f"saved. office list now: {sorted(saved)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="agentic", description="brain-backed task capture")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -66,7 +87,13 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("canary", help="check configured provider health")
 
+    p_rt = sub.add_parser("routines", help="Kai routines (office morning)")
+    p_rt.add_argument("action", choices=["status", "learn-office"])
+    p_rt.add_argument("--confirm", action="store_true", help="learn-office: really save")
+
     args = ap.parse_args(argv)
+    if args.cmd == "routines":
+        return _routines_cmd(args)
     store = BrainStore(brain_root())
 
     if args.cmd == "add":
