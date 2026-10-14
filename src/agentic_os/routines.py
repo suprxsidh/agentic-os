@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Callable
 from datetime import date, datetime
 from pathlib import Path
 
@@ -92,3 +93,132 @@ def journal(brain_root: Path, now: datetime, line: str) -> None:
         path.write_text(f"# {now.date().isoformat()} ({now:%A})\n")
     with path.open("a") as f:
         f.write(f"- {now:%H:%M} {line}\n")
+
+
+COUNTDOWN_SECONDS = 10
+
+
+@dataclass
+class MorningEnv:
+    brain_root: Path
+    state_dir: Path
+    folder: Path
+    marker_path: Path
+    flag_path: Path  # ~/.kai/morning-go: tells the folder-open task to act
+    dry_run: bool
+    get_fingerprints: Callable[[], dict[str, str]]
+    show_countdown: Callable[[int, Callable[[bool], None]], None]
+    launch: Callable[[Path], None]
+    assume_office: bool = False  # testing only: skip the fingerprint check
+
+
+def _read_marker(path: Path) -> str | None:
+    try:
+        return path.read_text()
+    except OSError:
+        return None
+
+
+def run_morning(now: datetime, env: MorningEnv) -> str:
+    """One routine check. Returns a short outcome string (also what the tick logs).
+    Cheap gates run first so arp is only read when everything else says go.
+    The countdown callback may fire later on another thread; the finish step
+    does only quick file work and one non-blocking launch."""
+    today = now.date()
+    state = load_state(env.state_dir)
+    marker = _read_marker(env.marker_path)
+    if env.dry_run and state.get("dryran") == today.isoformat():
+        return "skip:dry-ran-today"
+    cheap = decide(now, True, marker, state)
+    if not cheap.run:
+        if cheap.reason == "marker-today" and state.get("skip_logged") != today.isoformat():
+            journal(env.brain_root, now, "office morning: skipped, /good-morning already ran today")
+            mark(env.state_dir, "skip_logged", today)
+        return f"skip:{cheap.reason}"
+    if not env.assume_office and not at_office(env.get_fingerprints(), load_office_macs(env.brain_root)):
+        return "skip:not-office"
+
+    outcome: list[str] = []
+
+    def finish(cancelled: bool) -> None:
+        stamp = now
+        tag = "dry-run" if env.dry_run else "live"
+        if cancelled:
+            journal(env.brain_root, stamp, f"office morning ({tag}): cancelled by Suprasidh in the countdown")
+            mark(env.state_dir, "dryran" if env.dry_run else "cancelled", today)
+            outcome.append("cancelled")
+        elif env.dry_run:
+            journal(
+                env.brain_root,
+                stamp,
+                f"office morning (dry-run): WOULD touch {env.flag_path.name}, open Antigravity IDE on "
+                f"{env.folder}, then the folder task would run claude-work-no-mods \"/good-morning\". Launched nothing.",
+            )
+            mark(env.state_dir, "dryran", today)
+            outcome.append("dry-run")
+        else:
+            try:
+                env.flag_path.parent.mkdir(parents=True, exist_ok=True)
+                env.flag_path.write_text(today.isoformat())
+                env.launch(env.folder)
+            except Exception as exc:
+                env.flag_path.unlink(missing_ok=True)
+                journal(env.brain_root, stamp, f"office morning (live): failed to launch: {exc}")
+                outcome.append("failed")
+                return
+            journal(env.brain_root, stamp, f"office morning (live): opened Antigravity IDE on {env.folder}")
+            mark(env.state_dir, "ran", today)
+            outcome.append("ran")
+
+    env.show_countdown(COUNTDOWN_SECONDS, finish)
+    return outcome[0] if outcome else "countdown-showing"
+
+
+# ---- wiring: config, switches, launcher ----
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+ANTIGRAVITY_APP = "/Applications/Antigravity IDE.app"
+
+
+def kai_dir() -> Path:
+    return Path(os.environ.get("KAI_HOME", str(Path.home() / ".kai")))
+
+
+def morning_folder() -> Path:
+    return Path(
+        os.environ.get("KAI_MORNING_FOLDER", str(Path.home() / "Eagle Eye Networks" / "videosearch"))
+    ).expanduser()
+
+
+def routines_enabled() -> bool:
+    """Off switch: create ~/.kai/routines-off (or run `agentic routines off`)."""
+    return not (kai_dir() / "routines-off").exists()
+
+
+def dry_run_default() -> bool:
+    """Dry-run unless KAI_ROUTINES_DRYRUN=0 is set on purpose."""
+    return os.environ.get("KAI_ROUTINES_DRYRUN", "1") != "0"
+
+
+def launch_antigravity(folder: Path) -> None:
+    """Open the exact app (not a fuzzy name match) on the folder. Non-blocking."""
+    subprocess.Popen(["open", "-a", ANTIGRAVITY_APP, str(folder)])
+
+
+def build_env(brain_root: Path, state_dir: Path, show_countdown, *, dry_run: bool,
+              get_fingerprints=None, launch=None) -> MorningEnv:
+    from . import office
+
+    folder = morning_folder()
+    return MorningEnv(
+        brain_root=brain_root,
+        state_dir=state_dir,
+        folder=folder,
+        marker_path=folder / "records" / ".good-morning-last-run",
+        flag_path=kai_dir() / "morning-go",
+        dry_run=dry_run,
+        get_fingerprints=get_fingerprints or office.current_fingerprints,
+        show_countdown=show_countdown,
+        launch=launch or launch_antigravity,
+    )

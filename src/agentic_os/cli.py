@@ -45,6 +45,17 @@ def _build_chain():
 def _routines_cmd(args) -> int:
     from . import office, routines
 
+    if args.action in ("on", "off"):
+        flag = routines.kai_dir() / "routines-off"
+        if args.action == "off":
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+        print(f"routines {'ON' if routines.routines_enabled() else 'OFF'}")
+        return 0
+    if args.action == "run":
+        return _routines_run(args)
     current = office.current_fingerprints()
     known = routines.load_office_macs(brain_root())
     for iface, mac in sorted(current.items()):
@@ -60,6 +71,43 @@ def _routines_cmd(args) -> int:
     else:
         saved = routines.learn_office(brain_root(), current)
         print(f"saved. office list now: {sorted(saved)}")
+    return 0
+
+
+def _routines_run(args) -> int:
+    """Standalone run of the office morning routine with its own countdown panel."""
+    from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
+    from PyObjCTools import AppHelper
+
+    from . import routines
+    from .ui.countdown import show_countdown
+
+    dry = not args.live
+    NSApplication.sharedApplication().setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+    result: list[str] = []
+
+    def show(seconds, on_result):
+        def done(cancelled):
+            on_result(cancelled)
+            AppHelper.stopEventLoop()
+
+        mode = "DRY RUN, launches nothing" if dry else "live"
+        show_countdown(f"Kai: office morning ({mode})",
+                       "Opens Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
+                       seconds, done)
+
+    from datetime import datetime
+
+    env = routines.build_env(
+        brain_root(), state_dir(), show, dry_run=dry,
+    )
+    env.assume_office = args.assume_office
+    outcome = routines.run_morning(datetime.now(), env)
+    if outcome == "countdown-showing":
+        AppHelper.runEventLoop()
+        # finish() ran inside the loop; read outcome from state/journal
+        outcome = "finished, see the journal line below"
+    print(f"outcome: {outcome}")
     return 0
 
 
@@ -88,7 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("canary", help="check configured provider health")
 
     p_rt = sub.add_parser("routines", help="Kai routines (office morning)")
-    p_rt.add_argument("action", choices=["status", "learn-office"])
+    p_rt.add_argument("action", choices=["status", "learn-office", "run", "on", "off"])
+    p_rt.add_argument("--live", action="store_true", help="run: really launch (default is dry-run)")
+    p_rt.add_argument("--assume-office", action="store_true", help="run: skip the office check (testing)")
     p_rt.add_argument("--confirm", action="store_true", help="learn-office: really save")
 
     args = ap.parse_args(argv)

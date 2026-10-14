@@ -137,3 +137,122 @@ def test_dhcp_tag_parse_and_token():
     assert office.parse_dhcp_tag("nothing here") is None
     assert office.normalize_token("dhcp224:FG1") == "dhcp224:FG1"
     assert office.normalize_token("junk") is None
+
+
+# ---- run_morning (phase 3) ----
+from agentic_os.routines import MorningEnv, run_morning  # noqa: E402
+
+
+def _env(tmp_path, *, dry=True, cancel=False, office_ok=True, marker=None, launched=None):
+    shown = []
+
+    def show(seconds, on_result):
+        shown.append(seconds)
+        on_result(cancel)
+
+    return MorningEnv(
+        brain_root=tmp_path / "brain",
+        state_dir=tmp_path / "state",
+        folder=tmp_path / "vs",
+        marker_path=tmp_path / "marker",
+        flag_path=tmp_path / "kai" / "morning-go",
+        dry_run=dry,
+        get_fingerprints=lambda: {"en6": "78:18:ec:6d:15:80"} if office_ok else {},
+        show_countdown=show,
+        launch=(lambda folder: launched.append(folder)) if launched is not None else (lambda f: None),
+    ), shown
+
+
+def _journal(tmp_path):
+    p = tmp_path / "brain" / "kai" / "journal" / "2026-10-14.md"
+    return p.read_text() if p.exists() else ""
+
+
+def test_run_morning_dry_run_logs_and_launches_nothing(tmp_path):
+    (tmp_path / "brain" / "kai").mkdir(parents=True)
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    launched = []
+    env, shown = _env(tmp_path, launched=launched)
+    assert run_morning(WED, env) == "dry-run"
+    assert shown == [10] and launched == []
+    assert "dry-run" in _journal(tmp_path) and "WOULD" in _journal(tmp_path)
+    assert not env.flag_path.exists()
+    assert routines.load_state(env.state_dir) == {"dryran": "2026-10-14"}
+    assert run_morning(WED, env) == "skip:dry-ran-today"
+
+
+def test_run_morning_live_launches_and_marks(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    launched = []
+    env, _ = _env(tmp_path, dry=False, launched=launched)
+    assert run_morning(WED, env) == "ran"
+    assert launched == [env.folder] and env.flag_path.exists()
+    assert routines.load_state(env.state_dir)["ran"] == "2026-10-14"
+    assert run_morning(WED, env) == "skip:ran-today"
+
+
+def test_run_morning_cancel_blocks_rest_of_day(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    launched = []
+    env, _ = _env(tmp_path, dry=False, cancel=True, launched=launched)
+    assert run_morning(WED, env) == "cancelled"
+    assert launched == [] and not env.flag_path.exists()
+    assert "cancelled" in _journal(tmp_path)
+    assert run_morning(WED, env) == "skip:cancelled-today"
+
+
+def test_run_morning_dry_cancel_does_not_block_live(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, _ = _env(tmp_path, dry=True, cancel=True)
+    assert run_morning(WED, env) == "cancelled"
+    assert "cancelled" not in routines.load_state(env.state_dir)
+
+
+def test_run_morning_skips_quietly_when_not_office_or_weekend(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, shown = _env(tmp_path, office_ok=False)
+    assert run_morning(WED, env) == "skip:not-office"
+    assert run_morning(SAT, env) == "skip:not-workday"
+    assert shown == [] and _journal(tmp_path) == ""
+
+
+def test_run_morning_marker_skip_journals_once(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, shown = _env(tmp_path)
+    env.marker_path.write_text("2026-10-14\n")
+    assert run_morning(WED, env) == "skip:marker-today"
+    assert run_morning(WED, env) == "skip:marker-today"
+    assert shown == [] and _journal(tmp_path).count("already ran today") == 1
+
+
+def test_run_morning_launch_failure_is_journaled(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, _ = _env(tmp_path, dry=False)
+
+    def boom(folder):
+        raise OSError("no app")
+
+    env2 = MorningEnv(**{**env.__dict__, "launch": boom})
+    assert run_morning(WED, env2) == "failed"
+    assert "failed" in _journal(tmp_path)
+    assert "ran" not in routines.load_state(env.state_dir)
+
+
+def test_assume_office_skips_fingerprint(tmp_path):
+    env, shown = _env(tmp_path, office_ok=False)
+    env.assume_office = True
+    assert run_morning(WED, env) == "dry-run"
+
+
+def test_off_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("KAI_HOME", str(tmp_path))
+    assert routines.routines_enabled()
+    (tmp_path / "routines-off").touch()
+    assert not routines.routines_enabled()
+
+
+def test_dry_run_default(monkeypatch):
+    monkeypatch.delenv("KAI_ROUTINES_DRYRUN", raising=False)
+    assert routines.dry_run_default()
+    monkeypatch.setenv("KAI_ROUTINES_DRYRUN", "0")
+    assert not routines.dry_run_default()

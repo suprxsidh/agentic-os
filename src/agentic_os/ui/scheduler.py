@@ -84,3 +84,67 @@ class KaiScheduler(NSObject):
             )
         except Exception as exc:  # heartbeat failures are logged, never fatal to agentd
             print(f"kai tick error: {exc}")
+
+
+ROUTINE_CHECK_INTERVAL_SECONDS = 60.0
+WAKE_SETTLE_SECONDS = 15.0
+
+
+def _main_thread_countdown(seconds, on_result) -> None:
+    from PyObjCTools import AppHelper
+
+    from .countdown import show_countdown
+
+    mode = "DRY RUN, launches nothing" if routines_dry() else "live"
+    AppHelper.callAfter(
+        show_countdown,
+        f"Kai: office morning ({mode})",
+        "Opens Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
+        seconds,
+        on_result,
+    )
+
+
+def routines_dry() -> bool:
+    from .. import routines
+
+    return routines.dry_run_default()
+
+
+class RoutineScheduler(NSObject):
+    """Checks the office-morning routine every 60 s and shortly after wake.
+    Gating is cheap and runs first; arp/ipconfig only run when all else says go."""
+
+    def start(self) -> None:
+        from AppKit import NSWorkspace
+
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            ROUTINE_CHECK_INTERVAL_SECONDS, self, "checkRoutine:", None, True
+        )
+        NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
+            self, "didWake:", "NSWorkspaceDidWakeNotification", None
+        )
+
+    def didWake_(self, note) -> None:
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            WAKE_SETTLE_SECONDS, self, "checkRoutine:", None, False
+        )
+
+    def checkRoutine_(self, timer) -> None:
+        threading.Thread(target=self._maybe_run, daemon=True).start()
+
+    def _maybe_run(self) -> None:
+        from .. import routines
+
+        if not routines.routines_enabled():
+            return
+        try:
+            env = routines.build_env(
+                config.brain_root(), config.state_dir(), _main_thread_countdown,
+                dry_run=routines.dry_run_default(),
+            )
+            outcome = routines.run_morning(datetime.now(), env)
+            if not outcome.startswith("skip:"):
+                print(f"routines: office morning -> {outcome}")
+        except Exception as exc:  # never fatal to agentd
+            print(f"routines error: {exc}")
