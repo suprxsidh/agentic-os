@@ -79,3 +79,35 @@ def test_mark_surfaced(tmp_path):
     mark_surfaced(tmp_path, ["a"], date(2026, 7, 12))
     loop = read_loops(tmp_path)[0]
     assert loop.surfaced == date(2026, 7, 12) and loop.count == 2
+
+
+def test_until_roundtrips(tmp_path):
+    loops = [Loop("a", "has deadline", until=date(2026, 7, 31), count=1, surfaced=date(2026, 7, 1))]
+    write_loops(tmp_path, loops)
+    assert read_loops(tmp_path) == loops
+
+
+def test_expire_closes_only_open_loops_past_deadline(tmp_path):
+    from agentic_os.loops import expire_loops
+    write_loops(tmp_path, [
+        Loop("past", "old", until=date(2026, 7, 31)),
+        Loop("today", "due today", until=date(2026, 10, 14)),
+        Loop("future", "later", until=date(2026, 12, 1)),
+        Loop("none", "no deadline"),
+        Loop("muted-past", "muted", status="muted", until=date(2026, 7, 31)),
+    ])
+    assert expire_loops(tmp_path, date(2026, 10, 14)) == ["past"]
+    by = {l.key: l.status for l in read_loops(tmp_path)}
+    assert by == {"past": "done", "today": "open", "future": "open", "none": "open", "muted-past": "muted"}
+
+
+def test_expired_loop_is_not_picked_for_brief(tmp_path):
+    from agentic_os.loops import expire_loops
+    write_loops(tmp_path, [Loop("past", "old", until=date(2026, 7, 31)), Loop("ok", "fine")])
+    expire_loops(tmp_path, date(2026, 10, 14))
+    assert [l.key for l in pick_for_brief(read_loops(tmp_path), {})] == ["ok"]
+
+
+def test_expire_without_loops_file_is_noop(tmp_path):
+    from agentic_os.loops import expire_loops
+    assert expire_loops(tmp_path, date(2026, 10, 14)) == []

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .brief import run_brief
 from .digest import send_notification
-from .loops import sync_open_loops
+from .loops import expire_loops, sync_open_loops
 from .noticer import scan
 from .sessions import purge_old_sessions
 
@@ -63,6 +63,11 @@ def in_brief_window(now: datetime) -> bool:
 def run_tick(now: datetime, store, brain_root: Path, state_dir: Path, chain, events=()) -> None:
     state = load_state(state_dir)
     today: date = now.date()
+
+    try:
+        expire_loops(brain_root, today)
+    except Exception:
+        pass  # housekeeping must never block the tick
 
     findings = scan(store, brain_root, now, events)
     non_event = [(f.key, f.text) for f in findings if not f.key.startswith("event-")]

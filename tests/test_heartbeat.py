@@ -112,3 +112,12 @@ def test_run_tick_survives_purge_failure(tmp_path, monkeypatch):
     # must not raise — heartbeat degrades gracefully on any failure here
     run_tick(NOON, store=None, brain_root=brain, state_dir=state, chain=None)
     assert json.loads((state / "kai_state.json").read_text())["last_tick"]
+
+
+def test_tick_expires_loops_past_deadline(tmp_path, monkeypatch):
+    from agentic_os.loops import Loop, read_loops, write_loops
+
+    brain, state, _, _ = _wire(monkeypatch, tmp_path, [])
+    write_loops(brain, [Loop("old", "dead date", until=date(2026, 7, 11)), Loop("live", "fine")])
+    run_tick(NOON, store=None, brain_root=brain, state_dir=state, chain=None)
+    assert {l.key: l.status for l in read_loops(brain)} == {"old": "done", "live": "open"}

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-_LINE_RE = re.compile(r"^- \[( |m|x)\] (.+?) \| key=(\S+)(?:\s+surfaced=(\d{4}-\d{2}-\d{2}))?(?:\s+count=(\d+))?\s*$")
+_LINE_RE = re.compile(r"^- \[( |m|x)\] (.+?) \| key=(\S+)(?:\s+surfaced=(\d{4}-\d{2}-\d{2}))?(?:\s+count=(\d+))?(?:\s+until=(\d{4}-\d{2}-\d{2}))?\s*$")
 _STATUS = {" ": "open", "m": "muted", "x": "done"}
 _MARK = {"open": " ", "muted": "m", "done": "x"}
 
@@ -15,6 +15,7 @@ class Loop:
     status: str = "open"
     surfaced: date | None = None
     count: int = 0
+    until: date | None = None  # hard deadline; open loops past it expire
 
 
 def _path(brain_root: Path) -> Path:
@@ -30,7 +31,7 @@ def read_loops(brain_root: Path) -> list[Loop]:
         m = _LINE_RE.match(line.strip())
         if not m:
             continue  # headers/blank/hand-scribbles fine, silently skip
-        mark, text, key, surfaced, count = m.groups()
+        mark, text, key, surfaced, count, until = m.groups()
         loops.append(
             Loop(
                 key=key,
@@ -38,6 +39,7 @@ def read_loops(brain_root: Path) -> list[Loop]:
                 status=_STATUS[mark],
                 surfaced=date.fromisoformat(surfaced) if surfaced else None,
                 count=int(count) if count else 0,
+                until=date.fromisoformat(until) if until else None,
             )
         )
     return loops
@@ -53,6 +55,8 @@ def write_loops(brain_root: Path, loops: list[Loop]) -> None:
             meta += f" surfaced={l.surfaced.isoformat()}"
         if l.count:
             meta += f" count={l.count}"
+        if l.until:
+            meta += f" until={l.until.isoformat()}"
         lines.append(f"- [{_MARK[l.status]}] {l.text}{meta}\n")
     path.write_text("".join(lines))
 
@@ -67,6 +71,18 @@ def sync_open_loops(brain_root: Path, items: list[tuple[str, str]]) -> None:
         else:
             by_key[key] = Loop(key, text)
     write_loops(brain_root, list(by_key.values()))
+
+
+def expire_loops(brain_root: Path, today: date) -> list[str]:
+    """Close open loops whose `until=` deadline is before today. Returns the
+    expired keys. A dead date must never be nagged about."""
+    loops = read_loops(brain_root)
+    expired = [l for l in loops if l.status == "open" and l.until and l.until < today]
+    for l in expired:
+        l.status = "done"
+    if expired:
+        write_loops(brain_root, loops)
+    return [l.key for l in expired]
 
 
 def mute_loop(brain_root: Path, fragment: str) -> str:
