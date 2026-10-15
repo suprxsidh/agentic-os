@@ -341,3 +341,7 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 - Global `/opt/homebrew/bin/agentic` was a stale pip stub (system python 3.14 had no `agentic_os`). Now a shell shim to `~/agentic-os/.venv/bin/agentic`; old stub saved at `~/.kai/agentic.old-stub`.
 - Tests: 594 passed, 3 skipped (the known failing dev-tools test passed this run).
 - agentd restarted 2026-10-15 11:25 (pid 70077); marker already today, so it skips until tomorrow. Unverified: Cancel click, Antigravity launch, `/good-morning`.
+
+## 2026-10-15 Kai round 8: panel crash and countdown title
+- ac332fa: `panel.toggle` falls back (`pick_screen`: window, main, first screen) when the button window has no screen; countdown seconds now in their own label. 598 passed, 3 skipped. agentd restarted (pid 82192, 11:45). Screenshot: `~/brain/kai/shots/countdown-2026-10-15.png`.
+- Dry-runs need `KAI_MORNING_FOLDER`, `KAI_HOME`, `AGENTIC_BRAIN`, `AGENTIC_STATE` all set to scratch.
