@@ -12,3 +12,11 @@ def compute_panel_origin(
     x = max(screen_x + margin, min(x, screen_x + screen_w - panel_w - margin))
     y = btn_y - panel_h - gap
     return x, y
+
+
+def pick_screen(*candidates):
+    """First candidate that is not None (window screen, main screen, first screen)."""
+    for c in candidates:
+        if c is not None:
+            return c
+    return None

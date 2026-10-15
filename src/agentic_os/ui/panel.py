@@ -1,6 +1,7 @@
 # src/agentic_os/ui/panel.py
 from __future__ import annotations
 
+import logging
 import threading
 
 from AppKit import (
@@ -8,6 +9,7 @@ from AppKit import (
     NSBackingStoreBuffered,
     NSMakeRect,
     NSPanel,
+    NSScreen,
     NSStatusWindowLevel,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary,
@@ -16,7 +18,9 @@ from AppKit import (
 from Foundation import NSObject
 from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
-from .geometry import compute_panel_origin
+from .geometry import compute_panel_origin, pick_screen
+
+_log = logging.getLogger(__name__)
 
 PANEL_WIDTH = 1040
 PANEL_HEIGHT = 640
@@ -98,7 +102,17 @@ class CapturePanel(NSObject):
             return
         btn_window = self.anchor_button.window()
         btn = btn_window.frame()
-        screen = btn_window.screen().visibleFrame()
+        screens = NSScreen.screens()
+        # btn_window.screen() is None when the button window is on no screen
+        # (display asleep, not yet placed): fall back instead of crashing.
+        chosen = pick_screen(
+            btn_window.screen(), NSScreen.mainScreen(), screens[0] if screens else None
+        )
+        if chosen is None:
+            _log.warning("panel toggle: no screen available, not showing panel")
+            print("kai panel: no screen available, toggle ignored", flush=True)
+            return
+        screen = chosen.visibleFrame()
         size = self.panel.frame().size
         x, y = compute_panel_origin(
             btn.origin.x, btn.origin.y, btn.size.width, btn.size.height,

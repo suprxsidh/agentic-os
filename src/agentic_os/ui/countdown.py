@@ -19,11 +19,12 @@ from AppKit import (
 )
 from Foundation import NSObject, NSTimer
 
-WIDTH, HEIGHT = 380, 130
+WIDTH, HEIGHT = 380, 160
 
 
-def label_for(title: str, remaining: int) -> str:
-    return f"{title} in {remaining} s"
+def seconds_text(remaining: int) -> str:
+    """Short on purpose: it lives in its own big label so it is never clipped."""
+    return f"{remaining} s"
 
 
 def _make_label(frame, text, size, bold):
@@ -70,9 +71,12 @@ class CountdownPanel(NSObject):
         self.panel.setHidesOnDeactivate_(False)
         view = self.panel.contentView()
 
-        self.count_field = _make_label(NSMakeRect(16, 84, WIDTH - 32, 28), label_for(title, self.remaining), 17, True)
+        self.count_field = _make_label(NSMakeRect(16, 112, WIDTH - 32, 38), seconds_text(self.remaining), 30, True)
         view.addSubview_(self.count_field)
-        view.addSubview_(_make_label(NSMakeRect(16, 46, WIDTH - 32, 34), detail, 12, False))
+        title_field = _make_label(NSMakeRect(16, 88, WIDTH - 32, 20), title, 13, True)
+        title_field.setLineBreakMode_(4)  # truncate tail; seconds live in their own label
+        view.addSubview_(title_field)
+        view.addSubview_(_make_label(NSMakeRect(16, 46, WIDTH - 32, 38), detail, 12, False))
         cancel = NSButton.alloc().initWithFrame_(NSMakeRect(WIDTH - 116, 10, 100, 30))
         cancel.setTitle_("Cancel")
         cancel.setBezelStyle_(1)
@@ -91,7 +95,7 @@ class CountdownPanel(NSObject):
         if self.remaining <= 0:
             self.finishWith_(False)
         else:
-            self.count_field.setStringValue_(label_for(self.title_text, self.remaining))
+            self.count_field.setStringValue_(seconds_text(self.remaining))
 
     def cancel_(self, sender) -> None:
         self.finishWith_(True)

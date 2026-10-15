@@ -336,3 +336,69 @@ def test_countdown_panel_does_not_hide_when_app_inactive():
     finally:
         panel.timer.invalidate()
         panel.panel.orderOut_(None)
+
+
+def test_countdown_seconds_in_own_short_label():
+    """Cosmetic bug 2026-10-15: long title clipped the seconds. They now have their own label."""
+    import pytest
+
+    appkit = pytest.importorskip("AppKit")
+    appkit.NSApplication.sharedApplication()
+    from agentic_os.ui import countdown
+
+    assert countdown.seconds_text(42) == "42 s"
+    panel = countdown.CountdownPanel.alloc().init()
+    panel.setup_(("Kai: office morning (DRY RUN, launches nothing)", "d", 42, lambda c: None))
+    try:
+        assert panel.count_field.stringValue() == "42 s"
+        assert panel.count_field.frame().size.width >= 300
+    finally:
+        panel.timer.invalidate()
+        panel.panel.orderOut_(None)
+
+
+def test_panel_toggle_survives_button_window_with_no_screen(capsys):
+    """agentd.log: btn_window.screen() was None -> AttributeError in toggle."""
+    import pytest
+    from unittest.mock import MagicMock, patch
+
+    pytest.importorskip("AppKit")
+    from agentic_os.ui import panel as panel_mod
+
+    class Rect:
+        def __init__(self, x, y, w, h):
+            self.origin = type("P", (), {"x": x, "y": y})()
+            self.size = type("S", (), {"width": w, "height": h})()
+
+    cp = panel_mod.CapturePanel.alloc().init()
+    cp.panel = MagicMock()
+    cp.panel.isVisible.return_value = False
+    cp.panel.frame.return_value = Rect(0, 0, 1040, 640)
+    cp.webview = MagicMock()
+    win = MagicMock()
+    win.frame.return_value = Rect(700, 949, 30, 33)
+    win.screen.return_value = None
+    cp.anchor_button = MagicMock()
+    cp.anchor_button.window.return_value = win
+    cp._maybe_resume_session = lambda: None
+    cp.refreshBoard_ = lambda x: None
+    main = MagicMock()
+    main.visibleFrame.return_value = Rect(0, 0, 1512, 948)
+
+    fake = MagicMock()
+    fake.mainScreen.return_value = main
+    fake.screens.return_value = [main]
+    with patch.object(panel_mod, "NSScreen", fake), patch.object(panel_mod, "NSApplication"):
+        cp.toggle()  # must not raise
+    cp.panel.setFrameOrigin_.assert_called_once()
+    cp.panel.makeKeyAndOrderFront_.assert_called_once()
+
+    # no screen at all: do nothing, no exception
+    cp.panel.reset_mock()
+    fake = MagicMock()
+    fake.mainScreen.return_value = None
+    fake.screens.return_value = []
+    with patch.object(panel_mod, "NSScreen", fake), patch.object(panel_mod, "NSApplication"):
+        cp.toggle()
+    cp.panel.makeKeyAndOrderFront_.assert_not_called()
+    assert "no screen" in capsys.readouterr().out

@@ -40,3 +40,12 @@ def test_respects_nonzero_screen_origin():
     )
     assert x == -800 + 30 - 480  # -1250, unclamped
     assert y == 100 - 348 - 4
+
+
+def test_pick_screen_falls_back_past_none():
+    from agentic_os.ui.geometry import pick_screen
+
+    assert pick_screen(None, "main", "first") == "main"
+    assert pick_screen(None, None, "first") == "first"
+    assert pick_screen("own", "main") == "own"
+    assert pick_screen(None, None, None) is None
