@@ -340,4 +340,4 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 - `KAI_ROUTINES_DRYRUN` env still overrides the file. Unknown file content means dry.
 - Global `/opt/homebrew/bin/agentic` was a stale pip stub (system python 3.14 had no `agentic_os`). Now a shell shim to `~/agentic-os/.venv/bin/agentic`; old stub saved at `~/.kai/agentic.old-stub`.
 - Tests: 594 passed, 3 skipped (the known failing dev-tools test passed this run).
-- Open: agentd restart not done (a restart today would launch live at the office). Unverified: Cancel click, Antigravity launch, `/good-morning`.
+- agentd restarted 2026-10-15 11:25 (pid 70077); marker already today, so it skips until tomorrow. Unverified: Cancel click, Antigravity launch, `/good-morning`.
