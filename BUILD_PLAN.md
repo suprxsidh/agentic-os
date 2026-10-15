@@ -334,3 +334,10 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 - Live piece: `~/Eagle Eye Networks/videosearch/.vscode/tasks.json` (new, no prior file). Acts only if `~/.kai/morning-go` holds today's date. Needs one "allow automatic tasks" click in Antigravity.
 - Not verified: Cancel button click, a real agentd run, the Antigravity launch, `/good-morning` as first prompt via the work key (only `/cost` was tried, no key).
 - Next: restart agentd after merge; run two clean dry-runs; then set live.
+
+## 2026-10-15 Kai round 6: routine merged, live mode
+- `kai-routines-morning` merged into `main` (fast-forward). Commit a000645 adds the persistent mode file `~/brain/kai/routines-mode`, `agentic routines live|dry`, richer `status` (mode, enabled, office list, last run), last-run record, journal lines for countdown start and cancelled-skip, agentd log line for any non-routine outcome, startup log line.
+- `KAI_ROUTINES_DRYRUN` env still overrides the file. Unknown file content means dry.
+- Global `/opt/homebrew/bin/agentic` was a stale pip stub (system python 3.14 had no `agentic_os`). Now a shell shim to `~/agentic-os/.venv/bin/agentic`; old stub saved at `~/.kai/agentic.old-stub`.
+- Tests: 594 passed, 3 skipped (the known failing dev-tools test passed this run).
+- Open: agentd restart not done (a restart today would launch live at the office). Unverified: Cancel click, Antigravity launch, `/good-morning`.
