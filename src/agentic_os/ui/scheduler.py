@@ -118,6 +118,13 @@ class RoutineScheduler(NSObject):
     def start(self) -> None:
         from AppKit import NSWorkspace
 
+        from .. import routines
+
+        known = routines.load_office_macs(config.brain_root())
+        mode = "dry" if routines.dry_run_default() else "live"
+        state = "on" if routines.routines_enabled() else "OFF (routines-off flag)"
+        print(f"routines: scheduler {state}, mode={mode}, office-known={len(known)}", flush=True)
+
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             ROUTINE_CHECK_INTERVAL_SECONDS, self, "checkRoutine:", None, True
         )
@@ -144,7 +151,14 @@ class RoutineScheduler(NSObject):
                 dry_run=routines.dry_run_default(),
             )
             outcome = routines.run_morning(datetime.now(), env)
-            if not outcome.startswith("skip:"):
-                print(f"routines: office morning -> {outcome}")
+            # log anything that is not a routine non-event, once per change (ticks run every 60 s)
+            if not routines.is_quiet(outcome) and outcome != getattr(self, "_last_logged", None):
+                self._last_logged = outcome
+                print(f"routines: {datetime.now():%Y-%m-%d %H:%M} office morning -> {outcome} "
+                      f"(mode={'dry' if env.dry_run else 'live'})", flush=True)
         except Exception as exc:  # never fatal to agentd
-            print(f"routines error: {exc}")
+            print(f"routines error: {exc}", flush=True)
+            try:
+                routines.journal(config.brain_root(), datetime.now(), f"office morning: scheduler error: {exc}")
+            except Exception:
+                pass

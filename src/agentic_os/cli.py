@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import uuid
 from datetime import date
@@ -54,8 +55,15 @@ def _routines_cmd(args) -> int:
             flag.unlink(missing_ok=True)
         print(f"routines {'ON' if routines.routines_enabled() else 'OFF'}")
         return 0
+    if args.action in ("live", "dry"):
+        routines.set_mode(brain_root(), args.action)
+        print(f"routines mode: {args.action.upper()} (stored in {brain_root()}/kai/routines-mode; "
+              "agentd reads it every tick, no restart needed)")
+        return 0
     if args.action == "run":
         return _routines_run(args)
+    if args.action == "status":
+        return _routines_status()
     current = office.current_fingerprints()
     known = routines.load_office_macs(brain_root())
     for iface, mac in sorted(current.items()):
@@ -71,6 +79,23 @@ def _routines_cmd(args) -> int:
     else:
         saved = routines.learn_office(brain_root(), current)
         print(f"saved. office list now: {sorted(saved)}")
+    return 0
+
+
+def _routines_status() -> int:
+    from . import office, routines
+
+    known = routines.load_office_macs(brain_root())
+    env_over = os.environ.get("KAI_ROUTINES_DRYRUN")
+    mode = "DRY" if routines.dry_run_default() else "LIVE"
+    print(f"mode: {mode}" + (f" (env KAI_ROUTINES_DRYRUN={env_over} override)" if env_over is not None else ""))
+    print(f"enabled: {'yes' if routines.routines_enabled() else 'no'}")
+    print(f"office list: {sorted(known) or 'empty, run learn-office'}")
+    current = office.current_fingerprints()
+    for iface, mac in sorted(current.items()):
+        print(f"fingerprint {iface}: {mac}  ({'known office' if mac in known else 'not in office list'})")
+    print(f"at office: {routines.at_office(current, known)}")
+    print(f"last run: {routines.load_state(state_dir()).get('last_run', 'never')}")
     return 0
 
 
@@ -136,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("canary", help="check configured provider health")
 
     p_rt = sub.add_parser("routines", help="Kai routines (office morning)")
-    p_rt.add_argument("action", choices=["status", "learn-office", "run", "on", "off"])
+    p_rt.add_argument("action", choices=["status", "learn-office", "run", "on", "off", "live", "dry"])
     p_rt.add_argument("--live", action="store_true", help="run: really launch (default is dry-run)")
     p_rt.add_argument("--assume-office", action="store_true", help="run: skip the office check (testing)")
     p_rt.add_argument("--confirm", action="store_true", help="learn-office: really save")

@@ -56,8 +56,12 @@ def load_state(state_dir: Path) -> dict:
 
 
 def mark(state_dir: Path, key: str, day: date) -> None:
+    _set(state_dir, key, day.isoformat())
+
+
+def _set(state_dir: Path, key: str, value: str) -> None:
     state = load_state(state_dir)
-    state[key] = day.isoformat()
+    state[key] = value
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / STATE_FILE).write_text(json.dumps(state))
 
@@ -131,6 +135,9 @@ def run_morning(now: datetime, env: MorningEnv) -> str:
         return "skip:dry-ran-today"
     cheap = decide(now, True, marker, state)
     if not cheap.run:
+        if cheap.reason == "cancelled-today" and state.get("cancel_skip_logged") != today.isoformat():
+            journal(env.brain_root, now, "office morning: skipped, cancelled earlier today")
+            mark(env.state_dir, "cancel_skip_logged", today)
         if cheap.reason == "marker-today" and state.get("skip_logged") != today.isoformat():
             journal(env.brain_root, now, "office morning: skipped, /good-morning already ran today")
             mark(env.state_dir, "skip_logged", today)
@@ -139,10 +146,18 @@ def run_morning(now: datetime, env: MorningEnv) -> str:
         return "skip:not-office"
 
     outcome: list[str] = []
+    tag = "dry-run" if env.dry_run else "live"
+    journal(env.brain_root, now, f"office morning ({tag}): countdown started")
 
     def finish(cancelled: bool) -> None:
         stamp = now
-        tag = "dry-run" if env.dry_run else "live"
+        try:
+            _finish(cancelled, stamp)
+        finally:
+            if outcome:
+                record_last(env.state_dir, stamp, outcome[0], tag)
+
+    def _finish(cancelled: bool, stamp: datetime) -> None:
         if cancelled:
             journal(env.brain_root, stamp, f"office morning ({tag}): cancelled by Suprasidh in the countdown")
             mark(env.state_dir, "dryran" if env.dry_run else "cancelled", today)
@@ -174,6 +189,18 @@ def run_morning(now: datetime, env: MorningEnv) -> str:
     return outcome[0] if outcome else "countdown-showing"
 
 
+QUIET = {"not-workday", "not-office", "ran-today", "dry-ran-today"}
+
+
+def is_quiet(outcome: str) -> bool:
+    """Outcomes that need no log line: routine non-events."""
+    return outcome.startswith("skip:") and outcome[5:] in QUIET
+
+
+def record_last(state_dir: Path, now: datetime, outcome: str, tag: str = "live") -> None:
+    _set(state_dir, "last_run", f"{now:%Y-%m-%d %H:%M} {tag}:{outcome}")
+
+
 # ---- wiring: config, switches, launcher ----
 import os  # noqa: E402
 import subprocess  # noqa: E402
@@ -196,9 +223,32 @@ def routines_enabled() -> bool:
     return not (kai_dir() / "routines-off").exists()
 
 
+def _mode_path(brain_root: Path) -> Path:
+    return brain_root / "kai" / "routines-mode"
+
+
+def get_mode(brain_root: Path) -> str:
+    """'live' only if the file says so; anything else (missing, garbage) is 'dry'."""
+    try:
+        return "live" if _mode_path(brain_root).read_text().strip() == "live" else "dry"
+    except OSError:
+        return "dry"
+
+
+def set_mode(brain_root: Path, mode: str) -> None:
+    assert mode in ("live", "dry")
+    _mode_path(brain_root).parent.mkdir(parents=True, exist_ok=True)
+    _mode_path(brain_root).write_text(mode + "\n")
+
+
 def dry_run_default() -> bool:
-    """Dry-run unless KAI_ROUTINES_DRYRUN=0 is set on purpose."""
-    return os.environ.get("KAI_ROUTINES_DRYRUN", "1") != "0"
+    """Env KAI_ROUTINES_DRYRUN (1/0) overrides; else the persistent mode file in ~/brain/kai; else dry."""
+    env = os.environ.get("KAI_ROUTINES_DRYRUN")
+    if env is not None:
+        return env != "0"
+    from . import config
+
+    return get_mode(config.brain_root()) != "live"
 
 
 def launch_antigravity(folder: Path) -> None:

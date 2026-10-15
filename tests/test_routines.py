@@ -177,7 +177,7 @@ def test_run_morning_dry_run_logs_and_launches_nothing(tmp_path):
     assert shown == [10] and launched == []
     assert "dry-run" in _journal(tmp_path) and "WOULD" in _journal(tmp_path)
     assert not env.flag_path.exists()
-    assert routines.load_state(env.state_dir) == {"dryran": "2026-10-14"}
+    assert routines.load_state(env.state_dir)["dryran"] == "2026-10-14"
     assert run_morning(WED, env) == "skip:dry-ran-today"
 
 
@@ -251,8 +251,70 @@ def test_off_switch(tmp_path, monkeypatch):
     assert not routines.routines_enabled()
 
 
-def test_dry_run_default(monkeypatch):
+def test_dry_run_default(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path))
     monkeypatch.delenv("KAI_ROUTINES_DRYRUN", raising=False)
     assert routines.dry_run_default()
     monkeypatch.setenv("KAI_ROUTINES_DRYRUN", "0")
     assert not routines.dry_run_default()
+
+
+# ---- persistent mode, status, last outcome ----
+def test_mode_file_roundtrip_and_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path))
+    monkeypatch.delenv("KAI_ROUTINES_DRYRUN", raising=False)
+    assert routines.dry_run_default()  # no file -> dry
+    routines.set_mode(tmp_path, "live")
+    assert (tmp_path / "kai" / "routines-mode").read_text().strip() == "live"
+    assert not routines.dry_run_default()
+    monkeypatch.setenv("KAI_ROUTINES_DRYRUN", "1")  # env wins
+    assert routines.dry_run_default()
+    monkeypatch.delenv("KAI_ROUTINES_DRYRUN")
+    routines.set_mode(tmp_path, "dry")
+    assert routines.dry_run_default()
+    (tmp_path / "kai" / "routines-mode").write_text("garbage")
+    assert routines.dry_run_default()  # unknown value -> safe default
+
+
+def test_cli_live_dry_status(tmp_path, monkeypatch, capsys):
+    from agentic_os import cli
+
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("KAI_HOME", str(tmp_path / "kai"))
+    monkeypatch.delenv("KAI_ROUTINES_DRYRUN", raising=False)
+    monkeypatch.setattr(office, "current_fingerprints", lambda: {})
+    assert cli.main(["routines", "live"]) == 0
+    assert "LIVE" in capsys.readouterr().out
+    assert cli.main(["routines", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "mode: LIVE" in out and "enabled: yes" in out and "office list" in out and "last run: never" in out
+    routines.record_last(tmp_path / "state", datetime(2026, 10, 15, 9, 31), "ran")
+    assert cli.main(["routines", "dry"]) == 0
+    assert "DRY" in capsys.readouterr().out
+    cli.main(["routines", "status"])
+    out = capsys.readouterr().out
+    assert "mode: DRY" in out and "2026-10-15 09:31 live:ran" in out
+
+
+def test_run_morning_records_last_outcome(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, _ = _env(tmp_path, dry=False)
+    run_morning(WED, env)
+    assert routines.load_state(env.state_dir)["last_run"] == "2026-10-14 09:30 live:ran"
+
+
+def test_live_fire_and_cancelled_skip_are_journaled(tmp_path):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, _ = _env(tmp_path, dry=False, cancel=True)
+    run_morning(WED, env)
+    assert "countdown started" in _journal(tmp_path)
+    run_morning(WED, env)
+    run_morning(WED, env)
+    assert _journal(tmp_path).count("skipped, cancelled earlier today") == 1
+
+
+def test_quiet_outcomes():
+    assert routines.is_quiet("skip:not-office") and routines.is_quiet("skip:ran-today")
+    assert routines.is_quiet("skip:not-workday") and routines.is_quiet("skip:dry-ran-today")
+    assert not routines.is_quiet("skip:cancelled-today") and not routines.is_quiet("ran")
