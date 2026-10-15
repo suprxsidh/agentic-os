@@ -66,6 +66,8 @@ class CountdownPanel(NSObject):
             NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
         )
         self.panel.setReleasedWhenClosed_(False)
+        # NSPanel hides when the app is inactive; an accessory app never is (smoke test 2026-10-15).
+        self.panel.setHidesOnDeactivate_(False)
         view = self.panel.contentView()
 
         self.count_field = _make_label(NSMakeRect(16, 84, WIDTH - 32, 28), label_for(title, self.remaining), 17, True)

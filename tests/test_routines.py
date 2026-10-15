@@ -318,3 +318,21 @@ def test_quiet_outcomes():
     assert routines.is_quiet("skip:not-office") and routines.is_quiet("skip:ran-today")
     assert routines.is_quiet("skip:not-workday") and routines.is_quiet("skip:dry-ran-today")
     assert not routines.is_quiet("skip:cancelled-today") and not routines.is_quiet("ran")
+
+
+def test_countdown_panel_does_not_hide_when_app_inactive():
+    """Smoke test 2026-10-15: an accessory app is never active, so a default NSPanel
+    (hidesOnDeactivate=YES) never shows. The countdown must opt out."""
+    import pytest
+
+    appkit = pytest.importorskip("AppKit")
+    appkit.NSApplication.sharedApplication()
+    from agentic_os.ui import countdown
+
+    panel = countdown.CountdownPanel.alloc().init()
+    panel.setup_(("t", "d", 5, lambda c: None))
+    try:
+        assert panel.panel.hidesOnDeactivate() is False
+    finally:
+        panel.timer.invalidate()
+        panel.panel.orderOut_(None)
