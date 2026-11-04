@@ -6,7 +6,7 @@ from agentic_os import activity
 
 def test_categorize():
     assert activity.categorize("Antigravity IDE") == "editor"
-    for n in ("iTerm2", "Terminal", "Ghostty"):
+    for n in ("iTerm2", "Terminal", "Ghostty", "WezTerm"):
         assert activity.categorize(n) == "terminal"
     for n in ("Arc", "Google Chrome", "Safari"):
         assert activity.categorize(n) == "browser"

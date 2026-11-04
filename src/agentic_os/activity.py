@@ -8,7 +8,7 @@ from pathlib import Path
 
 _CATEGORIES = (
     ("editor", ("antigravity", "code", "xcode", "cursor", "zed", "sublime", "pycharm", "intellij")),
-    ("terminal", ("iterm", "terminal", "ghostty", "warp", "kitty", "alacritty")),
+    ("terminal", ("iterm", "terminal", "ghostty", "warp", "kitty", "alacritty", "wezterm")),
     ("browser", ("arc", "chrome", "safari", "firefox", "brave", "edge")),
     ("chat", ("slack", "teams", "discord", "messages", "whatsapp", "telegram", "zoom")),
 )
