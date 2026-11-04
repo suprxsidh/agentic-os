@@ -4,6 +4,8 @@ mode (logs what it would do) for 7 days, then goes live."""
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -30,9 +32,33 @@ def _defaults(today: date) -> dict:
 
 
 def save_rule(brain_root: Path, rule: dict) -> None:
+    """Write only when the rule changed; write atomically (temp file + os.replace)."""
     p = _path(brain_root)
+    try:
+        if json.loads(p.read_text()) == rule:
+            return
+    except (OSError, ValueError, TypeError):
+        pass
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(rule, indent=2) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".office-volume-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(rule, indent=2) + "\n")
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+_COUNTERS = ("fires", "would_fires", "overrides", "version")
+
+
+def _valid_last_seen(ls) -> bool:
+    return (isinstance(ls, dict) and ls.get("place") in ("office", "home")
+            and isinstance(ls.get("headphones"), bool))
 
 
 def load_rule(brain_root: Path, today: date) -> dict:
@@ -40,14 +66,23 @@ def load_rule(brain_root: Path, today: date) -> dict:
         data = json.loads(_path(brain_root).read_text())
     except (OSError, ValueError, TypeError):
         data = None
+    keep_until = None
     if isinstance(data, dict):
         try:
             date.fromisoformat(str(data.get("observe_until")))
-            if data.get("mode") in ("observe", "live"):
-                return {**_defaults(today), **data}
-        except ValueError:
+            keep_until = str(data["observe_until"])
+        except (ValueError, KeyError):
             pass
+        counters_ok = all(isinstance(data[k], int) and not isinstance(data[k], bool)
+                          for k in _COUNTERS if k in data)
+        if keep_until and counters_ok and data.get("mode") in ("observe", "live"):
+            rule = {**_defaults(today), **data}
+            if "last_seen" in rule and not _valid_last_seen(rule["last_seen"]):
+                del rule["last_seen"]
+            return rule
     rule = _defaults(today)
+    if keep_until:
+        rule["observe_until"] = keep_until
     save_rule(brain_root, rule)
     return rule
 
@@ -85,7 +120,12 @@ def step(rule: dict, prev: Snapshot | None, cur: Snapshot, stable_place: bool,
         rule["overrides"] += 1
         events.append({"kind": "rule_override", "muted": cur.muted})
         return rule, None, events
-    if not stable_place or (prev is not None and (prev.place, prev.headphones) == (cur.place, cur.headphones)):
+    if not stable_place or cur.place not in ("office", "home"):
+        return rule, None, events
+    seen = {"place": cur.place, "headphones": cur.headphones}
+    last = rule.get("last_seen")
+    rule["last_seen"] = seen
+    if not _valid_last_seen(last) or last == seen:
         return rule, None, events
     target = _target(cur)
     if target is None or cur.muted == target:

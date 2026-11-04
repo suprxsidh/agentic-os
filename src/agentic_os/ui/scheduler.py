@@ -215,6 +215,7 @@ class ActivityScheduler(NSObject):
         self._log_event("sleep")
 
     def didWakeActivity_(self, note) -> None:
+        self._place_reads = []  # pre-sleep place is stale
         self._log_event("wake")
 
     def pollActivity_(self, timer) -> None:
@@ -275,14 +276,16 @@ class ActivityScheduler(NSObject):
 
         cur = volume_rule.Snapshot(place, state.headphones, state.muted, state.volume)
         rule = volume_rule.load_rule(root, now.date())
-        rule, action, events = volume_rule.step(rule, self._prev_snap, cur, stable, now)
+        proposed, action, events = volume_rule.step(rule, self._prev_snap, cur, stable, now)
         if action:
             try:
                 audio.set_muted(action == "mute")
             except Exception as exc:
                 print(f"activity error (set_muted): {exc}", flush=True)
+                self._log_event("rule_error", action=action, error=str(exc)[:200])
+                return  # counters and snapshot stay unchanged
             cur = replace(cur, muted=(action == "mute"))
-        volume_rule.save_rule(root, rule)
+        volume_rule.save_rule(root, proposed)
         for ev in events:
             fields = {k: v for k, v in ev.items() if k != "kind"}
             self._log_event(ev["kind"], **fields)
