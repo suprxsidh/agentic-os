@@ -345,3 +345,10 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 ## 2026-10-15 Kai round 8: panel crash and countdown title
 - ac332fa: `panel.toggle` falls back (`pick_screen`: window, main, first screen) when the button window has no screen; countdown seconds now in their own label. 598 passed, 3 skipped. agentd restarted (pid 82192, 11:45). Screenshot: `~/brain/kai/shots/countdown-2026-10-15.png`.
 - Dry-runs need `KAI_MORNING_FOLDER`, `KAI_HOME`, `AGENTIC_BRAIN`, `AGENTIC_STATE` all set to scratch.
+
+## 2026-11-04 Kai Phase 1: recorder + office volume rule
+- Plan: `docs/superpowers/plans/2026-11-04-kai-recorder-volume-rule.md`. Tasks 1-5 built and tested (627 passed, 3 skipped). agentd restarted with `ActivityScheduler`.
+- Rule is in observe mode until 2026-11-11 (`observe_until`). Not live. No real muting yet.
+- Deferred to Phase 2: browser domain and project folder (need Automation/Accessibility permission).
+- Manual step for Suprasidh at home: `agentic routines learn-home --confirm`.
+- RAM numbers: `docs/RAM_GATE.md` (Kai Phase 1 section).

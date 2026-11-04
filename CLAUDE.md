@@ -141,3 +141,12 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
   Lesson: for any prompt-compliance fix on this project, verify live against the
   real provider before trusting a fake-chain unit test — the fake chain can't
   reveal a model's actual noncompliance behavior.
+
+## Kai recorder and office volume rule (Phase 1, 2026-11-04)
+
+- `ActivityScheduler` (`ui/scheduler.py`) logs app names and categories, never window titles or URLs, to `~/brain/kai/activity/YYYY-MM-DD.jsonl`. Logs are git-ignored and pruned after 90 days.
+- The office volume rule (`volume_rule.py`) mutes at the office unless headphones, and unmutes at home. State: `~/brain/kai/rules/office-volume.json`.
+- It starts in observe mode: 7 days of logging `rule_would` events, no real muting. Check `agentic activity status`, then it turns live by itself on `observe_until`.
+- Eq/virtual outputs (eqMac, BlackHole) count as speakers. Extra headphone names go in `~/brain/kai/headphones.txt`.
+- Place needs 2 matching reads (60 s apart) before the rule acts.
+- Learn home once: `agentic routines learn-home --confirm`.

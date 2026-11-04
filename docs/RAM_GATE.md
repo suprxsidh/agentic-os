@@ -184,3 +184,19 @@ round (final PID 67535), log /tmp/agentd.log. Suite 270/270 at time of smoke.
 - [x] **RAM gate: 117.9 MB post-chat, 117.8 MB panel toggled — PASS (<200MB).**
 - [x] distill_status.json 2026-07-15: `empty` (gateway-eaten, documented
       work-key quirk — not code; unchanged expectation until key swap).
+
+## Kai Phase 1: recorder + volume rule (2026-11-04)
+
+| Sample | Process age | RSS |
+|---|---|---|
+| Before (old code, 2 days idle, pages compressed) | 2 d 11 h | 56.2 MB |
+| After restart with recorder | 8 s | 118.8 MB |
+| 1 to 9 min | 1-9 min | 149.2-149.3 MB |
+| 19 min | 19 min | 130.6 MB |
+| 50 min (process age incl. a Mac sleep gap) | 50 min | 130.6 MB (133.7 MB at last read) |
+
+- Verdict: under the 200 MB hard cap. The "+10 MB over before" target is NOT shown as met.
+- The before value is not a fair baseline: a 2-day-old process has its idle pages compressed. A fresh old-code start was not measured.
+- RSS is flat, no growth trend. Re-check after a day of uptime.
+- The 30-min idle window was not clean: the sampler stalled when the Mac slept.
+- Live check: 3 app switches and 1 volume change gave `app` and `volume` lines in `~/brain/kai/activity/2026-11-04.jsonl`. The log has no window titles or URLs (grep for "title" and "http" finds 0).
