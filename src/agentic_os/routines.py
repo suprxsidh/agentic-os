@@ -9,7 +9,7 @@ from typing import Callable
 from datetime import date, datetime
 from pathlib import Path
 
-from .office import normalize_token
+from . import places
 
 STATE_FILE = "routines_state.json"
 
@@ -66,28 +66,12 @@ def _set(state_dir: Path, key: str, value: str) -> None:
     (state_dir / STATE_FILE).write_text(json.dumps(state))
 
 
-def _office_path(brain_root: Path) -> Path:
-    return brain_root / "kai" / "office-macs.txt"
-
-
 def load_office_macs(brain_root: Path) -> set[str]:
-    try:
-        lines = _office_path(brain_root).read_text().splitlines()
-    except OSError:
-        return set()
-    return {m for ln in lines if (m := normalize_token(ln.split("#")[0].strip()))}
+    return places.load_place_macs(brain_root, "office")
 
 
 def learn_office(brain_root: Path, current: dict[str, str]) -> set[str]:
-    known = load_office_macs(brain_root)
-    new = {normalize_token(m) for m in current.values()} - {None} - known
-    if new:
-        path = _office_path(brain_root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            for mac in sorted(new):
-                f.write(f"{mac}  # office gateway, learned {date.today().isoformat()}\n")
-    return known | new
+    return places.learn_place(brain_root, "office", current)
 
 
 def journal(brain_root: Path, now: datetime, line: str) -> None:
