@@ -162,3 +162,128 @@ class RoutineScheduler(NSObject):
                 routines.journal(config.brain_root(), datetime.now(), f"office morning: scheduler error: {exc}")
             except Exception:
                 pass
+
+
+ACTIVITY_POLL_SECONDS = 15.0
+PLACE_READ_SECONDS = 60.0
+
+
+class ActivityScheduler(NSObject):
+    """Kai recorder + office volume rule. A 15 s timer polls audio on a thread;
+    place is read every 60 s and must match on 2 reads in a row before the rule acts.
+    Logs app names and categories only, never window titles. Never fatal to agentd."""
+
+    def start(self) -> None:
+        import time
+
+        from AppKit import NSWorkspace
+
+        self._busy = False
+        self._prev_snap = None
+        self._place_reads: list[str] = []
+        self._last_place_read = 0.0
+        self._last_logged: dict = {}
+        self._last_app = None
+        self._last_prune = None
+        self._clock = time.monotonic
+
+        nc = NSWorkspace.sharedWorkspace().notificationCenter()
+        nc.addObserver_selector_name_object_(
+            self, "appActivated:", "NSWorkspaceDidActivateApplicationNotification", None)
+        nc.addObserver_selector_name_object_(
+            self, "willSleepActivity:", "NSWorkspaceWillSleepNotification", None)
+        nc.addObserver_selector_name_object_(
+            self, "didWakeActivity:", "NSWorkspaceDidWakeNotification", None)
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            ACTIVITY_POLL_SECONDS, self, "pollActivity:", None, True)
+        print("activity: recorder started", flush=True)
+
+    def appActivated_(self, note) -> None:
+        try:
+            app = note.userInfo()["NSWorkspaceApplicationKey"]
+            name = str(app.localizedName() or "")
+            if not name or name == self._last_app:
+                return
+            self._last_app = name
+            from .. import activity
+
+            self._log_event("app", name=name, category=activity.categorize(name))
+        except Exception as exc:
+            print(f"activity error (app): {exc}", flush=True)
+
+    def willSleepActivity_(self, note) -> None:
+        self._log_event("sleep")
+
+    def didWakeActivity_(self, note) -> None:
+        self._log_event("wake")
+
+    def pollActivity_(self, timer) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        threading.Thread(target=self._poll_once, daemon=True).start()
+
+    def _log_event(self, kind: str, **fields) -> None:
+        try:
+            from .. import activity
+
+            activity.append_event(config.brain_root(), datetime.now(), kind, **fields)
+        except Exception as exc:
+            print(f"activity error (log {kind}): {exc}", flush=True)
+
+    def _log_change(self, kind: str, value, **fields) -> None:
+        if self._last_logged.get(kind) != value:
+            self._last_logged[kind] = value
+            self._log_event(kind, value=value, **fields)
+
+    def _poll_once(self) -> None:
+        try:
+            self._poll_body()
+        except Exception as exc:  # never fatal to agentd
+            print(f"activity error: {exc}", flush=True)
+        finally:
+            self._busy = False
+
+    def _poll_body(self) -> None:
+        from dataclasses import replace
+
+        from .. import activity, audio, office, places, volume_rule
+
+        root = config.brain_root()
+        now = datetime.now()
+
+        if self._last_prune != now.date():
+            activity.prune(root, now.date())
+            self._last_prune = now.date()
+
+        if self._clock() - self._last_place_read >= PLACE_READ_SECONDS or not self._place_reads:
+            self._last_place_read = self._clock()
+            self._place_reads = (self._place_reads + [
+                places.current_place(office.current_fingerprints(), root)])[-2:]
+        place = self._place_reads[-1]
+        stable = len(self._place_reads) == 2 and self._place_reads[0] == place
+
+        state = audio.read_audio(root)
+        self._log_change("place", place)
+        if state is None:
+            return
+        self._log_change("audio_device", state.device, headphones=state.headphones)
+        self._log_change("volume", state.volume)
+        self._log_change("mute", state.muted)
+        if not stable:
+            return
+
+        cur = volume_rule.Snapshot(place, state.headphones, state.muted, state.volume)
+        rule = volume_rule.load_rule(root, now.date())
+        rule, action, events = volume_rule.step(rule, self._prev_snap, cur, stable, now)
+        if action:
+            try:
+                audio.set_muted(action == "mute")
+            except Exception as exc:
+                print(f"activity error (set_muted): {exc}", flush=True)
+            cur = replace(cur, muted=(action == "mute"))
+        volume_rule.save_rule(root, rule)
+        for ev in events:
+            fields = {k: v for k, v in ev.items() if k != "kind"}
+            self._log_event(ev["kind"], **fields)
+        self._prev_snap = cur

@@ -47,3 +47,11 @@ def prune(brain_root: Path, today: date, keep_days: int = 90) -> int:
             p.unlink(missing_ok=True)
             removed += 1
     return removed
+
+
+def count_events(brain_root: Path, day: date) -> int:
+    try:
+        with (_dir(brain_root) / f"{day.isoformat()}.jsonl").open() as f:
+            return sum(1 for ln in f if ln.strip())
+    except OSError:
+        return 0

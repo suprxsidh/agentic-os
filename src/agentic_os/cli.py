@@ -83,6 +83,26 @@ def _routines_cmd(args) -> int:
     return 0
 
 
+def _activity_cmd(args) -> int:
+    from . import activity, audio, office, places, volume_rule
+
+    root = brain_root()
+    place = places.current_place(office.current_fingerprints(), root)
+    state = audio.read_audio(root)
+    rule = volume_rule.load_rule(root, date.today())
+    print(f"place: {place}")
+    if state is None:
+        print("audio: unreadable")
+    else:
+        print(f"audio: {state.device}, volume {state.volume}, muted {state.muted}, headphones {state.headphones}")
+    print(f"mode: {rule['mode']}")
+    print(f"observe_until: {rule['observe_until']}")
+    for key in ("fires", "would_fires", "overrides"):
+        print(f"{key}: {rule[key]}")
+    print(f"events today: {activity.count_events(root, date.today())}")
+    return 0
+
+
 def _routines_status() -> int:
     from . import office, routines
 
@@ -167,7 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     p_rt.add_argument("--assume-office", action="store_true", help="run: skip the office check (testing)")
     p_rt.add_argument("--confirm", action="store_true", help="learn-office: really save")
 
+    p_act = sub.add_parser("activity", help="Kai activity recorder and volume rule")
+    p_act.add_argument("action", choices=["status"])
+
     args = ap.parse_args(argv)
+    if args.cmd == "activity":
+        return _activity_cmd(args)
     if args.cmd == "routines":
         return _routines_cmd(args)
     store = BrainStore(brain_root())
