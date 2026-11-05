@@ -471,3 +471,39 @@ def _suggestion_text(m, today):
     days = (today - m.last_contact).days
     return (f"No work for {days} days. Move {m.project} to stale? "
             f"Reply: agentic managers reply {m.project} stale")
+
+
+# --- status (task 7) ---------------------------------------------------------
+
+def next_due_text(m: Manager, today: date) -> str:
+    from datetime import timedelta
+
+    if m.band == "hard_completed":
+        return "never"
+    if m.deferred:
+        return "at home"
+    if m.band == "active":
+        return "due now" if due_since(m, today) else "after next session"
+    base = m.last_reminded or m.last_contact
+    days = CADENCE_DAYS.get(m.band)
+    if base is None or days is None:
+        return "unknown"
+    when = base + timedelta(days=days)
+    return "due now" if when <= today else when.isoformat()
+
+
+def status_text(brain_root: Path, today: date) -> str:
+    items = list_managers(brain_root, today)
+    if not items:
+        return "no managers yet, run: agentic managers seed"
+    rows = [("project", "band", "last contact", "last reminded", "next")]
+    for m in items:
+        rows.append((m.project, m.band, _fmt_d(m.last_contact), _fmt_d(m.last_reminded),
+                     next_due_text(m, today)))
+    widths = [max(len(r[i]) for r in rows) for i in range(5)]
+    lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows]
+    tokens, sent = load_usage(brain_root, today)
+    lines.append("")
+    lines.append(f"tokens today: {tokens} of {DAILY_TOKEN_CAP}")
+    lines.append(f"reminders today: {sent} of {MAX_REMINDERS_PER_DAY}")
+    return "\n".join(lines)

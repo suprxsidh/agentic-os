@@ -290,3 +290,43 @@ class ActivityScheduler(NSObject):
             fields = {k: v for k, v in ev.items() if k != "kind"}
             self._log_event(ev["kind"], **fields)
         self._prev_snap = cur
+
+
+MANAGER_CHECK_SECONDS = 300.0
+
+
+class ManagerScheduler(NSObject):
+    """Kai project managers, notify only. A 5 min timer runs the zero-LLM heartbeat on a
+    thread. The provider is called only when a manager is due. Never fatal to agentd."""
+
+    def start(self) -> None:
+        self._busy = False
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            MANAGER_CHECK_SECONDS, self, "checkManagers:", None, True)
+        print("managers: heartbeat started", flush=True)
+
+    def checkManagers_(self, timer) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        threading.Thread(target=self._run_tick, daemon=True).start()
+
+    def _run_tick(self) -> None:
+        try:
+            from .. import managers, office, places
+
+            def get_chain():
+                from ..providers.chain import ProviderChain
+                from ..providers.config import provider_chain_config
+
+                config.load_env()
+                return ProviderChain(provider_chain_config())
+
+            root = config.brain_root()
+            managers.tick(
+                root, datetime.now(), get_chain, digest.send_notification,
+                lambda: places.current_place(office.current_fingerprints(), root))
+        except Exception as exc:  # never fatal to agentd
+            print(f"managers error: {exc}", flush=True)
+        finally:
+            self._busy = False

@@ -103,6 +103,14 @@ def _activity_cmd(args) -> int:
     return 0
 
 
+def _managers_cmd(args) -> int:
+    from . import managers
+
+    if args.action == "status":
+        print(managers.status_text(brain_root(), date.today()))
+    return 0
+
+
 def _routines_status() -> int:
     from . import office, routines
 
@@ -190,7 +198,12 @@ def main(argv: list[str] | None = None) -> int:
     p_act = sub.add_parser("activity", help="Kai activity recorder and volume rule")
     p_act.add_argument("action", choices=["status"])
 
+    p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
+    p_mgr.add_argument("action", choices=["status"])
+
     args = ap.parse_args(argv)
+    if args.cmd == "managers":
+        return _managers_cmd(args)
     if args.cmd == "activity":
         return _activity_cmd(args)
     if args.cmd == "routines":
