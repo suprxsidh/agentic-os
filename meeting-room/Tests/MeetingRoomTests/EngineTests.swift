@@ -1,0 +1,34 @@
+import XCTest
+@testable import MeetingRoomCore
+
+final class EngineTests: XCTestCase {
+    func testDecodesListFixture() throws {
+        let json = """
+        {"managers": [
+          {"project": "FinTrack", "band": "stale", "character": "🦋", "personality": "calm",
+           "ask": "", "green_light": "", "deadlines": [], "seated": false},
+          {"project": "outlier", "band": "active", "character": "🦊", "personality": "",
+           "ask": "tonight?", "green_light": "yes", "deadlines": ["2026-11-08 demo"], "seated": true}
+        ]}
+        """.data(using: .utf8)!
+        let list = try ProcessEngine.decode(ManagerList.self, from: json).managers
+        XCTAssertEqual(list.count, 2)
+        XCTAssertTrue(list[0].isStale)
+        XCTAssertFalse(list[0].isAsking)
+        XCTAssertEqual(list[1].greenLight, "yes")
+        XCTAssertEqual(list[1].deadlines, ["2026-11-08 demo"])
+        XCTAssertTrue(list[1].isAsking && list[1].seated)
+    }
+
+    func testDecodesKaiReply() throws {
+        let json = #"{"picked":["a"],"answers":{"a":"hi"},"ranked":["a"],"note":"ok"}"#.data(using: .utf8)!
+        let r = try ProcessEngine.decode(KaiReply.self, from: json)
+        XCTAssertEqual(r.picked, ["a"]); XCTAssertEqual(r.note, "ok")
+    }
+
+    func testMissingBinaryThrows() async {
+        let e = ProcessEngine(binary: nil)
+        do { _ = try await e.list(); XCTFail("should throw") }
+        catch { XCTAssertEqual(error as? EngineError, .binaryNotFound) }
+    }
+}

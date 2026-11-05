@@ -1,0 +1,84 @@
+import Foundation
+
+public protocol Engine: Sendable {
+    func list() async throws -> [Manager]
+    func say(_ project: String, _ text: String) async throws -> SayReply
+    func broadcast(_ text: String) async throws -> [String: String]
+    func kai(_ text: String) async throws -> KaiReply
+    func green(_ project: String, _ word: String) async throws -> String
+}
+
+/// Runs `agentic managers ...` with an argument array. No shell.
+public struct ProcessEngine: Engine {
+    let binary: URL?
+
+    public init(binary: URL? = ProcessEngine.locate()) { self.binary = binary }
+
+    public static func locate() -> URL? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        for p in ["\(home)/.local/bin/agentic", "/opt/homebrew/bin/agentic"] where fm.isExecutableFile(atPath: p) {
+            return URL(fileURLWithPath: p)
+        }
+        let w = Process()
+        w.executableURL = URL(fileURLWithPath: "/usr/bin/which")
+        w.arguments = ["agentic"]
+        let out = Pipe(); w.standardOutput = out; w.standardError = Pipe()
+        guard (try? w.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        w.waitUntilExit()
+        let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : URL(fileURLWithPath: s)
+    }
+
+    /// Run and return stdout. Text starting with "-" goes after "--".
+    func run(_ args: [String]) async throws -> Data {
+        guard let binary else { throw EngineError.binaryNotFound }
+        return try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global().async {
+                let p = Process()
+                p.executableURL = binary
+                p.arguments = args
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = (env["PATH"] ?? "") + ":/opt/homebrew/bin:/usr/local/bin"
+                p.environment = env
+                let out = Pipe(), err = Pipe()
+                p.standardOutput = out; p.standardError = err
+                do { try p.run() } catch { cont.resume(throwing: EngineError.failed("\(error)")); return }
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                let errData = err.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                if let e = try? JSONDecoder().decode(ErrorReply.self, from: data) {
+                    cont.resume(throwing: EngineError.failed(e.error)); return
+                }
+                if p.terminationStatus != 0 {
+                    let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    cont.resume(throwing: EngineError.failed(msg.isEmpty ? "agentic exited \(p.terminationStatus)" : msg))
+                    return
+                }
+                cont.resume(returning: data)
+            }
+        }
+    }
+
+    public func list() async throws -> [Manager] {
+        try Self.decode(ManagerList.self, from: await run(["managers", "list", "--json"])).managers
+    }
+    public func say(_ project: String, _ text: String) async throws -> SayReply {
+        try Self.decode(SayReply.self, from: await run(["managers", "say", project, "--", text]))
+    }
+    public func broadcast(_ text: String) async throws -> [String: String] {
+        try Self.decode(BroadcastReply.self, from: await run(["managers", "broadcast", "--", text])).answers
+    }
+    public func kai(_ text: String) async throws -> KaiReply {
+        try Self.decode(KaiReply.self, from: await run(["managers", "kai", "--", text]))
+    }
+    public func green(_ project: String, _ word: String) async throws -> String {
+        try Self.decode(MessageReply.self, from: await run(["managers", "green", project, word])).message
+    }
+
+    static func decode<T: Decodable>(_ t: T.Type, from data: Data) throws -> T {
+        do { return try JSONDecoder().decode(t, from: data) }
+        catch { throw EngineError.failed("Bad reply from agentic: \(error)") }
+    }
+}
