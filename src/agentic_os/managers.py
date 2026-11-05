@@ -297,7 +297,8 @@ DAILY_TOKEN_CAP = 200_000
 OUTPUT_RESERVE = 150
 PLAN_HEAD_LINES = 40
 MAX_REMINDER_CHARS = 160
-_USAGE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) tokens=(\d+) reminders=(\d+)\s*$")
+LIVE_DAILY_CAP = 100_000  # live chat tokens a day, apart from the reminder cap
+_USAGE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) tokens=(\d+) reminders=(\d+)(?: live=(\d+))?\s*$")
 
 _SYSTEM = ("You write one reminder line for a project manager notification. "
            "Under 120 characters, plain words, no emoji, no quotes. "
@@ -312,7 +313,8 @@ def _usage_path(brain_root: Path) -> Path:
     return managers_dir(brain_root) / "usage.md"
 
 
-def _read_usage(brain_root: Path) -> dict[str, tuple[int, int]]:
+def _read_usage(brain_root: Path) -> dict[str, tuple[int, int, int]]:
+    """date -> (reminder tokens, reminders sent, live chat tokens). Old lines have no live=."""
     try:
         lines = _usage_path(brain_root).read_text().splitlines()
     except (OSError, UnicodeDecodeError, ValueError):
@@ -320,23 +322,29 @@ def _read_usage(brain_root: Path) -> dict[str, tuple[int, int]]:
     out = {}
     for ln in lines:
         if m := _USAGE_LINE.match(ln):
-            out[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+            out[m.group(1)] = (int(m.group(2)), int(m.group(3)), int(m.group(4) or 0))
     return out
 
 
 def load_usage(brain_root: Path, today: date) -> tuple[int, int]:
-    """(tokens, reminders sent) for today."""
-    return _read_usage(brain_root).get(today.isoformat(), (0, 0))
+    """(tokens, reminders sent) for today. Live chat tokens are apart: see load_live."""
+    t, r, _ = _read_usage(brain_root).get(today.isoformat(), (0, 0, 0))
+    return t, r
 
 
-def add_usage(brain_root: Path, today: date, tokens: int, reminders: int) -> None:
+def load_live(brain_root: Path, today: date) -> int:
+    """Live chat tokens used today."""
+    return _read_usage(brain_root).get(today.isoformat(), (0, 0, 0))[2]
+
+
+def add_usage(brain_root: Path, today: date, tokens: int, reminders: int, live: int = 0) -> None:
     data = _read_usage(brain_root)
-    t, r = data.get(today.isoformat(), (0, 0))
-    data[today.isoformat()] = (t + tokens, r + reminders)
+    t, r, lv = data.get(today.isoformat(), (0, 0, 0))
+    data[today.isoformat()] = (t + tokens, r + reminders, lv + live)
     keep = sorted(data)[-60:]
     lines = ["# Manager token usage (estimated, 4 characters per token)",
-             f"# cap per day: {DAILY_TOKEN_CAP}"]
-    lines += [f"{d} tokens={data[d][0]} reminders={data[d][1]}" for d in keep]
+             f"# cap per day: {DAILY_TOKEN_CAP} (reminders), {LIVE_DAILY_CAP} (live chat)"]
+    lines += [f"{d} tokens={data[d][0]} reminders={data[d][1]} live={data[d][2]}" for d in keep]
     p = _usage_path(brain_root)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
