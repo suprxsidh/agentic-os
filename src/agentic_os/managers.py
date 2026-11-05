@@ -188,3 +188,70 @@ def due_managers(items: list[Manager], today: date) -> list[Manager]:
     rows = [(d, m.project, m) for m in items if (d := due_since(m, today)) is not None]
     rows.sort(key=lambda r: (r[0], r[1]))
     return [r[2] for r in rows]
+
+
+# --- session markers (task 3) ------------------------------------------------
+
+_MAX_MARKERS = 500
+
+
+def markers_dir(brain_root: Path) -> Path:
+    return managers_dir(brain_root) / "markers"
+
+
+def project_paths(brain_root: Path) -> dict[str, str]:
+    """project stem -> absolute folder, for brain notes with a Path line."""
+    from .projects_reader import read_project_path
+
+    out: dict[str, str] = {}
+    for note in sorted((brain_root / "projects").glob("*.md")):
+        try:
+            raw = read_project_path(brain_root, note.stem)
+        except (OSError, ValueError):
+            continue
+        if raw:
+            out[note.stem] = os.path.normpath(os.path.expanduser(raw))
+    return out
+
+
+def _project_for_cwd(paths: dict[str, str], cwd: str) -> str | None:
+    cwd = os.path.normpath(cwd)
+    best, best_len = None, -1
+    for name, p in paths.items():
+        if (cwd == p or cwd.startswith(p.rstrip("/") + "/")) and len(p) > best_len:
+            best, best_len = name, len(p)
+    return best
+
+
+def ingest_markers(brain_root: Path, today: date) -> list[str]:
+    """Read and delete SessionEnd markers. Update last contact; for Active managers
+    also flag a session-end reminder. Corrupt markers are deleted. Hard completed
+    managers are left untouched. Returns the projects touched."""
+    import json
+
+    d = markers_dir(brain_root)
+    files = sorted(d.glob("*.json"))[:_MAX_MARKERS] if d.is_dir() else []
+    if not files:
+        return []
+    paths = project_paths(brain_root)
+    touched: list[str] = []
+    for f in files:
+        try:
+            data = json.loads(f.read_text())
+            cwd = data.get("cwd") if isinstance(data, dict) else None
+            project = _project_for_cwd(paths, cwd) if isinstance(cwd, str) and cwd else None
+        except (OSError, ValueError, TypeError, UnicodeDecodeError):
+            project = None
+        f.unlink(missing_ok=True)
+        if project is None:
+            continue
+        m = load_manager(brain_root, project, today)
+        if m.band == "hard_completed":
+            continue
+        m.last_contact = today
+        if m.band == "active":
+            m.session_pending = True
+        save_manager(brain_root, m)
+        if project not in touched:
+            touched.append(project)
+    return touched

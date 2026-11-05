@@ -100,3 +100,90 @@ def test_due_managers_oldest_first():
     b = managers.Manager("b", "stale", last_contact=date(2026, 9, 1))
     c = managers.Manager("c", "stale", last_contact=date(2026, 11, 4))
     assert [m.project for m in managers.due_managers([a, b, c], T)] == ["b", "a"]
+
+
+# --- task 3: session markers -------------------------------------------------
+
+import json
+import subprocess
+from pathlib import Path
+
+
+def _brain(tmp_path, projects):
+    (tmp_path / "projects").mkdir(parents=True, exist_ok=True)
+    for name, path in projects.items():
+        (tmp_path / "projects" / f"{name}.md").write_text(
+            f"# {name}\n\n**Path:** {path}\n" if path else f"# {name}\n")
+    return tmp_path
+
+
+def _marker(root, cwd, name="1-1.json"):
+    d = managers.markers_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(json.dumps({"cwd": cwd, "t": "2026-11-05T10:00:00"}))
+
+
+def test_marker_updates_active_manager(tmp_path):
+    root = _brain(tmp_path, {"kai": "/work/kai"})
+    _marker(root, "/work/kai/src")
+    touched = managers.ingest_markers(root, T)
+    assert touched == ["kai"]
+    m = managers.load_manager(root, "kai", T)
+    assert m.last_contact == T and m.session_pending
+    assert list(managers.markers_dir(root).glob("*.json")) == []
+
+
+def test_marker_longest_path_wins(tmp_path):
+    root = _brain(tmp_path, {"outer": "/work", "inner": "/work/inner"})
+    _marker(root, "/work/inner/x")
+    assert managers.ingest_markers(root, T) == ["inner"]
+
+
+def test_marker_no_prefix_false_match(tmp_path):
+    root = _brain(tmp_path, {"kai": "/work/kai"})
+    _marker(root, "/work/kai-other")
+    assert managers.ingest_markers(root, T) == []
+
+
+def test_marker_non_active_only_updates_contact(tmp_path):
+    root = _brain(tmp_path, {"kai": "/work/kai"})
+    managers.save_manager(root, managers.Manager("kai", "stale", last_contact=date(2026, 9, 1)))
+    _marker(root, "/work/kai")
+    managers.ingest_markers(root, T)
+    m = managers.load_manager(root, "kai", T)
+    assert m.last_contact == T and not m.session_pending and m.band == "stale"
+
+
+def test_marker_hard_completed_untouched(tmp_path):
+    root = _brain(tmp_path, {"kai": "/work/kai"})
+    m0 = managers.Manager("kai", "hard_completed", last_contact=date(2026, 1, 1))
+    managers.save_manager(root, m0)
+    _marker(root, "/work/kai")
+    assert managers.ingest_markers(root, T) == []
+    assert managers.load_manager(root, "kai", T) == m0
+
+
+def test_corrupt_marker_is_deleted_not_fatal(tmp_path):
+    root = _brain(tmp_path, {"kai": "/work/kai"})
+    d = managers.markers_dir(root)
+    d.mkdir(parents=True)
+    (d / "a.json").write_text("[1,2")
+    (d / "b.json").write_text('"just a string"')
+    (d / "c.json").write_text(json.dumps({"cwd": 5}))
+    assert managers.ingest_markers(root, T) == []
+    assert list(d.glob("*.json")) == []
+
+
+def test_hook_script_writes_marker(tmp_path):
+    import os, shutil
+    hook = Path.home() / ".claude" / "hooks" / "kai-session-end.sh"
+    if not hook.exists() or not shutil.which("jq"):
+        import pytest
+        pytest.skip("hook or jq missing")
+    env = {**os.environ, "AGENTIC_BRAIN": str(tmp_path)}
+    subprocess.run([str(hook)], input='{"cwd": "/work/kai", "transcript_path": "/x"}',
+                   text=True, env=env, check=True)
+    files = list(managers.markers_dir(tmp_path).glob("*.json"))
+    assert len(files) == 1
+    assert json.loads(files[0].read_text())["cwd"] == "/work/kai"
+    assert set(json.loads(files[0].read_text())) == {"cwd", "t"}
