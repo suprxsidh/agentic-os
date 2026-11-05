@@ -446,3 +446,39 @@ def test_no_suggestion_for_other_bands(tmp_path):
     managers.save_manager(root, managers.Manager("a", "completed", last_contact=date(2026, 9, 1),
                           last_reminded=NOW.date()))
     assert _tick(root).sent == []
+
+
+# --- meeting room task 1: new fields -----------------------------------------
+
+def test_new_fields_round_trip(tmp_path):
+    m = managers.Manager(project="kai", character="🦊", personality="dry and blunt",
+                         ask="tonight?", green_light="yes",
+                         deadlines=["2026-11-20 ship beta", "2026-12-01 demo"],
+                         last_contact=date(2026, 11, 1))
+    managers.save_manager(tmp_path, m)
+    assert managers.load_manager(tmp_path, "kai", date(2026, 11, 5)) == m
+
+
+def test_old_file_without_new_fields_loads(tmp_path):
+    d = tmp_path / "kai" / "managers"
+    d.mkdir(parents=True)
+    (d / "old.md").write_text("# Manager: old\nband: stale\nlast_contact: 2026-10-01\n"
+                              "\n## Pending asks\n- one\n\n## Notes\n- n\n")
+    m = managers.load_manager(tmp_path, "old", date(2026, 11, 5))
+    assert m.band == "stale" and m.pending == ["one"]
+    assert (m.character, m.personality, m.ask, m.green_light, m.deadlines) == ("", "", "", "", [])
+
+
+def test_default_character_is_stable_and_an_emoji():
+    a = managers.default_character("worlds-game")
+    assert a == managers.default_character("worlds-game") and a
+    assert len({managers.default_character(f"p{i}") for i in range(30)}) > 3
+
+
+def test_bad_green_light_and_deadline_lines_ignored(tmp_path):
+    d = tmp_path / "kai" / "managers"
+    d.mkdir(parents=True)
+    (d / "x.md").write_text("# Manager: x\nband: active\ngreen_light: maybe\n"
+                            "\n## Deadlines\n- not a date\n- 2026-11-20 real one\n")
+    m = managers.load_manager(tmp_path, "x", date(2026, 11, 5))
+    assert m.green_light == "" and m.deadlines == ["2026-11-20 real one"]

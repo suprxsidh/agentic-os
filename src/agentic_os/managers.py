@@ -12,7 +12,11 @@ from pathlib import Path
 BANDS = ("active", "stale", "blocked", "completed", "hard_completed")
 _MAX_LIST = 8
 _KEYS = ("band", "last_contact", "last_reminded", "session_pending", "deferred",
-         "deferred_text", "deferred_since", "suggested")
+         "deferred_text", "deferred_since", "suggested", "character", "personality",
+         "ask", "green_light")
+GREEN_WORDS = ("yes", "stop")
+_CHARACTERS = ("🦊", "🐙", "🦉", "🐢", "🦄", "🐝", "🦖", "🐧", "🦋", "🐳", "🦔", "🐸")
+_DEADLINE = re.compile(r"^\d{4}-\d{2}-\d{2}(\s|$)")
 
 
 @dataclass
@@ -28,6 +32,19 @@ class Manager:
     suggested: date | None = None
     pending: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    character: str = ""
+    personality: str = ""
+    ask: str = ""
+    green_light: str = ""  # "", "yes" or "stop"
+    deadlines: list[str] = field(default_factory=list)  # "YYYY-MM-DD text"
+
+
+def default_character(project: str) -> str:
+    """An emoji picked by a stable hash of the project name (placeholder art)."""
+    import hashlib
+
+    h = int(hashlib.md5(project.encode("utf-8")).hexdigest(), 16)
+    return _CHARACTERS[h % len(_CHARACTERS)]
 
 
 def managers_dir(brain_root: Path) -> Path:
@@ -69,10 +86,16 @@ def render(m: Manager) -> str:
            f"deferred_text: {_one_line(m.deferred_text)}",
            f"deferred_since: {_fmt_d(m.deferred_since)}",
            f"suggested: {_fmt_d(m.suggested)}",
+           f"character: {_one_line(m.character)}",
+           f"personality: {_one_line(m.personality)}",
+           f"ask: {_one_line(m.ask)}",
+           f"green_light: {m.green_light}",
            "", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
     out += ["", "## Notes"]
     out += [f"- {_one_line(n)}" for n in m.notes[-_MAX_LIST * 4:]]
+    out += ["", "## Deadlines"]
+    out += [f"- {_one_line(x)}" for x in m.deadlines]
     return "\n".join(out) + "\n"
 
 
@@ -90,6 +113,9 @@ def parse(project: str, text: str, today: date) -> Manager | None:
             m.pending.append(line[2:].strip())
         elif section == "notes" and line.startswith("- "):
             m.notes.append(line[2:].strip())
+        elif section == "deadlines" and line.startswith("- "):
+            if _DEADLINE.match(line[2:].strip()) and _d(line[2:12]):
+                m.deadlines.append(line[2:].strip())
         elif not section and ":" in line and not line.startswith("#"):
             key, _, val = line.partition(":")
             key, val = key.strip(), val.strip()
@@ -111,6 +137,14 @@ def parse(project: str, text: str, today: date) -> Manager | None:
                 m.deferred_since = _d(val)
             elif key == "suggested":
                 m.suggested = _d(val)
+            elif key == "character":
+                m.character = val
+            elif key == "personality":
+                m.personality = val
+            elif key == "ask":
+                m.ask = val
+            elif key == "green_light":
+                m.green_light = val if val in GREEN_WORDS else ""
     return m if seen_band else None
 
 
