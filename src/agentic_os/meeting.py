@@ -39,28 +39,26 @@ def een_line(m: managers.Manager) -> str:
     return f"{m.project} is a work project. I do not discuss it here.{tail}"
 
 
-def _live_left(brain_root: Path, today: date, need: int) -> bool:
-    return managers.load_live(brain_root, today) + need <= LIVE_DAILY_CAP
-
-
 def _complete(brain_root: Path, chain, system: str, user: str, today: date) -> str | None:
     """Reply text, "" on provider failure or empty reply, None when over the live cap.
-    Charges the live counter only for a real reply."""
+    Reserves the tokens under a file lock before the call, then settles to the real cost.
+    A failed or empty call gives the whole reserve back."""
     from .providers import ChatMessage
 
     need = est_tokens(system) + est_tokens(user) + CHAT_OUTPUT_RESERVE
-    if not _live_left(brain_root, today, need):
+    if not managers.reserve_live(brain_root, today, need, LIVE_DAILY_CAP):
         return None
+    text = ""
     try:
-        reply = chain.complete("cheap", system, [ChatMessage("user", user)])
-    except Exception:  # any provider failure degrades to a fixed line
-        return ""
-    text = str(reply or "").strip()
-    if not text:
-        return ""
-    managers.add_usage(brain_root, today, 0, 0,
-                       live=est_tokens(system) + est_tokens(user) + est_tokens(text))
-    return text
+        try:
+            reply = chain.complete("cheap", system, [ChatMessage("user", user)])
+        except Exception:  # any provider failure degrades to a fixed line
+            return ""
+        text = str(reply or "").strip()
+        return text
+    finally:
+        actual = (est_tokens(system) + est_tokens(user) + est_tokens(text)) if text else 0
+        managers.add_usage(brain_root, today, 0, 0, live=actual - need)
 
 
 def _brain_note(brain_root: Path, project: str) -> str:

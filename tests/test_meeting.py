@@ -176,3 +176,47 @@ def test_reply_with_newlines_is_one_capped_line(tmp_path):
     root = _brain(tmp_path, ["a"])
     out = meeting.say(root, "a", "hi", Chain(answer="x\n" + "word " * 200), T)
     assert "\n" not in out and len(out) <= meeting.MAX_REPLY_CHARS
+
+
+def test_add_usage_two_threads_total_is_exact(tmp_path):
+    import threading
+    def work():
+        for _ in range(1000):
+            managers.add_usage(tmp_path, T, 1, 0, live=1)
+    ts = [threading.Thread(target=work) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert managers.load_live(tmp_path, T) == 2000
+    assert managers.load_usage(tmp_path, T)[0] == 2000
+    assert (tmp_path / "kai" / "managers" / "usage.md.lock").exists()
+
+
+def test_concurrent_calls_cannot_both_pass_the_cap(tmp_path, monkeypatch):
+    import threading
+    root = _brain(tmp_path, ["a"])
+    monkeypatch.setattr(meeting, "LIVE_DAILY_CAP", 1000)
+    managers.add_usage(root, T, 0, 0, live=1000 - 400)  # room for one call only
+    gate = threading.Barrier(2)
+
+    class Slow(Chain):
+        def complete(self, tier, system, messages):
+            try:
+                gate.wait(timeout=0.5)  # both calls would be in flight if both passed
+            except threading.BrokenBarrierError:
+                pass
+            return super().complete(tier, system, messages)
+
+    chain, results = Slow(), []
+    def go():
+        results.append(meeting._complete(root, chain, "s" * 40, "u" * 40, T))
+    ts = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(r is None for r in results) == [False, True]
+    assert len(chain.calls) == 1
+
+
+def test_failed_provider_call_gives_back_the_reserve(tmp_path):
+    root = _brain(tmp_path, ["a"])
+    assert meeting._complete(root, Chain(fail=True), "s", "u", T) == ""
+    assert managers.load_live(root, T) == 0

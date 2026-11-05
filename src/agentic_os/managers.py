@@ -3,6 +3,8 @@ in ~/brain/kai/managers/<project>.md. A zero-LLM tick finds due managers; only t
 call the provider chain. Never stores window titles, URLs or file contents."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import re
 from dataclasses import dataclass, field
@@ -337,19 +339,45 @@ def load_live(brain_root: Path, today: date) -> int:
     return _read_usage(brain_root).get(today.isoformat(), (0, 0, 0))[2]
 
 
-def add_usage(brain_root: Path, today: date, tokens: int, reminders: int, live: int = 0) -> None:
+@contextlib.contextmanager
+def usage_lock(brain_root: Path):
+    """Exclusive lock for any read-modify-write of usage.md (threads and processes)."""
+    p = _usage_path(brain_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p.with_name(p.name + ".lock"), "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _add_usage_unlocked(brain_root: Path, today: date, tokens: int, reminders: int, live: int) -> None:
     data = _read_usage(brain_root)
     t, r, lv = data.get(today.isoformat(), (0, 0, 0))
-    data[today.isoformat()] = (t + tokens, r + reminders, lv + live)
+    data[today.isoformat()] = (max(0, t + tokens), max(0, r + reminders), max(0, lv + live))
     keep = sorted(data)[-60:]
     lines = ["# Manager token usage (estimated, 4 characters per token)",
              f"# cap per day: {DAILY_TOKEN_CAP} (reminders), {LIVE_DAILY_CAP} (live chat)"]
     lines += [f"{d} tokens={data[d][0]} reminders={data[d][1]} live={data[d][2]}" for d in keep]
     p = _usage_path(brain_root)
-    p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text("\n".join(lines) + "\n")
     os.replace(tmp, p)
+
+
+def add_usage(brain_root: Path, today: date, tokens: int, reminders: int, live: int = 0) -> None:
+    with usage_lock(brain_root):
+        _add_usage_unlocked(brain_root, today, tokens, reminders, live)
+
+
+def reserve_live(brain_root: Path, today: date, need: int, cap: int) -> bool:
+    """Check the live cap and reserve `need` tokens in one locked step."""
+    with usage_lock(brain_root):
+        if load_live(brain_root, today) + need > cap:
+            return False
+        _add_usage_unlocked(brain_root, today, 0, 0, need)
+        return True
 
 
 def is_een(brain_root: Path, project: str) -> bool:
