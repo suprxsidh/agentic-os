@@ -1,6 +1,8 @@
 # src/agentic_os/ui/app.py
 from __future__ import annotations
 
+import subprocess
+
 from AppKit import (
     NSApplication,
     NSApplicationActivationPolicyAccessory,
@@ -24,6 +26,15 @@ from .scheduler import (
 )
 
 HOTKEY_SPEC = "⌥Space"
+MEETING_APP = "KaiMeetingRoom"
+
+
+def open_meeting_room() -> None:
+    """Open the Kai meeting room app. The old capture panel stays in the code."""
+    try:
+        subprocess.Popen(["open", "-a", MEETING_APP])
+    except OSError:
+        pass
 
 
 class AppDelegate(NSObject):
@@ -60,7 +71,7 @@ class AppDelegate(NSObject):
         self.capture_panel.setup_(self.status.button())
 
         self.hotkeys = HotKeyManager()
-        self.hotkeys.register(HOTKEY_SPEC, self.capture_panel.toggle)
+        self.hotkeys.register(HOTKEY_SPEC, open_meeting_room)
 
         self.scheduler = DigestScheduler.alloc().init()
         self.scheduler.start()
@@ -78,7 +89,8 @@ class AppDelegate(NSObject):
         self.manager_scheduler.start()
 
     def togglePanel_(self, sender):
-        self.capture_panel.toggle()
+        # Menu-bar click opens the meeting room; capture_panel.toggle() still works if wired back.
+        open_meeting_room()
 
 
 def _install_edit_menu(app) -> None:
