@@ -507,3 +507,89 @@ def status_text(brain_root: Path, today: date) -> str:
     lines.append(f"tokens today: {tokens} of {DAILY_TOKEN_CAP}")
     lines.append(f"reminders today: {sent} of {MAX_REMINDERS_PER_DAY}")
     return "\n".join(lines)
+
+
+# --- seed and reply (task 9) -------------------------------------------------
+
+STALE_AFTER_DAYS = 30
+REPLY_WORDS = ("active", "stale", "blocked", "done", "closed", "home")
+
+
+def _last_commit_date(folder: str) -> date | None:
+    """Date of the last git commit touching the folder, or None (no folder, not a repo)."""
+    import subprocess
+    from datetime import datetime
+
+    if not os.path.isdir(folder):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", folder, "log", "-1", "--format=%cI", "--", "."],
+                           capture_output=True, text=True, timeout=10)
+        out = r.stdout.strip()
+        return datetime.fromisoformat(out).date() if r.returncode == 0 and out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def last_touch(brain_root: Path, project: str) -> date | None:
+    """Later of the last git commit and the brain note's modified date."""
+    from datetime import datetime
+
+    days: list[date] = []
+    try:
+        days.append(datetime.fromtimestamp((brain_root / "projects" / f"{project}.md").stat().st_mtime).date())
+    except OSError:
+        pass
+    folder = project_paths(brain_root).get(project)
+    if folder and (c := _last_commit_date(folder)):
+        days.append(c)
+    return max(days) if days else None
+
+
+def seed(brain_root: Path, today: date) -> list[tuple[str, str, date]]:
+    """One manager file per ~/brain/projects/*.md that has none. More than 30 days since
+    the last touch = stale, else active. Hidden projects still get a file. Existing
+    files are never overwritten. Returns (project, band, last touch) for new files."""
+    out = []
+    for note in sorted((brain_root / "projects").glob("*.md")):
+        project = note.stem
+        try:
+            _check_name(project)
+        except ValueError:
+            continue
+        if _path(brain_root, project).exists():
+            continue
+        touched = last_touch(brain_root, project) or today
+        band = "stale" if (today - touched).days > STALE_AFTER_DAYS else "active"
+        save_manager(brain_root, Manager(project=project, band=band, last_contact=touched))
+        out.append((project, band, touched))
+    return out
+
+
+def reply(brain_root: Path, project: str, word: str, today: date) -> str:
+    """Apply his answer. Raises ValueError for an unknown project or word."""
+    _check_name(project)
+    if word not in REPLY_WORDS:
+        raise ValueError(f"unknown word {word!r}, use one of: {', '.join(REPLY_WORDS)}")
+    if not (brain_root / "projects" / f"{project}.md").exists() and not _path(brain_root, project).exists():
+        raise ValueError(f"no project {project!r}")
+    m = load_manager(brain_root, project, today)
+    if word == "home":
+        if m.band == "hard_completed":
+            return f"{project} is closed. Nothing to defer."
+        last = m.pending[-1] if m.pending else ""
+        text = re.sub(r"^\d{4}-\d{2}-\d{2}:\s*", "", last) or template_reminder(m)
+        m.deferred, m.deferred_text, m.deferred_since = True, text, today
+        save_manager(brain_root, m)
+        return f"{project}: will remind you next time you are home."
+    band = {"active": "active", "stale": "stale", "blocked": "blocked",
+            "done": "completed", "closed": "hard_completed"}[word]
+    m.band = band
+    m.pending, m.session_pending = [], False
+    m.deferred, m.deferred_text, m.deferred_since = False, "", None
+    if band == "active":
+        m.last_contact = today
+    elif band != "hard_completed":
+        m.last_reminded = today  # cadence restarts from his answer
+    save_manager(brain_root, m)
+    return f"{project}: band is now {band}."

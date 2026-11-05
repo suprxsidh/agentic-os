@@ -106,8 +106,23 @@ def _activity_cmd(args) -> int:
 def _managers_cmd(args) -> int:
     from . import managers
 
+    today = date.today()
     if args.action == "status":
-        print(managers.status_text(brain_root(), date.today()))
+        print(managers.status_text(brain_root(), today))
+    elif args.action == "seed":
+        rows = managers.seed(brain_root(), today)
+        for project, band, touched in rows:
+            print(f"{project}: {band} (last touch {touched.isoformat()})")
+        print(f"seeded {len(rows)} managers")
+    else:
+        if not args.project or not args.word:
+            print("usage: agentic managers reply <project> <active|stale|blocked|done|closed|home>")
+            return 2
+        try:
+            print(managers.reply(brain_root(), args.project, args.word, today))
+        except ValueError as exc:
+            print(f"error: {exc}")
+            return 2
     return 0
 
 
@@ -199,7 +214,9 @@ def main(argv: list[str] | None = None) -> int:
     p_act.add_argument("action", choices=["status"])
 
     p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
-    p_mgr.add_argument("action", choices=["status"])
+    p_mgr.add_argument("action", choices=["status", "seed", "reply"])
+    p_mgr.add_argument("project", nargs="?")
+    p_mgr.add_argument("word", nargs="?", choices=["active", "stale", "blocked", "done", "closed", "home"])
 
     args = ap.parse_args(argv)
     if args.cmd == "managers":
