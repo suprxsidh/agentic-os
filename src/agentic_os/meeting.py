@@ -185,26 +185,52 @@ def _parse_picks(reply: str, names: list[str]) -> tuple[list[str], str]:
     return [n for _, n in sorted(found)], ""
 
 
+_WORD = re.compile(r"[a-z0-9]{3,}")
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.lower()))
+
+
+def candidates(brain_root: Path, text: str, today: date, limit: int = 10) -> list[str]:
+    """Pre-filter for routing, no model call. EEN and closed projects never appear.
+    Score = words shared with name, personality and digest, plus a small boost for a
+    manager with an ask. With no overlap at all: the most recently touched."""
+    items = [m for m in managers.list_managers(brain_root, today)
+             if m.band != "hard_completed" and not is_een(brain_root, m.project)]
+    want = _words(text)
+    scored = []
+    for m in items:
+        have = _words(m.project.replace("-", " ").replace("_", " ")) | _words(m.personality) \
+            | _words(managers.digest(brain_root, m.project))
+        hits = len(want & have)
+        if hits:
+            scored.append((hits + (0.5 if m.ask else 0), m.project))
+    if scored:
+        scored.sort(key=lambda t: (-t[0], t[1]))
+        return [p for _, p in scored[:limit]]
+    recent = sorted(items, key=lambda m: (m.last_contact or date.min), reverse=True)
+    return [m.project for m in recent[:limit]]
+
+
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the managers, picks those that fit, collects their answers.
     Returns picked, answers, ranked, note. EEN and closed projects are never sent to
     the model. No fit: nobody is seated."""
-    items = [m for m in managers.list_managers(brain_root, today)
-             if m.band != "hard_completed" and not is_een(brain_root, m.project)]
+    names = candidates(brain_root, text, today)
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
-    if not items:
+    if not names:
         return {**empty, "note": NO_FIT_NOTE}
     lines = []
-    for m in items:
-        last = _one_line(m.notes[-1]) if m.notes else ""
-        lines.append(f"- {m.project} [{m.band}] {_one_line(m.personality)} {last}"[:200])
+    for n in names:
+        m = managers.load_manager(brain_root, n, today)
+        lines.append(f"- {n} [{m.band}] {_one_line(managers.digest(brain_root, n))[:100]}".rstrip())
     user = ("Projects:\n" + "\n".join(lines) + f"\nOwner says: {_one_line(text)}")
     reply = _complete(brain_root, chain, _ROUTE_SYSTEM, user, today)
     if reply is None:
         return {**empty, "note": OUT_OF_BUDGET}
     if not reply:
         return {**empty, "note": ROUTE_FAIL_NOTE}
-    names = [m.project for m in items]
     picked, note = _parse_picks(reply, names)
     picked = [p for p in dict.fromkeys(picked) if p in names]
     seated = seat(brain_root, today, [], picked, include_asking=False)

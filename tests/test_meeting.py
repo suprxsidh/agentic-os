@@ -352,3 +352,40 @@ def test_digest_unstructured_note_uses_first_800_chars_after_title(tmp_path):
 def test_digest_missing_or_bad_file_gives_empty_string(tmp_path):
     assert managers.digest(tmp_path, "nope") == ""
     assert managers.digest(tmp_path, "../x") == ""
+
+
+# --- routing prefilter ---------------------------------------------------------
+
+def test_candidates_score_by_word_overlap_and_skip_een_and_closed(tmp_path):
+    root = _brain(tmp_path, ["eagle-eye-networks", "guitar-app", "outlier", "other"])
+    _note(root, "outlier", "# outlier\n## Current state\n- stock screener for dividends\n")
+    managers.save_manager(root, managers.Manager("done-guitar", "hard_completed", last_contact=T))
+    got = meeting.candidates(root, "any guitar ideas, or a dividends screener?", T)
+    assert got[:2] in (["guitar-app", "outlier"], ["outlier", "guitar-app"])
+    assert "eagle-eye-networks" not in got and "done-guitar" not in got and "other" not in got
+
+
+def test_candidates_ask_boost_breaks_a_tie(tmp_path):
+    root = _brain(tmp_path, ["alpha-game", "beta-game"])
+    managers.set_ask(root, "beta-game", "tonight?")
+    assert meeting.candidates(root, "game", T)[0] == "beta-game"
+
+
+def test_candidates_no_overlap_falls_back_to_most_recent_ten(tmp_path):
+    root = _brain(tmp_path, [f"p{i:02d}" for i in range(15)])
+    for i in range(15):
+        m = managers.load_manager(root, f"p{i:02d}", T)
+        m.last_contact = date(2026, 10, 1 + i)
+        managers.save_manager(root, m)
+    got = meeting.candidates(root, "zzzz qqqq", T)
+    assert len(got) == 10 and got[0] == "p14" and "p04" not in got and "p05" in got
+
+
+def test_kai_route_sends_only_candidates_one_line_each(tmp_path):
+    root = _brain(tmp_path, [f"proj{i:02d}" for i in range(30)] + ["guitar-app"])
+    chain = Chain(picks=["guitar-app"])
+    r = meeting.kai_route(root, "guitar tonight", chain, T)
+    assert r["picked"] == ["guitar-app"]
+    route = [c for c in chain.calls if c[1] == meeting._ROUTE_SYSTEM][0][2][0].content
+    assert "guitar-app [active]" in route and route.count("\n- ") <= 10
+    assert "proj05" not in route
