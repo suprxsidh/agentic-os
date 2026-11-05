@@ -14,7 +14,7 @@ from .managers import _one_line, _plan_head, est_tokens, is_een
 LIVE_DAILY_CAP = managers.LIVE_DAILY_CAP  # 100_000 tokens a day
 MAX_SEATS = 6
 CHAT_OUTPUT_RESERVE = 300
-MAX_REPLY_CHARS = 400
+MAX_REPLY_CHARS = 240
 PLAN_LINES = 15
 PLAN_CHARS = 1500
 

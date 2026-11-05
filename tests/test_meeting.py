@@ -389,3 +389,43 @@ def test_kai_route_sends_only_candidates_one_line_each(tmp_path):
     route = [c for c in chain.calls if c[1] == meeting._ROUTE_SYSTEM][0][2][0].content
     assert "guitar-app [active]" in route and route.count("\n- ") <= 10
     assert "proj05" not in route
+
+
+# --- measurement ----------------------------------------------------------------
+
+def test_reply_cap_is_240_and_batch_reserve_scales_per_project():
+    assert meeting.MAX_REPLY_CHARS == 240
+    assert meeting.many_reserve(1) == 100 and meeting.many_reserve(6) == 400
+
+
+def _prompt_tokens(call):
+    return managers.est_tokens(call[1]) + managers.est_tokens(call[2][0].content)
+
+
+def test_measure_prompt_sizes_with_48_managers_and_six_big_notes(tmp_path, capsys):
+    root = tmp_path
+    (root / "projects").mkdir()
+    big = [f"big{i}" for i in range(6)]
+    body = ("## Current state\n- " + "state " * 100 + "\n\nBlocked on: " + "block " * 20 +
+            "\nNext 3: " + "step " * 30 + "\n")
+    for n in big + [f"small{i:02d}" for i in range(42)]:
+        text = f"# {n}\n" + (body + "filler " * 400)[:3000] if n in big else f"# {n}\nshort note\n"
+        (root / "projects" / f"{n}.md").write_text(text)
+        managers.save_manager(root, managers.Manager(
+            n, personality="dry, blunt and short", last_contact=T,
+            ask="tonight?" if n in big else ""))
+    chain = Chain()
+    meeting.broadcast(root, "what is the state of things?", chain, T)
+    a = _prompt_tokens(chain.calls[0])
+    chain = Chain(picks=big)
+    r = meeting.kai_route(root, "zzzz qqqq", chain, T)
+    route_call = [c for c in chain.calls if c[1] == meeting._ROUTE_SYSTEM][0]
+    b = _prompt_tokens(route_call)
+    reply_route = json.dumps({"picked": big, "note": "Which one?"})
+    reply_many = json.dumps({n: chain.answer for n in big})
+    total = sum(_prompt_tokens(c) + managers.est_tokens(
+        reply_route if c[1] == meeting._ROUTE_SYSTEM else reply_many) for c in chain.calls)
+    with capsys.disabled():
+        print(f"\nMEASURE fixture: broadcast prompt={a} routing prompt={b} full Kai question={total} est tokens")
+    assert len(r["answers"]) == 6
+    assert a < 1500 and b < 1000 and total < 3000
