@@ -56,9 +56,12 @@ public final class RoomViewModel: ObservableObject {
         do {
             managers = try await engine.list()
             seatedNames = []
-            // Asking managers first, then ones the engine seated, then fill with active ones.
-            seat(managers.filter { $0.isAsking }.sorted(by: Manager.askOrder).map(\.project) + managers.filter { $0.seated }.map(\.project)
-                 + managers.filter { !$0.isStale }.map(\.project))
+            // Same rule as the engine: closed managers never sit. Asking managers first
+            // (oldest ask first), then the engine's picks, then active ones as fill.
+            let open = managers.filter { $0.band != "hard_completed" }
+            seat(open.filter { $0.isAsking }.sorted(by: Manager.askOrder).map(\.project)
+                 + open.filter { $0.seated }.map(\.project)
+                 + open.filter { $0.band != "stale" && $0.band != "completed" }.map(\.project))
             error = nil
         } catch { self.error = error.localizedDescription }
     }

@@ -87,4 +87,15 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(vm.asking.map(\.project), ["z", "a", "b", "n"])
         XCTAssertEqual(Array(vm.seatedNames.prefix(4)), ["z", "a", "b", "n"])
     }
+
+    func testHardCompletedNeverSeats() async {
+        let e = StubEngine([
+            Manager(project: "closed-asking", band: "hard_completed", ask: "q", askSince: "2026-11-01", seated: true),
+            Manager(project: "closed", band: "hard_completed"),
+            Manager(project: "done", band: "completed"),
+            Manager(project: "live"),
+        ])
+        let vm = RoomViewModel(engine: e); await vm.refresh()
+        XCTAssertEqual(vm.seatedNames, ["live"])
+    }
 }
