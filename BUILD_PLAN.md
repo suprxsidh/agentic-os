@@ -352,3 +352,11 @@ generator is a **still-open decision** the user hadn't re-confirmed as of this s
 - Deferred to Phase 2: browser domain and project folder (need Automation/Accessibility permission).
 - Manual step for Suprasidh at home: `agentic routines learn-home --confirm`.
 - RAM numbers: `docs/RAM_GATE.md` (Kai Phase 1 section).
+
+## Kai phase 2: managers, notify only (2026-11-05)
+
+Built, commits `bd65595` to `a272425`. 695 tests pass. Seeded 43 managers (13 active, 30 stale). `agentd` restarted, pid 35488, RSS 118 to 148 MB. First live reminder not yet seen. Open: SessionEnd hook entry in settings.json; first real reminder; interface redesign is phase 5.
+
+## Kai phase 5: meeting room (2026-11-05)
+
+Built, commits `69e4368` to `e001e0b`. 748 Python tests and 13 Swift tests pass. Review found 4 bugs, all fixed. agentd RSS about 120 MB. Open: live test of say/broadcast/kai against a real model; SessionEnd hook entry; phase 4 (green-light sessions) not built; real character art later.

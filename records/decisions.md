@@ -9,3 +9,15 @@
 | 2026-11-04 | "sure ur call" (chosen: `claude-work-no-mods -p`, Dispatch v2 untouched) | Green-light sessions |
 | 2026-11-04 | "id like a notification on my mac, dont want to connect my phone right now" | Delivery channel v1 |
 | 2026-11-04 | "we can do the interface part later. thats the final layer" | Interface out of this spec |
+| 2026-11-05 | "start everything that i haven't touched in more than a month as stale. when managers ask me, ill tell them whether to close it or update status" | Phase 2 initial bands |
+| 2026-11-05 | "i kinda wanna redesign kai's current interface. i realised im not really using it for scheduling stuff or reminders. this is the interface i said we'll talk about later" | Phase 2 replies via CLI; interface redesign = phase 5, separate design |
+| 2026-11-05 | "no need, u can build" | Phase 2 starts now, no wait for 2026-11-11 |
+| 2026-11-05 | "i was open to phone only if i have always on agents. but if we're not doing that, lets limit scope to laptop only" | Phase 5 interface: laptop only, no phone, no always-on agents (opendots-style dots dropped on price) |
+| 2026-11-05 | "bro B+C. i dont want it to feel like slack ... assign a fictional character to each manager ... a place where i can talk to all, all can talk to me, i can talk one on one, or talk to kai and disperse instructions" | Phase 5 layout and talk modes |
+| 2026-11-05 | "have emoji's as placeholders now. we can add characters later" | Characters: emoji in v1 |
+| 2026-11-05 | "replace it with this interace" (re: retire the old ⌥Space panel) | Phase 5: meeting room replaces the panel |
+| 2026-11-05 | "sure ig" (separate 100k tokens/day cap for live chat) | Phase 5 live chat budget |
+| 2026-11-05 | "yes - look at my github, in case there are other projects there without a brain" | Brain note for outlier; GitHub repos without notes reviewed |
+| 2026-11-05 | "mark boardom and guitar app as gated-stale" then "yes" (meaning blocked stale) | boardom, guitar-app band = blocked stale |
+| 2026-11-05 | "hvnt read it but trust u, sure" | Meeting-room design doc approved; next step = build plan |
+| 2026-11-05 | "yeah sure add managers. yes, those are the same projects" | Managers for anilist-continue, batterylab, binge-butler, velanthor-rpg; ari-verse = ariana-world |

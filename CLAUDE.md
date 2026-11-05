@@ -150,3 +150,22 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Eq/virtual outputs (eqMac, BlackHole) count as speakers. Extra headphone names go in `~/brain/kai/headphones.txt`.
 - Place needs 2 matching reads (60 s apart) before the rule acts.
 - Learn home once: `agentic routines learn-home --confirm`.
+
+## Kai managers (phase 2, built 2026-11-05)
+
+- One file per project in `~/brain/kai/managers/`. Bands: active, stale, blocked, completed, hard completed.
+- `agentd` checks every 5 min with zero LLM. Only due managers call Haiku. Cap: 200k tokens a day, 2 reminders a day, oldest first.
+- EEN projects never reach a provider. The notification names the project only.
+- CLI: `agentic managers seed|status|reply <project> <word>`. Words: active, stale, blocked, done, closed, home.
+- Seed rule: untouched over 30 days = stale.
+- The `SessionEnd` hook (`~/.claude/hooks/kai-session-end.sh`) needs a `settings.json` entry. Not added yet.
+- Not built: "test results" trigger for active managers.
+
+## Kai meeting room (phase 5, built 2026-11-05)
+
+- Window: native SwiftUI app in `meeting-room/`. `meeting-room/build-app.sh` installs `~/Applications/KaiMeetingRoom.app`. The menu-bar click and ⌥Space open it. Old panel code stays, unused.
+- The window only calls `agentic managers list|say|broadcast|kai|green|deadline` (one JSON object each). It writes no state.
+- Engine: `meeting.py`. 6 seats at most. EEN projects never reach a model. Live chat cap 100k tokens a day (`live=` in `usage.md`), apart from the 200k reminder cap.
+- Manager file fields: `character` (emoji for now), `personality`, `ask`, `ask_since`, `green_light`, deadlines.
+- Green light only records yes or stop. Starting a session is phase 4, not built.
+- Not tested live: `say`, `broadcast`, `kai` against a real model.

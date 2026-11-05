@@ -9,3 +9,4 @@ build/
 *.egg-info/
 .headroom/
 meeting-room/.build/
+.superpowers/
