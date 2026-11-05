@@ -121,3 +121,36 @@ def test_list_json_asking_first_oldest_ask_then_name(room, capsys):
     assert names == ["delta", "gamma", "beta", "alpha"]
     rows = {r["project"]: r for r in data["managers"]}
     assert rows["delta"]["ask_since"] == "2026-11-01" and rows["alpha"]["ask_since"] == ""
+
+
+@pytest.fixture
+def dash(room):
+    root, chain = room
+    (root / "projects" / "-x.md").write_text("# x\n")
+    managers.save_manager(root, managers.Manager("-x", last_contact=date.today()))
+    return root, chain
+
+
+def test_dash_project_say(dash, capsys):
+    code, data = _run(capsys, "say", "--", "-x", "hello", "there")
+    assert code == 0 and data["project"] == "-x" and data["text"] == "Fine."
+
+
+def test_dash_project_green(dash, capsys):
+    root, _ = dash
+    code, data = _run(capsys, "green", "--", "-x", "stop")
+    assert code == 0 and managers.load_manager(root, "-x", date.today()).band == "blocked"
+
+
+def test_dash_project_deadline(dash, capsys):
+    root, _ = dash
+    code, data = _run(capsys, "deadline", "--", "-x", "2026-12-01", "demo day")
+    assert code == 0
+    assert managers.load_manager(root, "-x", date.today()).deadlines == ["2026-12-01 demo day"]
+
+
+def test_dash_project_reply(dash, capsys):
+    root, _ = dash
+    code = cli.main(["managers", "reply", "--", "-x", "done"])
+    assert code == 0 and "completed" in capsys.readouterr().out
+    assert managers.load_manager(root, "-x", date.today()).band == "completed"

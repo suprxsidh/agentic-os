@@ -142,7 +142,7 @@ def _meeting_verb(args) -> dict:
             for m in rows]}
     if args.action == "say":
         if len(parts) < 2:
-            raise ValueError("usage: agentic managers say <project> <text>")
+            raise ValueError("usage: agentic managers say -- <project> <text...>")
         text = meeting.say(root, parts[0], " ".join(parts[1:]), _LazyChain(), today)
         return {"project": parts[0], "text": text}
     if args.action == "broadcast":
@@ -155,11 +155,11 @@ def _meeting_verb(args) -> dict:
         return meeting.kai_route(root, " ".join(parts), _LazyChain(), today)
     if args.action == "green":
         if len(parts) != 2:
-            raise ValueError("usage: agentic managers green <project> yes|stop")
+            raise ValueError("usage: agentic managers green -- <project> yes|stop")
         return {"message": managers.green(root, parts[0], parts[1], today)}
     # deadline
     if len(parts) < 3:
-        raise ValueError("usage: agentic managers deadline <project> <YYYY-MM-DD> <text>")
+        raise ValueError("usage: agentic managers deadline -- <project> <YYYY-MM-DD> <text...>")
     managers._known(root, parts[0])
     try:
         due = _date.fromisoformat(parts[1])
@@ -196,7 +196,7 @@ def _managers_cmd(args) -> int:
         print(f"seeded {len(rows)} managers")
     else:
         if not args.project or not word:
-            print("usage: agentic managers reply <project> <active|stale|blocked|done|closed|home>")
+            print("usage: agentic managers reply -- <project> <active|stale|blocked|done|closed|home>")
             return 2
         try:
             print(managers.reply(brain_root(), args.project, word, today))

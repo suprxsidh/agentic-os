@@ -76,17 +76,23 @@ public struct ProcessEngine: Engine {
         try Self.decode(ManagerList.self, from: await run(["managers", "list", "--json"])).managers
     }
     public func say(_ project: String, _ text: String) async throws -> SayReply {
-        try Self.decode(SayReply.self, from: await run(["managers", "say", project, "--", text]))
+        try Self.decode(SayReply.self, from: await run(Self.sayArgs(project, text)))
     }
     public func broadcast(_ text: String) async throws -> [String: String] {
-        try Self.decode(BroadcastReply.self, from: await run(["managers", "broadcast", "--", text])).answers
+        try Self.decode(BroadcastReply.self, from: await run(Self.broadcastArgs(text))).answers
     }
     public func kai(_ text: String) async throws -> KaiReply {
-        try Self.decode(KaiReply.self, from: await run(["managers", "kai", "--", text]))
+        try Self.decode(KaiReply.self, from: await run(Self.kaiArgs(text)))
     }
     public func green(_ project: String, _ word: String) async throws -> String {
-        try Self.decode(MessageReply.self, from: await run(["managers", "green", project, word])).message
+        try Self.decode(MessageReply.self, from: await run(Self.greenArgs(project, word))).message
     }
+
+    // Positionals go after "--" so a project or text that starts with "-" is not an option.
+    static func sayArgs(_ project: String, _ text: String) -> [String] { ["managers", "say", "--", project, text] }
+    static func broadcastArgs(_ text: String) -> [String] { ["managers", "broadcast", "--", text] }
+    static func kaiArgs(_ text: String) -> [String] { ["managers", "kai", "--", text] }
+    static func greenArgs(_ project: String, _ word: String) -> [String] { ["managers", "green", "--", project, word] }
 
     static func decode<T: Decodable>(_ t: T.Type, from data: Data) throws -> T {
         do { return try JSONDecoder().decode(t, from: data) }

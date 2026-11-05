@@ -34,6 +34,13 @@ final class EngineTests: XCTestCase {
         catch { XCTAssertEqual(error as? EngineError, .binaryNotFound) }
     }
 
+    func testPositionalsComeAfterDoubleDash() {
+        XCTAssertEqual(ProcessEngine.sayArgs("-x", "-hi"), ["managers", "say", "--", "-x", "-hi"])
+        XCTAssertEqual(ProcessEngine.greenArgs("-x", "yes"), ["managers", "green", "--", "-x", "yes"])
+        XCTAssertEqual(ProcessEngine.broadcastArgs("-hi"), ["managers", "broadcast", "--", "-hi"])
+        XCTAssertEqual(ProcessEngine.kaiArgs("-hi"), ["managers", "kai", "--", "-hi"])
+    }
+
     func testChattyStderrDoesNotHang() async {
         let e = ProcessEngine(binary: URL(fileURLWithPath: "/bin/sh"))
         let script = "head -c 300000 /dev/zero | tr '\\0' x >&2; echo '{\"managers\": []}'"
