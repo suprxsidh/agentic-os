@@ -1,0 +1,113 @@
+import Foundation
+import Combine
+
+public enum InputMode: String, CaseIterable, Identifiable, Sendable {
+    case everyone = "Everyone"
+    case kai = "Kai"
+    case oneOnOne = "One-on-one"
+    public var id: String { rawValue }
+}
+
+@MainActor
+public final class RoomViewModel: ObservableObject {
+    public static let seatCap = 6
+
+    @Published public private(set) var managers: [Manager] = []
+    @Published public private(set) var seatedNames: [String] = []
+    @Published public private(set) var bubbles: [String: String] = [:]
+    @Published public private(set) var ranked: [String] = []
+    @Published public private(set) var kaiNote = ""
+    @Published public private(set) var greenResults: [String: String] = [:]
+    @Published public private(set) var busy = false
+    @Published public private(set) var error: String?
+    @Published public var mode: InputMode = .everyone
+    @Published public var oneOnOneProject: String?
+    @Published public var input = ""
+
+    private let engine: Engine
+
+    public init(engine: Engine) { self.engine = engine }
+
+    public var seated: [Manager] {
+        seatedNames.compactMap { n in managers.first { $0.project == n } }
+    }
+
+    /// Managers with an ask. Order is the engine's order (oldest ask first).
+    public var asking: [Manager] { managers.filter { $0.isAsking } }
+
+    /// "date project text", soonest date first.
+    public var deadlines: [(project: String, line: String)] {
+        managers.flatMap { m in m.deadlines.map { (m.project, $0) } }
+            .sorted { $0.1 < $1.1 }
+    }
+
+    public var offscreenCount: Int { max(0, managers.count - seatedNames.count) }
+
+    /// Seat the named managers first, then keep whoever sat before. Never more than 6.
+    public func seat(_ names: [String]) {
+        var out: [String] = []
+        for n in names + seatedNames where !out.contains(n) && managers.contains(where: { $0.project == n }) {
+            out.append(n)
+        }
+        seatedNames = Array(out.prefix(Self.seatCap))
+    }
+
+    public func refresh() async {
+        do {
+            managers = try await engine.list()
+            seatedNames = []
+            // Asking managers first, then ones the engine seated, then fill with active ones.
+            seat(managers.filter { $0.isAsking }.map(\.project) + managers.filter { $0.seated }.map(\.project)
+                 + managers.filter { !$0.isStale }.map(\.project))
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// Re-read the list without resetting who sits where.
+    private func reload() async {
+        if let m = try? await engine.list() { managers = m; seatedNames = seatedNames.filter { n in m.contains { $0.project == n } } }
+    }
+
+    public func submit() async {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy else { return }
+        if mode == .oneOnOne && oneOnOneProject == nil { error = "Pick a manager first."; return }
+        busy = true; error = nil
+        defer { busy = false }
+        do {
+            switch mode {
+            case .everyone:
+                let answers = try await engine.broadcast(text)
+                kaiNote = ""; ranked = []
+                seat(answers.keys.sorted())
+                for (k, v) in answers { bubbles[k] = v.isEmpty ? "…" : v }
+            case .kai:
+                let r = try await engine.kai(text)
+                kaiNote = r.note
+                ranked = r.ranked
+                seat(r.picked)
+                for (k, v) in r.answers { bubbles[k] = v.isEmpty ? "…" : v }
+            case .oneOnOne:
+                let p = oneOnOneProject!
+                let r = try await engine.say(p, text)
+                seat([p])
+                bubbles[p] = r.text.isEmpty ? "…" : r.text
+            }
+            input = ""
+            await reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    public func green(_ project: String, _ word: String) async {
+        do {
+            greenResults[project] = try await engine.green(project, word)
+            await reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    public func talkTo(_ project: String) {
+        mode = .oneOnOne
+        oneOnOneProject = project
+        seat([project])
+    }
+}

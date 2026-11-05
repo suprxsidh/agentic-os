@@ -1,0 +1,42 @@
+import SwiftUI
+
+struct InputBar: View {
+    @ObservedObject var vm: RoomViewModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let e = vm.error { Text(e).font(.system(size: 11)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
+            HStack(spacing: 8) {
+                Picker("", selection: $vm.mode) {
+                    ForEach(InputMode.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(width: 260).labelsHidden()
+                if vm.mode == .oneOnOne {
+                    Picker("", selection: $vm.oneOnOneProject) {
+                        Text("Pick a seat").tag(String?.none)
+                        ForEach(vm.seated) { Text("\($0.character) \($0.project)").tag(String?.some($0.project)) }
+                        Divider()
+                        ForEach(vm.managers.filter { m in !vm.seatedNames.contains(m.project) }) {
+                            Text("\($0.character) \($0.project)").tag(String?.some($0.project))
+                        }
+                    }.frame(width: 180).labelsHidden()
+                }
+                TextField(placeholder, text: $vm.input)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await vm.submit() } }
+                if vm.busy { ProgressView().controlSize(.small) }
+                Button("Send") { Task { await vm.submit() } }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(vm.busy)
+            }
+        }
+        .padding(12)
+    }
+
+    var placeholder: String {
+        switch vm.mode {
+        case .everyone: return "Ask everyone at the table"
+        case .kai: return "Tell Kai. She picks who answers"
+        case .oneOnOne: return "Talk to one manager"
+        }
+    }
+}
