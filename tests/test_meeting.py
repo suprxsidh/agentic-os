@@ -248,3 +248,33 @@ def test_seat_sorts_asking_by_ask_since_none_last_then_name(tmp_path):
         m.ask, m.ask_since = "q", since
         managers.save_manager(root, m)
     assert meeting.seat(root, T, [], []) == ["c", "b", "d", "a"]
+
+
+# --- digest (perf: cheaper chat) ---------------------------------------------
+
+def _note(tmp_path, name, body):
+    (tmp_path / "projects").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "projects" / f"{name}.md").write_text(body)
+
+
+def test_digest_structured_note_takes_state_blocked_next_in_order(tmp_path):
+    _note(tmp_path, "a", "# a\n\nintro junk\n\n## Current state (checked today)\n\n- built the engine\n- tests green\n"
+          "- third point\n- fourth point\n\n## Other\nNext 3 mentioned late\n"
+          "Blocked on: the API key. Next 3: ship, test, write docs.\n")
+    d = managers.digest(tmp_path, "a")
+    assert len(d) <= 800
+    assert d.index("built the engine") < d.index("third point") < d.index("Blocked on: the API key")
+    assert d.index("Blocked on") < d.index("Next 3: ship")
+    assert "fourth point" not in d and "intro junk" not in d
+    assert "Next 3: ship, test, write docs." in d
+
+
+def test_digest_unstructured_note_uses_first_800_chars_after_title(tmp_path):
+    _note(tmp_path, "b", "# b\n" + "x" * 2000)
+    d = managers.digest(tmp_path, "b")
+    assert d == "x" * 800
+
+
+def test_digest_missing_or_bad_file_gives_empty_string(tmp_path):
+    assert managers.digest(tmp_path, "nope") == ""
+    assert managers.digest(tmp_path, "../x") == ""

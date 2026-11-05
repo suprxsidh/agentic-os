@@ -405,6 +405,44 @@ def _plan_head(brain_root: Path, project: str) -> str:
         return ""
 
 
+DIGEST_CHARS = 800
+
+
+def _clip(text: str, n: int) -> str:
+    text = _one_line(text.replace("**", "")).strip(" -*\t")
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def digest(brain_root: Path, project: str) -> str:
+    """Short no-model summary of a brain note, at most 800 chars: first lines under
+    "Current state", the "Blocked on:" line, the "Next 3:" line. Never raises."""
+    try:
+        text = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
+        lines = text.splitlines()
+        parts: list[str] = []
+        for i, ln in enumerate(lines):
+            if ln.lstrip().startswith("#") and "current state" in ln.lower():
+                for nxt in lines[i + 1:]:
+                    if nxt.lstrip().startswith("#"):
+                        break
+                    if nxt.strip() and len(parts) < 3:
+                        parts.append(_clip(nxt, 150))
+                break
+        flat = text.replace("**", "")
+        mb = re.search(r"Blocked on:[^\n]*", flat)
+        if mb:
+            parts.append(_clip(re.split(r"Next 3\b", mb.group(0))[0], 150))
+        mn = re.search(r"Next 3\b[^:\n]*:[^\n]*", flat)
+        if mn:
+            parts.append(_clip(mn.group(0), 250))
+        if parts:
+            return "\n".join(parts)[:DIGEST_CHARS]
+        body = "\n".join(lines[1:] if lines and lines[0].startswith("#") else lines).strip()
+        return body[:DIGEST_CHARS]
+    except (OSError, ValueError):
+        return ""
+
+
 def template_reminder(m: Manager) -> str:
     return {
         "active": f"A session in {m.project} just ended. Anything to record?",
