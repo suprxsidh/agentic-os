@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 
 from agentic_os import managers, meeting
@@ -9,9 +10,9 @@ T = date(2026, 11, 5)
 class Chain:
     """Fake provider chain. Routing calls get `picks`; chat calls get `answer`."""
 
-    def __init__(self, picks=None, answer="Short answer.", fail=False, route_text=None):
+    def __init__(self, picks=None, answer="Short answer.", fail=False, route_text=None, many_text=None):
         self.calls, self.picks, self.answer, self.fail = [], picks or [], answer, fail
-        self.route_text = route_text
+        self.route_text, self.many_text = route_text, many_text
 
     def complete(self, tier, system, messages):
         self.calls.append((tier, system, messages))
@@ -21,6 +22,11 @@ class Chain:
         if system == meeting._ROUTE_SYSTEM:
             return self.route_text if self.route_text is not None else \
                 json.dumps({"picked": self.picks, "note": "Which one?"})
+        if system == meeting._MANY_SYSTEM:
+            if self.many_text is not None:
+                return self.many_text
+            names = re.findall(r"^## (\S+)", messages[0].content, re.M)
+            return json.dumps({n: self.answer for n in names})
         return self.answer
 
     def chat_calls(self):
@@ -49,25 +55,79 @@ def test_everyone_with_43_managers_seats_six_and_only_they_call_a_model(tmp_path
     root = _brain(tmp_path, [f"proj{i:02d}" for i in range(43)])
     chain = Chain()
     out = meeting.broadcast(root, "ideas?", chain, T)
-    assert len(out) == 6 and len(chain.calls) == 6
+    assert len(out) == 6 and len(chain.calls) == 1  # one batched call for all six
     called = [m.project for m in managers.list_managers(root, T)]
     assert len(meeting.seat(root, T, called, [])) == 6
 
 
-def test_live_cap_hit_mid_broadcast_rest_say_out_of_budget(tmp_path, monkeypatch):
+def test_live_cap_hit_broadcast_everyone_says_out_of_budget(tmp_path, monkeypatch):
     root = _brain(tmp_path, ["a", "b", "c"])
-    probe = Chain()
-    meeting.say(root, "a", "ideas?", probe, T)
-    _tier, system, msgs = probe.calls[0]
-    need = managers.est_tokens(system) + managers.est_tokens(msgs[0].content) + meeting.CHAT_OUTPUT_RESERVE
-    (root / "kai" / "managers" / "usage.md").unlink()
-    monkeypatch.setattr(meeting, "LIVE_DAILY_CAP", need + 50)  # room for exactly one call
+    monkeypatch.setattr(meeting, "LIVE_DAILY_CAP", 50)
     chain = Chain()
     out = meeting.broadcast(root, "ideas?", chain, T)
-    assert out["a"] == "Short answer."
-    assert out["b"] == meeting.OUT_OF_BUDGET and out["c"] == meeting.OUT_OF_BUDGET
+    assert out == {p: meeting.OUT_OF_BUDGET for p in "abc"}
+    assert len(chain.calls) == 0 and managers.load_live(root, T) == 0
+
+
+def test_say_many_reserves_then_settles_within_cap(tmp_path, monkeypatch):
+    root = _brain(tmp_path, ["a", "b"])
+    probe = Chain()
+    meeting.say_many(root, ["a", "b"], "ideas?", probe, T)
+    _t, system, msgs = probe.calls[0]
+    need = managers.est_tokens(system) + managers.est_tokens(msgs[0].content) + meeting.many_reserve(2)
+    (root / "kai" / "managers" / "usage.md").unlink()
+    monkeypatch.setattr(meeting, "LIVE_DAILY_CAP", need)  # room for exactly one batch
+    out = meeting.say_many(root, ["a", "b"], "ideas?", Chain(), T)
+    assert out == {"a": "Short answer.", "b": "Short answer."}
+    assert managers.load_live(root, T) <= need
+    again = meeting.say_many(root, ["a", "b"], "ideas?", Chain(), T)
+    assert again == {"a": meeting.OUT_OF_BUDGET, "b": meeting.OUT_OF_BUDGET}
+
+
+def test_say_many_one_call_een_fixed_and_never_in_prompt(tmp_path):
+    root = _brain(tmp_path, ["eagle-eye-networks", "kai", "a"])
+    chain = Chain()
+    out = meeting.say_many(root, ["eagle-eye-networks", "kai", "a"], "status?", chain, T)
+    assert "work project" in out["eagle-eye-networks"] and out["kai"] == out["a"] == "Short answer."
     assert len(chain.calls) == 1
-    assert managers.load_live(root, T) <= need + 50
+    assert "eagle" not in (chain.calls[0][1] + chain.calls[0][2][0].content).lower()
+
+
+def test_say_many_only_een_makes_no_call(tmp_path):
+    root = _brain(tmp_path, ["eagle-eye-networks"])
+    chain = Chain()
+    out = meeting.say_many(root, ["eagle-eye-networks"], "hi", chain, T)
+    assert "work project" in out["eagle-eye-networks"] and chain.calls == []
+
+
+def test_say_many_bad_json_gives_fallback_without_retry(tmp_path):
+    root = _brain(tmp_path, ["a", "b"])
+    chain = Chain(many_text="sorry, no json here")
+    out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
+    assert out == {"a": meeting.FALLBACK_LINE, "b": meeting.FALLBACK_LINE}
+    assert len(chain.calls) == 1
+
+
+def test_say_many_missing_key_gets_fallback_others_kept_and_lines_capped(tmp_path):
+    root = _brain(tmp_path, ["a", "b"])
+    chain = Chain(many_text=json.dumps({"a": "x\n" + "word " * 200}))
+    out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
+    assert "\n" not in out["a"] and 0 < len(out["a"]) <= meeting.MAX_REPLY_CHARS
+    assert out["b"] == meeting.FALLBACK_LINE
+
+
+def test_say_many_provider_failure_gives_back_reserve(tmp_path):
+    root = _brain(tmp_path, ["a", "b"])
+    out = meeting.say_many(root, ["a", "b"], "hi", Chain(fail=True), T)
+    assert out == {"a": meeting.FALLBACK_LINE, "b": meeting.FALLBACK_LINE}
+    assert managers.load_live(root, T) == 0
+
+
+def test_say_many_unknown_project_raises(tmp_path):
+    import pytest
+    root = _brain(tmp_path, ["a"])
+    with pytest.raises(ValueError):
+        meeting.say_many(root, ["a", "ghost"], "hi", Chain(), T)
 
 
 def test_kai_finds_no_fit_says_so_and_seats_none(tmp_path):
@@ -148,7 +208,21 @@ def test_prompt_holds_file_note_plan_head_and_personality(tmp_path):
     user = msgs[0].content
     assert "dry and blunt" in system
     assert "band: active" in user and "brain note text" in user
-    assert "plan line 40" in user and "plan line 41" not in user and "hello" in user
+    assert "plan line 15" in user and "plan line 16" not in user and "hello" in user
+
+
+def test_say_caps_plan_head_chars_and_uses_digest_not_whole_note(tmp_path):
+    folder = tmp_path / "code" / "a"
+    folder.mkdir(parents=True)
+    (folder / "BUILD_PLAN.md").write_text("\n".join("p" * 300 for _ in range(10)))
+    root = tmp_path / "brain"
+    (root / "projects").mkdir(parents=True)
+    (root / "projects" / "a.md").write_text(f"# a\n\n**Path:** {folder}\n" + "n" * 3000)
+    managers.save_manager(root, managers.Manager("a", last_contact=T))
+    chain = Chain()
+    meeting.say(root, "a", "hello", chain, T)
+    user = chain.calls[0][2][0].content
+    assert user.count("p" * 300) <= 5 and user.count("n") <= 800 + 20
 
 
 def test_live_usage_is_separate_and_old_lines_still_parse(tmp_path):

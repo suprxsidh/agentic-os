@@ -394,13 +394,15 @@ def is_een(brain_root: Path, project: str) -> bool:
     return "eagle eye" in path or "intern projects" in path
 
 
-def _plan_head(brain_root: Path, project: str) -> str:
+def _plan_head(brain_root: Path, project: str, lines: int = PLAN_HEAD_LINES,
+               chars: int | None = None) -> str:
     folder = project_paths(brain_root).get(project)
     if not folder:
         return ""
     try:
         with open(os.path.join(folder, "BUILD_PLAN.md"), errors="replace") as f:
-            return "".join(line for _, line in zip(range(PLAN_HEAD_LINES), f))
+            head = "".join(line for _, line in zip(range(lines), f))
+            return head if chars is None else head[:chars]
     except OSError:
         return ""
 

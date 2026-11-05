@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 
 import pytest
@@ -14,6 +15,8 @@ class Chain:
         self.calls.append(system)
         if system.startswith("You are Kai"):
             return json.dumps({"picked": ["alpha"], "note": "Green-light it?"})
+        if system.startswith("You voice several"):
+            return json.dumps({n: "Fine." for n in re.findall(r"^## (\S+)", messages[0].content, re.M)})
         return "Fine."
 
 

@@ -15,7 +15,8 @@ LIVE_DAILY_CAP = managers.LIVE_DAILY_CAP  # 100_000 tokens a day
 MAX_SEATS = 6
 CHAT_OUTPUT_RESERVE = 300
 MAX_REPLY_CHARS = 400
-NOTE_CHARS = 3000
+PLAN_LINES = 15
+PLAN_CHARS = 1500
 
 OUT_OF_BUDGET = "Out of budget today."
 FALLBACK_LINE = "I cannot answer right now. Ask me again later."
@@ -25,6 +26,10 @@ ROUTE_FAIL_NOTE = "I could not route that right now."
 _CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
                 "Answer in 1 to 3 plain sentences, no emoji. "
                 "Use only the project text you are given. If it does not say, say you do not know.")
+_MANY_SYSTEM = ("You voice several project managers for their owner. Each speaks in "
+                "1 to 2 plain sentences, no emoji, using only its own digest. If it does "
+                "not say, the manager says it does not know. Reply with one JSON object "
+                'only: {"project": "line", ...} with one key per project.')
 _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit the owner's request. "
                  "Reply with one JSON object only: "
                  '{"picked": ["project", ...], "note": "one short sentence"}. '
@@ -39,13 +44,19 @@ def een_line(m: managers.Manager) -> str:
     return f"{m.project} is a work project. I do not discuss it here.{tail}"
 
 
-def _complete(brain_root: Path, chain, system: str, user: str, today: date) -> str | None:
+def many_reserve(n: int) -> int:
+    """Output tokens reserved for one batched answer from n managers."""
+    return 40 + 60 * n
+
+
+def _complete(brain_root: Path, chain, system: str, user: str, today: date,
+              reserve: int = CHAT_OUTPUT_RESERVE) -> str | None:
     """Reply text, "" on provider failure or empty reply, None when over the live cap.
     Reserves the tokens under a file lock before the call, then settles to the real cost.
     A failed or empty call gives the whole reserve back."""
     from .providers import ChatMessage
 
-    need = est_tokens(system) + est_tokens(user) + CHAT_OUTPUT_RESERVE
+    need = est_tokens(system) + est_tokens(user) + reserve
     if not managers.reserve_live(brain_root, today, need, LIVE_DAILY_CAP):
         return None
     text = ""
@@ -59,13 +70,6 @@ def _complete(brain_root: Path, chain, system: str, user: str, today: date) -> s
     finally:
         actual = (est_tokens(system) + est_tokens(user) + est_tokens(text)) if text else 0
         managers.add_usage(brain_root, today, 0, 0, live=actual - need)
-
-
-def _brain_note(brain_root: Path, project: str) -> str:
-    try:
-        return (brain_root / "projects" / f"{project}.md").read_text(errors="replace")[:NOTE_CHARS]
-    except OSError:
-        return ""
 
 
 def _known(brain_root: Path, project: str) -> None:
@@ -103,12 +107,12 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     if m.personality:
         system += f" Your personality: {_one_line(m.personality)}."
     user = f"Manager file:\n{managers.render(m)}"
-    note = _brain_note(brain_root, project)
+    note = managers.digest(brain_root, project)
     if note:
-        user += f"\nBrain note:\n{note}"
-    plan = _plan_head(brain_root, project)
+        user += f"\nBrain note digest:\n{note}"
+    plan = _plan_head(brain_root, project, PLAN_LINES, PLAN_CHARS)
     if plan:
-        user += f"\nBUILD_PLAN.md (first {managers.PLAN_HEAD_LINES} lines):\n{plan}"
+        user += f"\nBUILD_PLAN.md (first {PLAN_LINES} lines):\n{plan}"
     user += f"\nOwner says: {_one_line(text)}"
     reply = _complete(brain_root, chain, system, user, today)
     if reply is None:
@@ -116,11 +120,50 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     return _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE
 
 
+def say_many(brain_root: Path, projects: list[str], text: str, chain,
+             today: date) -> dict[str, str]:
+    """Several managers answer in ONE provider call. EEN projects get their fixed text
+    and never appear in the prompt. Over the cap: OUT_OF_BUDGET for the rest. A reply
+    that cannot be parsed, or lacks a project, gives FALLBACK_LINE (no retry)."""
+    out: dict[str, str] = {}
+    blocks: list[str] = []
+    live: list[str] = []
+    for p in dict.fromkeys(projects):
+        _known(brain_root, p)
+        m = managers.load_manager(brain_root, p, today)
+        if is_een(brain_root, p):
+            out[p] = een_line(m)
+            continue
+        live.append(p)
+        head = f"## {p}\npersonality: {_one_line(m.personality) or 'plain'}"
+        note = managers.digest(brain_root, p)
+        blocks.append(head + (f"\n{note}" if note else ""))
+    if live:
+        user = "\n\n".join(blocks) + f"\n\nOwner says: {_one_line(text)}"
+        reply = _complete(brain_root, chain, _MANY_SYSTEM, user, today, many_reserve(len(live)))
+        data: dict = {}
+        if reply:
+            if mt := re.search(r"\{.*\}", reply, re.S):
+                try:
+                    parsed = json.loads(mt.group(0))
+                    data = parsed if isinstance(parsed, dict) else {}
+                except (ValueError, TypeError):
+                    data = {}
+        for p in live:
+            if reply is None:
+                out[p] = OUT_OF_BUDGET
+            else:
+                v = data.get(p)
+                line = _one_line(v)[:MAX_REPLY_CHARS] if isinstance(v, str) else ""
+                out[p] = line or FALLBACK_LINE
+    return {p: out[p] for p in dict.fromkeys(projects)}
+
+
 def broadcast(brain_root: Path, text: str, chain, today: date) -> dict[str, str]:
-    """Everyone: seat at most 6, each answers. Only seated managers can call a model."""
+    """Everyone: seat at most 6, one batched call answers for all of them."""
     called = [m.project for m in managers.list_managers(brain_root, today)]
     seated = seat(brain_root, today, called, [])
-    return {p: say(brain_root, p, text, chain, today) for p in seated}
+    return say_many(brain_root, seated, text, chain, today)
 
 
 def _parse_picks(reply: str, names: list[str]) -> tuple[list[str], str]:
@@ -167,6 +210,6 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     seated = seat(brain_root, today, [], picked, include_asking=False)
     if not seated:
         return {**empty, "note": note or NO_FIT_NOTE}
-    answers = {p: say(brain_root, p, text, chain, today) for p in seated}
+    answers = say_many(brain_root, seated, text, chain, today)
     return {"picked": seated, "answers": answers, "ranked": list(seated),
             "note": note or "Which one do you green-light?"}
