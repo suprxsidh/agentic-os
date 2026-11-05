@@ -23,6 +23,43 @@ final class ViewModelTests: XCTestCase {
         return (RoomViewModel(engine: e), e)
     }
 
+    func testEveryoneCallsBroadcast() async {
+        let (vm, e) = make(); await vm.refresh()
+        vm.mode = .everyone; vm.input = "ideas?"
+        await vm.submit()
+        XCTAssertEqual(e.calls, ["broadcast:ideas?"])
+        XCTAssertEqual(vm.bubbles.count, 6)
+        XCTAssertEqual(vm.input, "")
+    }
+
+    func testKaiSeatsPickedManagers() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.kaiReply = KaiReply(picked: ["p3", "p7"], answers: ["p3": "a", "p7": "b"], ranked: ["p7", "p3"], note: "n")
+        vm.mode = .kai; vm.input = "games?"
+        await vm.submit()
+        XCTAssertEqual(e.calls, ["kai:games?"])
+        XCTAssertTrue(vm.seatedNames.contains("p3") && vm.seatedNames.contains("p7"))
+        XCTAssertEqual(vm.ranked, ["p7", "p3"])
+        XCTAssertEqual(vm.bubbles["p7"], "b")
+    }
+
+    func testKaiNoPickSeatsNone() async {
+        let (vm, e) = make(); await vm.refresh()
+        let before = vm.seatedNames
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "nothing fits")
+        vm.mode = .kai; vm.input = "x"; await vm.submit()
+        XCTAssertEqual(vm.seatedNames, before); XCTAssertEqual(vm.kaiNote, "nothing fits")
+    }
+
+    func testOneOnOneCallsSay() async {
+        let (vm, e) = make(); await vm.refresh()
+        vm.talkTo("p8"); vm.input = "status?"
+        await vm.submit()
+        XCTAssertEqual(e.calls, ["say:p8:status?"])
+        XCTAssertEqual(vm.seatedNames.first, "p8")
+        XCTAssertEqual(vm.bubbles["p8"], "ok p8")
+    }
+
     func testSeatCapIsSix() async {
         let (vm, _) = make(12); await vm.refresh()
         vm.seat((0..<12).map { "p\($0)" })
@@ -32,4 +69,9 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(vm.seatedNames.first, "p11")
     }
 
+    func testGreenCallsEngine() async {
+        let (vm, e) = make(); await vm.refresh()
+        await vm.green("p1", "yes")
+        XCTAssertEqual(e.calls, ["green:p1:yes"]); XCTAssertEqual(vm.greenResults["p1"], "done")
+    }
 }
