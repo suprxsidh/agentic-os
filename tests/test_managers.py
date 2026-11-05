@@ -408,3 +408,41 @@ def test_active_session_end_reminder_once(tmp_path):
     assert len(_tick(root).sent) == 1
     assert _tick(root).sent == []
     assert not managers.load_manager(root, "a", NOW.date()).session_pending
+
+
+# --- task 6: band-change suggestions -------------------------------------------
+
+def test_suggests_stale_after_25_days_but_never_moves_band(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "active", last_contact=date(2026, 10, 10)))
+    chain, notes = FakeChain(), Notes()
+    managers.tick(root, NOW, lambda: chain, notes, lambda: "other")
+    assert chain.calls == []
+    assert len(notes.sent) == 1
+    body = notes.sent[0][1]
+    assert "26 days" in body and "stale" in body and "agentic managers reply a stale" in body
+    assert managers.load_manager(root, "a", NOW.date()).band == "active"
+
+
+def test_no_suggestion_before_25_days(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "active", last_contact=date(2026, 10, 12)))
+    assert _tick(root).sent == []
+
+
+def test_suggestion_repeats_no_sooner_than_7_days(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "active", last_contact=date(2026, 10, 1)))
+    n = Notes()
+    managers.tick(root, NOW, lambda: FakeChain(), n, lambda: "other")
+    managers.tick(root, datetime(2026, 11, 8, 9), lambda: FakeChain(), n, lambda: "other")
+    assert len(n.sent) == 1
+    managers.tick(root, datetime(2026, 11, 12, 9), lambda: FakeChain(), n, lambda: "other")
+    assert len(n.sent) == 2
+
+
+def test_no_suggestion_for_other_bands(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "completed", last_contact=date(2026, 9, 1),
+                          last_reminded=NOW.date()))
+    assert _tick(root).sent == []

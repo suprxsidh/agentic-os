@@ -446,9 +446,28 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn) -> list[str]:
     return fired
 
 
-def _suggestion_candidates(items, today):  # filled in by task 6
-    return []
+SUGGEST_AFTER_DAYS = 25
+SUGGEST_REPEAT_DAYS = 7
 
 
-def _suggestion_text(m, today):  # filled in by task 6
-    return ""
+def _suggestion_candidates(items, today):
+    """Active managers with no contact for 25+ days. Kai only asks; the band
+    changes when he replies."""
+    from datetime import timedelta
+
+    out = []
+    for m in items:
+        if m.band != "active" or m.deferred or m.session_pending or m.last_contact is None:
+            continue
+        if (today - m.last_contact).days < SUGGEST_AFTER_DAYS:
+            continue
+        if m.suggested and (today - m.suggested).days < SUGGEST_REPEAT_DAYS:
+            continue
+        out.append((m.last_contact + timedelta(days=SUGGEST_AFTER_DAYS), m.project, "suggest", m))
+    return out
+
+
+def _suggestion_text(m, today):
+    days = (today - m.last_contact).days
+    return (f"No work for {days} days. Move {m.project} to stale? "
+            f"Reply: agentic managers reply {m.project} stale")
