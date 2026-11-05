@@ -157,3 +157,34 @@ def list_managers(brain_root: Path, today: date) -> list[Manager]:
         except ValueError:
             continue
     return out
+
+
+# --- due logic (pure, zero LLM) ---------------------------------------------
+
+CADENCE_DAYS = {"stale": 4, "blocked": 30, "completed": 45}
+
+
+def due_since(m: Manager, today: date) -> date | None:
+    """The date this manager became due, or None if not due today.
+    Hard completed is never due. Deferred managers wait for home."""
+    from datetime import timedelta
+
+    if m.band == "hard_completed" or m.deferred:
+        return None
+    if m.band == "active":
+        if m.session_pending and m.last_reminded != today:
+            return m.last_contact or today
+        return None
+    days = CADENCE_DAYS.get(m.band)
+    base = m.last_reminded or m.last_contact
+    if days is None or base is None:
+        return None
+    when = base + timedelta(days=days)
+    return when if when <= today else None
+
+
+def due_managers(items: list[Manager], today: date) -> list[Manager]:
+    """Due managers, oldest-due first (ties by project name)."""
+    rows = [(d, m.project, m) for m in items if (d := due_since(m, today)) is not None]
+    rows.sort(key=lambda r: (r[0], r[1]))
+    return [r[2] for r in rows]

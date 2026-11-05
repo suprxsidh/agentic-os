@@ -46,3 +46,57 @@ def test_path_traversal_rejected(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         managers.load_manager(tmp_path, "../evil", date(2026, 11, 5))
+
+
+def _m(band, **kw):
+    kw.setdefault("last_contact", date(2026, 10, 1))
+    return managers.Manager(project="p", band=band, **kw)
+
+
+T = date(2026, 11, 5)
+
+
+def test_due_active_only_after_session():
+    assert managers.due_since(_m("active"), T) is None
+    assert managers.due_since(_m("active", session_pending=True), T) is not None
+
+
+def test_due_active_once_per_day():
+    m = _m("active", session_pending=True, last_reminded=T)
+    assert managers.due_since(m, T) is None
+
+
+def test_due_stale_every_4_days():
+    assert managers.due_since(_m("stale", last_reminded=date(2026, 11, 2)), T) is None
+    assert managers.due_since(_m("stale", last_reminded=date(2026, 11, 1)), T) == date(2026, 11, 5)
+
+
+def test_due_stale_never_reminded_uses_last_contact():
+    assert managers.due_since(_m("stale", last_contact=date(2026, 11, 3)), T) is None
+    assert managers.due_since(_m("stale", last_contact=date(2026, 10, 1)), T) == date(2026, 10, 5)
+
+
+def test_due_blocked_monthly():
+    assert managers.due_since(_m("blocked", last_reminded=date(2026, 10, 7)), T) is None
+    assert managers.due_since(_m("blocked", last_reminded=date(2026, 10, 6)), T) == date(2026, 11, 5)
+
+
+def test_due_completed_45_days():
+    assert managers.due_since(_m("completed", last_reminded=date(2026, 9, 22)), T) is None
+    assert managers.due_since(_m("completed", last_reminded=date(2026, 9, 21)), T) == date(2026, 11, 5)
+
+
+def test_hard_completed_never_due():
+    m = _m("hard_completed", last_contact=date(2020, 1, 1), session_pending=True)
+    assert managers.due_since(m, T) is None
+
+
+def test_deferred_not_regular_due():
+    assert managers.due_since(_m("stale", deferred=True), T) is None
+
+
+def test_due_managers_oldest_first():
+    a = managers.Manager("a", "stale", last_contact=date(2026, 10, 10))
+    b = managers.Manager("b", "stale", last_contact=date(2026, 9, 1))
+    c = managers.Manager("c", "stale", last_contact=date(2026, 11, 4))
+    assert [m.project for m in managers.due_managers([a, b, c], T)] == ["b", "a"]
