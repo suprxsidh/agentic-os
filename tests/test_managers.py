@@ -275,3 +275,136 @@ def test_cap_blocks_call(tmp_path):
     chain = FakeChain()
     text, tokens = managers.make_reminder(root, m, chain, T)
     assert text is None and chain.calls == []
+
+
+# --- task 5: delivery, throttle, deferred -------------------------------------
+
+from datetime import datetime
+
+NOW = datetime(2026, 11, 5, 12, 0)
+
+
+class Notes:
+    def __init__(self, fail=False):
+        self.sent, self.fail = [], fail
+
+    def __call__(self, title, body):
+        if self.fail:
+            raise RuntimeError("osascript down")
+        self.sent.append((title, body))
+
+
+def _stale(root, name, contact):
+    managers.save_manager(root, managers.Manager(name, "stale", last_contact=contact))
+
+
+def _tick(root, chain=None, notes=None, place="other"):
+    notes = notes if notes is not None else Notes()
+    managers.tick(root, NOW, lambda: chain or FakeChain(), notes, lambda: place)
+    return notes
+
+
+def test_throttle_two_per_day_oldest_first(tmp_path):
+    root = _brain(tmp_path, {})
+    for i, d in enumerate([date(2026, 10, 3), date(2026, 9, 1), date(2026, 10, 1), date(2026, 8, 1)]):
+        _stale(root, f"p{i}", d)
+    notes = _tick(root)
+    assert [t for t, _ in notes.sent] == ["Kai: p3", "Kai: p1"]
+    # same day, second tick sends nothing more
+    assert _tick(root).sent == []
+    # next day: the next oldest two
+    managers.tick(root, datetime(2026, 11, 6, 9), lambda: FakeChain(), notes, lambda: "other")
+    assert [t for t, _ in notes.sent][2:] == ["Kai: p2", "Kai: p0"]
+
+
+def test_no_double_fire_after_restart(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    first = _tick(root)
+    assert len(first.sent) == 1
+    # "restart": everything is re-read from files
+    assert _tick(root).sent == []
+    later = datetime(2026, 11, 7, 9)  # 2 days later, inside the 4-day window
+    n = Notes()
+    managers.tick(root, later, lambda: FakeChain(), n, lambda: "other")
+    assert n.sent == []
+    n = Notes()
+    managers.tick(root, datetime(2026, 11, 9, 9), lambda: FakeChain(), n, lambda: "other")
+    assert len(n.sent) == 1
+
+
+def test_hard_completed_zero_calls_zero_notifications(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("done", "hard_completed",
+                          last_contact=date(2020, 1, 1), session_pending=True, deferred=True))
+    chain, notes = FakeChain(), Notes()
+    managers.tick(root, NOW, lambda: chain, notes, lambda: "home")
+    assert chain.calls == [] and notes.sent == []
+
+
+def test_cap_holds_when_two_due_at_once(tmp_path):
+    root = _proj(tmp_path, "a")
+    _brain(root, {"a": str(tmp_path / "code" / "a"), "b": str(tmp_path / "code" / "a")})
+    _stale(root, "a", date(2026, 9, 1))
+    _stale(root, "b", date(2026, 9, 2))
+    managers.add_usage(root, NOW.date(), managers.DAILY_TOKEN_CAP - 500, 0)
+    chain, notes = FakeChain(), Notes()
+    managers.tick(root, NOW, lambda: chain, notes, lambda: "other")
+    assert len(chain.calls) == 1 and len(notes.sent) == 1
+    tokens, _ = managers.load_usage(root, NOW.date())
+    assert tokens <= managers.DAILY_TOKEN_CAP
+
+
+def test_een_notification_names_project_only(tmp_path):
+    root = _brain(tmp_path, {"eagle-eye-networks": "~/Eagle Eye Networks"})
+    managers.save_manager(root, managers.Manager("eagle-eye-networks", "stale",
+                          last_contact=date(2026, 9, 1), notes=["VID-123 fix auth bug"],
+                          pending=["VID-123 fix auth bug"]))
+    chain, notes = FakeChain(), Notes()
+    managers.tick(root, NOW, lambda: chain, notes, lambda: "other")
+    assert chain.calls == []
+    assert len(notes.sent) == 1 and "VID-123" not in " ".join(notes.sent[0])
+
+
+def test_notify_failure_does_not_crash_or_refire(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    managers.tick(root, NOW, lambda: FakeChain(), Notes(fail=True), lambda: "other")
+    assert _tick(root).sent == []
+
+
+def test_deferred_fires_at_home_only(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "stale", last_contact=date(2026, 9, 1),
+                          deferred=True, deferred_text="Look at a tonight", deferred_since=date(2026, 11, 1)))
+    chain = FakeChain()
+    assert _tick(root, chain, place="office").sent == []
+    n = _tick(root, chain, place="home")
+    assert n.sent == [("Kai: a", "Look at a tonight")]
+    assert chain.calls == []  # deferred text is reused, zero tokens
+    m = managers.load_manager(root, "a", NOW.date())
+    assert not m.deferred and m.last_reminded == NOW.date()
+
+
+def test_place_not_read_without_deferred(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 11, 4))
+    def boom():
+        raise AssertionError("place read")
+    managers.tick(root, NOW, lambda: FakeChain(), Notes(), boom)
+
+
+def test_place_error_is_not_fatal(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "stale", last_contact=date(2026, 9, 1), deferred=True))
+    def boom():
+        raise OSError("no net")
+    managers.tick(root, NOW, lambda: FakeChain(), Notes(), boom)
+
+
+def test_active_session_end_reminder_once(tmp_path):
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "active", last_contact=NOW.date(), session_pending=True))
+    assert len(_tick(root).sent) == 1
+    assert _tick(root).sent == []
+    assert not managers.load_manager(root, "a", NOW.date()).session_pending

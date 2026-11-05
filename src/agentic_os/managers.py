@@ -363,3 +363,92 @@ def make_reminder(brain_root: Path, m: Manager, chain, today: date) -> tuple[str
     if not line:
         return template_reminder(m), 0
     return line[:MAX_REMINDER_CHARS], est_tokens(_SYSTEM) + est_tokens(user) + est_tokens(line)
+
+
+# --- delivery, throttle, deferred reminders (task 5) -------------------------
+
+MAX_REMINDERS_PER_DAY = 2
+
+
+def _log(msg: str) -> None:
+    print(f"managers: {msg}", flush=True)
+
+
+def tick(brain_root: Path, now, get_chain, notify, place_fn) -> list[str]:
+    """One heartbeat. Zero LLM unless a manager is due. `get_chain()` builds the
+    provider chain lazily, `notify(title, body)` shows a notification, `place_fn()`
+    returns "home"/"office"/"other" and is only called when something is deferred.
+    State is saved before each notification, so a restart never fires twice."""
+    today = now.date()
+    ingest_markers(brain_root, today)
+    items = list_managers(brain_root, today)
+    sent_before = load_usage(brain_root, today)[1]
+    room = MAX_REMINDERS_PER_DAY - sent_before
+    if room <= 0:
+        return []
+
+    cands: list[tuple[date, str, str, Manager]] = []
+    for m in items:
+        if m.band == "hard_completed":
+            continue
+        if m.deferred:
+            cands.append((m.deferred_since or m.last_contact or today, m.project, "home", m))
+        elif (since := due_since(m, today)) is not None:
+            cands.append((since, m.project, "remind", m))
+    cands.extend(_suggestion_candidates(items, today))
+    cands.sort(key=lambda c: (c[0], c[1]))
+
+    at_home: bool | None = None
+    chain = None
+    chain_tried = False
+    fired: list[str] = []
+    for _since, project, kind, m in cands:
+        if room <= 0:
+            break
+        tokens = 0
+        if kind == "home":
+            if at_home is None:
+                try:
+                    at_home = place_fn() == "home"
+                except Exception as exc:
+                    _log(f"place read failed: {exc}")
+                    at_home = False
+            if not at_home:
+                continue
+            text = m.deferred_text or template_reminder(m)
+            m.deferred, m.deferred_text, m.deferred_since = False, "", None
+            m.last_reminded = today
+        elif kind == "suggest":
+            text = _suggestion_text(m, today)
+            m.suggested = today
+        else:
+            if not chain_tried and not is_een(brain_root, project):
+                chain_tried = True
+                try:
+                    chain = get_chain()
+                except Exception as exc:
+                    _log(f"no provider chain: {exc}")
+            text, tokens = make_reminder(brain_root, m, chain, today)
+            if text is None:
+                _log(f"token cap reached, skipping {project}")
+                continue
+            m.last_reminded = today
+            m.session_pending = False
+            m.pending.append(f"{today.isoformat()}: {text}")
+        save_manager(brain_root, m)
+        add_usage(brain_root, today, tokens, 1)
+        room -= 1
+        try:
+            notify(f"Kai: {project}", text)
+            fired.append(project)
+        except Exception as exc:
+            _log(f"notification failed for {project}: {exc}")
+    return fired
+
+
+def _suggestion_candidates(items, today):  # filled in by task 6
+    return []
+
+
+def _suggestion_text(m, today):  # filled in by task 6
+    return ""
