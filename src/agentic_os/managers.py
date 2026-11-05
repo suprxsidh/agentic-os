@@ -255,3 +255,111 @@ def ingest_markers(brain_root: Path, today: date) -> list[str]:
         if project not in touched:
             touched.append(project)
     return touched
+
+
+# --- reminders and token usage (task 4) --------------------------------------
+
+DAILY_TOKEN_CAP = 200_000
+OUTPUT_RESERVE = 150
+PLAN_HEAD_LINES = 40
+MAX_REMINDER_CHARS = 160
+_USAGE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) tokens=(\d+) reminders=(\d+)\s*$")
+
+_SYSTEM = ("You write one reminder line for a project manager notification. "
+           "Under 120 characters, plain words, no emoji, no quotes. "
+           "Use only the text you are given. Say what to ask the owner about the project.")
+
+
+def est_tokens(text: str) -> int:
+    return len(text) // 4 + 1
+
+
+def _usage_path(brain_root: Path) -> Path:
+    return managers_dir(brain_root) / "usage.md"
+
+
+def _read_usage(brain_root: Path) -> dict[str, tuple[int, int]]:
+    try:
+        lines = _usage_path(brain_root).read_text().splitlines()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    out = {}
+    for ln in lines:
+        if m := _USAGE_LINE.match(ln):
+            out[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+    return out
+
+
+def load_usage(brain_root: Path, today: date) -> tuple[int, int]:
+    """(tokens, reminders sent) for today."""
+    return _read_usage(brain_root).get(today.isoformat(), (0, 0))
+
+
+def add_usage(brain_root: Path, today: date, tokens: int, reminders: int) -> None:
+    data = _read_usage(brain_root)
+    t, r = data.get(today.isoformat(), (0, 0))
+    data[today.isoformat()] = (t + tokens, r + reminders)
+    keep = sorted(data)[-60:]
+    lines = ["# Manager token usage (estimated, 4 characters per token)",
+             f"# cap per day: {DAILY_TOKEN_CAP}"]
+    lines += [f"{d} tokens={data[d][0]} reminders={data[d][1]}" for d in keep]
+    p = _usage_path(brain_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    os.replace(tmp, p)
+
+
+def is_een(brain_root: Path, project: str) -> bool:
+    """EEN or other work project: by name (spheres.py rule) or by folder."""
+    from .spheres import sphere_for_text
+
+    if sphere_for_text(project.replace("-", " ").replace("_", " ")) == "work":
+        return True
+    path = project_paths(brain_root).get(project, "").lower()
+    return "eagle eye" in path or "intern projects" in path
+
+
+def _plan_head(brain_root: Path, project: str) -> str:
+    folder = project_paths(brain_root).get(project)
+    if not folder:
+        return ""
+    try:
+        with open(os.path.join(folder, "BUILD_PLAN.md"), errors="replace") as f:
+            return "".join(line for _, line in zip(range(PLAN_HEAD_LINES), f))
+    except OSError:
+        return ""
+
+
+def template_reminder(m: Manager) -> str:
+    return {
+        "active": f"A session in {m.project} just ended. Anything to record?",
+        "stale": f"{m.project} is stale. Still parked, or time to pick it up?",
+        "blocked": f"{m.project} is blocked. Is it still blocked?",
+        "completed": f"{m.project} is done. Anything to add?",
+    }.get(m.band, f"Check in on {m.project}.")
+
+
+def make_reminder(brain_root: Path, m: Manager, chain, today: date) -> tuple[str | None, int]:
+    """(text, tokens spent). EEN projects and provider failures use a template, zero
+    tokens. Returns (None, 0) when the daily cap would be crossed (caller skips)."""
+    from .providers import ChatMessage
+
+    if is_een(brain_root, m.project):
+        return f"Check in on {m.project}.", 0
+    user = f"Manager file:\n{render(m)}"
+    plan = _plan_head(brain_root, m.project)
+    if plan:
+        user += f"\nBUILD_PLAN.md (first {PLAN_HEAD_LINES} lines):\n{plan}"
+    user += f"\nBand: {m.band}. Write the reminder."
+    need = est_tokens(_SYSTEM) + est_tokens(user) + OUTPUT_RESERVE
+    if load_usage(brain_root, today)[0] + need > DAILY_TOKEN_CAP:
+        return None, 0
+    try:
+        reply = chain.complete("cheap", _SYSTEM, [ChatMessage("user", user)])
+    except Exception:  # any provider failure degrades to the template
+        return template_reminder(m), 0
+    line = _one_line(str(reply or "").splitlines()[0] if str(reply or "").strip() else "")
+    if not line:
+        return template_reminder(m), 0
+    return line[:MAX_REMINDER_CHARS], est_tokens(_SYSTEM) + est_tokens(user) + est_tokens(line)

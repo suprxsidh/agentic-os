@@ -187,3 +187,91 @@ def test_hook_script_writes_marker(tmp_path):
     assert len(files) == 1
     assert json.loads(files[0].read_text())["cwd"] == "/work/kai"
     assert set(json.loads(files[0].read_text())) == {"cwd", "t"}
+
+
+# --- task 4: reminders + usage ------------------------------------------------
+
+class FakeChain:
+    def __init__(self, reply="Ping the owner about the next step.", fail=False):
+        self.calls, self.reply, self.fail = [], reply, fail
+
+    def complete(self, tier, system, messages):
+        self.calls.append((tier, system, messages))
+        if self.fail:
+            from agentic_os.providers import ProviderError
+            raise ProviderError("down")
+        return self.reply
+
+
+def _proj(tmp_path, name, plan_lines=50):
+    folder = tmp_path / "code" / name
+    folder.mkdir(parents=True)
+    (folder / "BUILD_PLAN.md").write_text("\n".join(f"plan line {i}" for i in range(1, plan_lines + 1)))
+    root = tmp_path / "brain"
+    _brain(root, {name: str(folder)})
+    return root
+
+
+def test_reminder_sends_only_manager_file_and_plan_head(tmp_path):
+    root = _proj(tmp_path, "kai")
+    m = managers.Manager("kai", "stale", last_contact=date(2026, 10, 1), notes=["a note"])
+    chain = FakeChain()
+    text, tokens = managers.make_reminder(root, m, chain, T)
+    assert text == "Ping the owner about the next step." and tokens > 0
+    tier, system, msgs = chain.calls[0]
+    assert tier == "cheap"
+    body = msgs[0].content
+    assert "a note" in body and "plan line 40" in body and "plan line 41" not in body
+
+
+def test_reminder_een_never_calls_provider(tmp_path):
+    root = _proj(tmp_path, "eagle-eye-networks")
+    m = managers.Manager("eagle-eye-networks", "stale", last_contact=date(2026, 10, 1),
+                         notes=["TICKET-123 secret details"])
+    chain = FakeChain()
+    text, tokens = managers.make_reminder(root, m, chain, T)
+    assert chain.calls == [] and tokens == 0
+    assert "TICKET" not in text and "eagle-eye-networks" in text
+
+
+def test_een_detected_by_folder(tmp_path):
+    root = _brain(tmp_path, {"blue-ocean": "~/Intern Projects/Blue Ocean", "kai": "~/agentic-os"})
+    assert managers.is_een(root, "blue-ocean") and not managers.is_een(root, "kai")
+
+
+def test_reminder_provider_failure_falls_back_to_template(tmp_path):
+    root = _proj(tmp_path, "kai")
+    m = managers.Manager("kai", "stale", last_contact=date(2026, 10, 1))
+    text, tokens = managers.make_reminder(root, m, FakeChain(fail=True), T)
+    assert "kai" in text and tokens == 0
+
+
+def test_reminder_multiline_reply_trimmed(tmp_path):
+    root = _proj(tmp_path, "kai")
+    m = managers.Manager("kai", "stale", last_contact=date(2026, 10, 1))
+    text, _ = managers.make_reminder(root, m, FakeChain("line one\nline two " + "x" * 400), T)
+    assert "\n" not in text and len(text) <= 160
+
+
+def test_usage_roundtrip_and_cap(tmp_path):
+    assert managers.load_usage(tmp_path, T) == (0, 0)
+    managers.add_usage(tmp_path, T, 1000, 1)
+    managers.add_usage(tmp_path, T, 500, 1)
+    assert managers.load_usage(tmp_path, T) == (1500, 2)
+    assert "2026-11-05 tokens=1500 reminders=2" in (tmp_path / "kai/managers/usage.md").read_text()
+
+
+def test_usage_corrupt_file_resets(tmp_path):
+    p = tmp_path / "kai" / "managers" / "usage.md"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"\xff\xfe junk")
+    assert managers.load_usage(tmp_path, T) == (0, 0)
+
+
+def test_cap_blocks_call(tmp_path):
+    root = _proj(tmp_path, "kai")
+    managers.add_usage(root, T, managers.DAILY_TOKEN_CAP - 10, 0)
+    m = managers.Manager("kai", "stale", last_contact=date(2026, 10, 1))
+    chain = FakeChain()
+    text, tokens = managers.make_reminder(root, m, chain, T)
+    assert text is None and chain.calls == []
