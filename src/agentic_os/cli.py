@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import uuid
@@ -103,10 +104,84 @@ def _activity_cmd(args) -> int:
     return 0
 
 
+class _LazyChain:
+    """Builds the provider chain on first use, so EEN-only calls never build one."""
+
+    def __init__(self):
+        self._chain = None
+
+    def complete(self, tier, system, messages):
+        if self._chain is None:
+            self._chain = _build_chain()
+        return self._chain.complete(tier, system, messages)
+
+
+_MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline")
+
+
+def _meeting_verb(args) -> dict:
+    """Run one meeting-room verb. Raises ValueError with a plain message."""
+    from datetime import date as _date
+
+    from . import managers, meeting
+
+    root, today = brain_root(), date.today()
+    parts = ([args.project] if args.project is not None else []) + list(args.word)
+    if args.action == "list":
+        seated = set(meeting.seat(root, today, [], []))
+        return {"managers": [
+            {"project": m.project, "band": m.band,
+             "character": m.character or managers.default_character(m.project),
+             "personality": m.personality, "ask": m.ask, "green_light": m.green_light,
+             "deadlines": list(m.deadlines), "seated": m.project in seated}
+            for m in managers.list_managers(root, today)]}
+    if args.action == "say":
+        if len(parts) < 2:
+            raise ValueError("usage: agentic managers say <project> <text>")
+        text = meeting.say(root, parts[0], " ".join(parts[1:]), _LazyChain(), today)
+        return {"project": parts[0], "text": text}
+    if args.action == "broadcast":
+        if not parts:
+            raise ValueError("usage: agentic managers broadcast <text>")
+        return {"answers": meeting.broadcast(root, " ".join(parts), _LazyChain(), today)}
+    if args.action == "kai":
+        if not parts:
+            raise ValueError("usage: agentic managers kai <text>")
+        return meeting.kai_route(root, " ".join(parts), _LazyChain(), today)
+    if args.action == "green":
+        if len(parts) != 2:
+            raise ValueError("usage: agentic managers green <project> yes|stop")
+        return {"message": managers.green(root, parts[0], parts[1], today)}
+    # deadline
+    if len(parts) < 3:
+        raise ValueError("usage: agentic managers deadline <project> <YYYY-MM-DD> <text>")
+    managers._known(root, parts[0])
+    try:
+        due = _date.fromisoformat(parts[1])
+    except ValueError:
+        raise ValueError(f"bad date {parts[1]!r}, use YYYY-MM-DD") from None
+    managers.add_deadline(root, parts[0], due, " ".join(parts[2:]))
+    return {"message": f"{parts[0]}: deadline {due.isoformat()} added."}
+
+
 def _managers_cmd(args) -> int:
     from . import managers
 
+    if args.action in _MEETING_VERBS:
+        import contextlib
+
+        code, out = 0, {}
+        try:
+            with contextlib.redirect_stdout(sys.stderr):  # stdout is one JSON object only
+                out = _meeting_verb(args)
+        except ValueError as exc:
+            code, out = 1, {"error": str(exc)}
+        except Exception as exc:  # never a traceback on stdout
+            code, out = 1, {"error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(out, ensure_ascii=False))
+        return code
     today = date.today()
+    word = args.word[0] if args.word else None
     if args.action == "status":
         print(managers.status_text(brain_root(), today))
     elif args.action == "seed":
@@ -115,11 +190,11 @@ def _managers_cmd(args) -> int:
             print(f"{project}: {band} (last touch {touched.isoformat()})")
         print(f"seeded {len(rows)} managers")
     else:
-        if not args.project or not args.word:
+        if not args.project or not word:
             print("usage: agentic managers reply <project> <active|stale|blocked|done|closed|home>")
             return 2
         try:
-            print(managers.reply(brain_root(), args.project, args.word, today))
+            print(managers.reply(brain_root(), args.project, word, today))
         except ValueError as exc:
             print(f"error: {exc}")
             return 2
@@ -214,12 +289,16 @@ def main(argv: list[str] | None = None) -> int:
     p_act.add_argument("action", choices=["status"])
 
     p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
-    p_mgr.add_argument("action", choices=["status", "seed", "reply"])
+    p_mgr.add_argument("action", choices=["status", "seed", "reply", *_MEETING_VERBS])
     p_mgr.add_argument("project", nargs="?")
-    p_mgr.add_argument("word", nargs="?", choices=["active", "stale", "blocked", "done", "closed", "home"])
+    p_mgr.add_argument("word", nargs="*")
+    p_mgr.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
 
     args = ap.parse_args(argv)
     if args.cmd == "managers":
+        if args.action == "reply" and args.word and args.word[0] not in (
+                "active", "stale", "blocked", "done", "closed", "home"):
+            ap.error(f"unknown reply word {args.word[0]!r}")
         return _managers_cmd(args)
     if args.cmd == "activity":
         return _activity_cmd(args)

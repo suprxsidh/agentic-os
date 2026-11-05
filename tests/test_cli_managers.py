@@ -1,0 +1,108 @@
+import json
+from datetime import date
+
+import pytest
+
+from agentic_os import cli, managers
+
+
+class Chain:
+    def __init__(self):
+        self.calls = []
+
+    def complete(self, tier, system, messages):
+        self.calls.append(system)
+        if system.startswith("You are Kai"):
+            return json.dumps({"picked": ["alpha"], "note": "Green-light it?"})
+        return "Fine."
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path))
+    (tmp_path / "projects").mkdir()
+    for n in ("alpha", "beta"):
+        (tmp_path / "projects" / f"{n}.md").write_text(f"# {n}\n")
+        managers.save_manager(tmp_path, managers.Manager(n, last_contact=date.today()))
+    chain = Chain()
+    monkeypatch.setattr(cli, "_build_chain", lambda: chain)
+    return tmp_path, chain
+
+
+def _run(capsys, *argv):
+    code = cli.main(["managers", *argv])
+    out = capsys.readouterr().out
+    return code, json.loads(out)  # stdout must be exactly one JSON object
+
+
+def test_list_json_shape(room, capsys):
+    root, _ = room
+    managers.set_ask(root, "beta", "tonight?")
+    managers.add_deadline(root, "beta", date(2026, 12, 1), "demo")
+    code, data = _run(capsys, "list", "--json")
+    assert code == 0
+    rows = {r["project"]: r for r in data["managers"]}
+    assert set(rows["beta"]) == {"project", "band", "character", "personality", "ask",
+                                 "green_light", "deadlines", "seated"}
+    assert rows["beta"]["ask"] == "tonight?" and rows["beta"]["seated"] is True
+    assert rows["beta"]["deadlines"] == ["2026-12-01 demo"]
+    assert rows["alpha"]["seated"] is False
+    assert rows["alpha"]["character"] == managers.default_character("alpha")
+
+
+def test_say_prints_one_json_object(room, capsys):
+    _, chain = room
+    code, data = _run(capsys, "say", "alpha", "how", "is", "it")
+    assert code == 0 and data == {"project": "alpha", "text": "Fine."}
+    assert len(chain.calls) == 1
+
+
+def test_broadcast_and_kai(room, capsys):
+    code, data = _run(capsys, "broadcast", "ideas?")
+    assert code == 0 and data["answers"] == {"alpha": "Fine.", "beta": "Fine."}
+    code, data = _run(capsys, "kai", "party tonight")
+    assert code == 0 and data["picked"] == ["alpha"] and data["answers"]["alpha"] == "Fine."
+
+
+def test_green_and_deadline(room, capsys):
+    root, _ = room
+    code, data = _run(capsys, "green", "alpha", "stop")
+    assert code == 0 and "message" in data
+    assert managers.load_manager(root, "alpha", date.today()).band == "blocked"
+    code, data = _run(capsys, "deadline", "alpha", "2026-12-01", "demo day")
+    assert code == 0
+    assert managers.load_manager(root, "alpha", date.today()).deadlines == ["2026-12-01 demo day"]
+
+
+@pytest.mark.parametrize("argv", [
+    ["say", "ghost", "hi"], ["green", "ghost", "yes"], ["green", "alpha", "maybe"],
+    ["deadline", "alpha", "notadate", "x"], ["say", "alpha"], ["broadcast"], ["kai"],
+    ["deadline", "alpha"],
+])
+def test_errors_are_json_and_exit_1(room, capsys, argv):
+    code, data = _run(capsys, *argv)
+    assert code == 1 and set(data) == {"error"} and data["error"]
+
+
+def test_chain_noise_never_reaches_stdout(room, capsys, monkeypatch):
+    def noisy():
+        print("provider banner")
+        return Chain()
+    monkeypatch.setattr(cli, "_build_chain", noisy)
+    code, data = _run(capsys, "say", "alpha", "hi")
+    assert code == 0 and data["text"] == "Fine."
+
+
+def test_een_say_builds_no_chain(room, capsys, monkeypatch):
+    root, _ = room
+    (root / "projects" / "eagle-eye-networks.md").write_text("# e\n")
+    monkeypatch.setattr(cli, "_build_chain", lambda: pytest.fail("chain built for EEN"))
+    code, data = _run(capsys, "say", "eagle-eye-networks", "status")
+    assert code == 0 and "work project" in data["text"]
+
+
+def test_reply_still_works_and_bad_word_still_exits(room, capsys):
+    assert cli.main(["managers", "reply", "alpha", "stale"]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["managers", "reply", "alpha", "bogus"])
