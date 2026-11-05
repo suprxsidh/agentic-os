@@ -6,6 +6,8 @@ public struct Manager: Decodable, Equatable, Sendable, Identifiable {
     public let character: String
     public let personality: String
     public let ask: String
+    /// YYYY-MM-DD the ask was made, or "" when unknown.
+    public let askSince: String
     public let greenLight: String
     public let deadlines: [String]
     public let seated: Bool
@@ -17,14 +19,40 @@ public struct Manager: Decodable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case project, band, character, personality, ask, deadlines, seated
         case greenLight = "green_light"
+        case askSince = "ask_since"
     }
 
     public init(project: String, band: String = "active", character: String = "🙂",
-                personality: String = "", ask: String = "", greenLight: String = "",
+                personality: String = "", ask: String = "", askSince: String = "", greenLight: String = "",
                 deadlines: [String] = [], seated: Bool = false) {
         self.project = project; self.band = band; self.character = character
-        self.personality = personality; self.ask = ask; self.greenLight = greenLight
+        self.personality = personality; self.ask = ask; self.askSince = askSince; self.greenLight = greenLight
         self.deadlines = deadlines; self.seated = seated
+    }
+}
+
+extension Manager {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        project = try c.decode(String.self, forKey: .project)
+        band = try c.decode(String.self, forKey: .band)
+        character = try c.decode(String.self, forKey: .character)
+        personality = try c.decode(String.self, forKey: .personality)
+        ask = try c.decode(String.self, forKey: .ask)
+        askSince = try c.decodeIfPresent(String.self, forKey: .askSince) ?? ""
+        greenLight = try c.decode(String.self, forKey: .greenLight)
+        deadlines = try c.decode([String].self, forKey: .deadlines)
+        seated = try c.decode(Bool.self, forKey: .seated)
+    }
+
+    /// Oldest ask first, undated asks last, then by name.
+    public static func askOrder(_ a: Manager, _ b: Manager) -> Bool {
+        if a.askSince != b.askSince {
+            if a.askSince.isEmpty { return false }
+            if b.askSince.isEmpty { return true }
+            return a.askSince < b.askSince
+        }
+        return a.project < b.project
     }
 }
 

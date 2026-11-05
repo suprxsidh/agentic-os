@@ -8,7 +8,7 @@ final class EngineTests: XCTestCase {
           {"project": "FinTrack", "band": "stale", "character": "🦋", "personality": "calm",
            "ask": "", "green_light": "", "deadlines": [], "seated": false},
           {"project": "outlier", "band": "active", "character": "🦊", "personality": "",
-           "ask": "tonight?", "green_light": "yes", "deadlines": ["2026-11-08 demo"], "seated": true}
+           "ask": "tonight?", "ask_since": "2026-11-03", "green_light": "yes", "deadlines": ["2026-11-08 demo"], "seated": true}
         ]}
         """.data(using: .utf8)!
         let list = try ProcessEngine.decode(ManagerList.self, from: json).managers
@@ -18,6 +18,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(list[1].greenLight, "yes")
         XCTAssertEqual(list[1].deadlines, ["2026-11-08 demo"])
         XCTAssertTrue(list[1].isAsking && list[1].seated)
+        XCTAssertEqual(list[1].askSince, "2026-11-03")
+        XCTAssertEqual(list[0].askSince, "")  // old JSON without the key
     }
 
     func testDecodesKaiReply() throws {

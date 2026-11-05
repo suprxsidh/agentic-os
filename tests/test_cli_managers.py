@@ -43,7 +43,7 @@ def test_list_json_shape(room, capsys):
     assert code == 0
     rows = {r["project"]: r for r in data["managers"]}
     assert set(rows["beta"]) == {"project", "band", "character", "personality", "ask",
-                                 "green_light", "deadlines", "seated"}
+                                 "green_light", "deadlines", "seated", "ask_since"}
     assert rows["beta"]["ask"] == "tonight?" and rows["beta"]["seated"] is True
     assert rows["beta"]["deadlines"] == ["2026-12-01 demo"]
     assert rows["alpha"]["seated"] is False
@@ -106,3 +106,18 @@ def test_reply_still_works_and_bad_word_still_exits(room, capsys):
     capsys.readouterr()
     with pytest.raises(SystemExit):
         cli.main(["managers", "reply", "alpha", "bogus"])
+
+
+def test_list_json_asking_first_oldest_ask_then_name(room, capsys):
+    root, _ = room
+    for n in ("gamma", "delta"):
+        (root / "projects" / f"{n}.md").write_text(f"# {n}\n")
+    for n, since in (("gamma", date(2026, 11, 1)), ("beta", date(2026, 11, 3)), ("delta", date(2026, 11, 1))):
+        m = managers.load_manager(root, n, date.today())
+        m.ask, m.ask_since = "q", since
+        managers.save_manager(root, m)
+    code, data = _run(capsys, "list", "--json")
+    names = [r["project"] for r in data["managers"]]
+    assert names == ["delta", "gamma", "beta", "alpha"]
+    rows = {r["project"]: r for r in data["managers"]}
+    assert rows["delta"]["ask_since"] == "2026-11-01" and rows["alpha"]["ask_since"] == ""

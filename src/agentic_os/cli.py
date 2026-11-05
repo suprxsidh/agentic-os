@@ -129,12 +129,17 @@ def _meeting_verb(args) -> dict:
     parts = ([args.project] if args.project is not None else []) + list(args.word)
     if args.action == "list":
         seated = set(meeting.seat(root, today, [], []))
+        rows = managers.list_managers(root, today)
+        # asking first: oldest ask, undated last, then name. The rest keep name order.
+        rows.sort(key=lambda m: (0, m.ask_since is None, m.ask_since or date.min, m.project)
+                  if m.ask else (1, False, date.min, m.project))
         return {"managers": [
             {"project": m.project, "band": m.band,
              "character": m.character or managers.default_character(m.project),
-             "personality": m.personality, "ask": m.ask, "green_light": m.green_light,
+             "personality": m.personality, "ask": m.ask,
+             "ask_since": m.ask_since.isoformat() if m.ask_since else "", "green_light": m.green_light,
              "deadlines": list(m.deadlines), "seated": m.project in seated}
-            for m in managers.list_managers(root, today)]}
+            for m in rows]}
     if args.action == "say":
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say <project> <text>")

@@ -32,8 +32,8 @@ public final class RoomViewModel: ObservableObject {
         seatedNames.compactMap { n in managers.first { $0.project == n } }
     }
 
-    /// Managers with an ask. Order is the engine's order (oldest ask first).
-    public var asking: [Manager] { managers.filter { $0.isAsking } }
+    /// Managers with an ask, oldest ask first, then by name.
+    public var asking: [Manager] { managers.filter { $0.isAsking }.sorted(by: Manager.askOrder) }
 
     /// "date project text", soonest date first.
     public var deadlines: [(project: String, line: String)] {
@@ -57,7 +57,7 @@ public final class RoomViewModel: ObservableObject {
             managers = try await engine.list()
             seatedNames = []
             // Asking managers first, then ones the engine seated, then fill with active ones.
-            seat(managers.filter { $0.isAsking }.map(\.project) + managers.filter { $0.seated }.map(\.project)
+            seat(managers.filter { $0.isAsking }.sorted(by: Manager.askOrder).map(\.project) + managers.filter { $0.seated }.map(\.project)
                  + managers.filter { !$0.isStale }.map(\.project))
             error = nil
         } catch { self.error = error.localizedDescription }

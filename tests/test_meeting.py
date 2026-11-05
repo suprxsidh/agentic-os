@@ -122,7 +122,7 @@ def test_seat_asking_first_oldest_first_then_called_then_picked_max_six(tmp_path
     root = _brain(tmp_path, ["a", "b", "c", "d", "e", "f", "g", "h"])
     for n, d in (("g", date(2026, 11, 1)), ("h", date(2026, 10, 1))):
         m = managers.load_manager(root, n, T)
-        m.ask, m.last_reminded = "tonight?", d
+        m.ask, m.ask_since = "tonight?", d
         managers.save_manager(root, m)
     assert meeting.seat(root, T, ["a", "b"], ["c", "ghost", "d", "e", "f"]) == ["h", "g", "a", "b", "c", "d"]
     assert meeting.seat(root, T, ["a"], ["a", "h"]) == ["h", "g", "a"]
@@ -220,3 +220,31 @@ def test_failed_provider_call_gives_back_the_reserve(tmp_path):
     root = _brain(tmp_path, ["a"])
     assert meeting._complete(root, Chain(fail=True), "s", "u", T) == ""
     assert managers.load_live(root, T) == 0
+
+
+def test_ask_since_roundtrip_and_old_files_load_none(tmp_path):
+    root = _brain(tmp_path, ["a"])
+    assert managers.load_manager(root, "a", T).ask_since is None
+    m = managers.load_manager(root, "a", T)
+    m.ask, m.ask_since = "q", date(2026, 11, 2)
+    managers.save_manager(root, m)
+    assert "ask_since: 2026-11-02" in (root / "kai/managers/a.md").read_text()
+    assert managers.load_manager(root, "a", T).ask_since == date(2026, 11, 2)
+
+
+def test_set_ask_stamps_today_and_clear_ask_removes_it(tmp_path):
+    root = _brain(tmp_path, ["a"])
+    managers.set_ask(root, "a", "tonight?")
+    assert managers.load_manager(root, "a", T).ask_since == date.today()
+    managers.clear_ask(root, "a")
+    m = managers.load_manager(root, "a", T)
+    assert m.ask == "" and m.ask_since is None
+
+
+def test_seat_sorts_asking_by_ask_since_none_last_then_name(tmp_path):
+    root = _brain(tmp_path, ["a", "b", "c", "d"])
+    for n, since in (("a", None), ("b", date(2026, 11, 3)), ("c", date(2026, 11, 1)), ("d", date(2026, 11, 3))):
+        m = managers.load_manager(root, n, T)
+        m.ask, m.ask_since = "q", since
+        managers.save_manager(root, m)
+    assert meeting.seat(root, T, [], []) == ["c", "b", "d", "a"]

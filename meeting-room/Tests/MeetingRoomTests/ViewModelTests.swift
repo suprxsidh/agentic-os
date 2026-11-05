@@ -74,4 +74,17 @@ final class ViewModelTests: XCTestCase {
         await vm.green("p1", "yes")
         XCTAssertEqual(e.calls, ["green:p1:yes"]); XCTAssertEqual(vm.greenResults["p1"], "done")
     }
+
+    func testAskStripOldestFirst() async {
+        let e = StubEngine([
+            Manager(project: "b", ask: "q", askSince: "2026-11-03"),
+            Manager(project: "z", ask: "q", askSince: "2026-11-01"),
+            Manager(project: "a", ask: "q", askSince: "2026-11-03"),
+            Manager(project: "n", ask: "q"),
+            Manager(project: "quiet"),
+        ])
+        let vm = RoomViewModel(engine: e); await vm.refresh()
+        XCTAssertEqual(vm.asking.map(\.project), ["z", "a", "b", "n"])
+        XCTAssertEqual(Array(vm.seatedNames.prefix(4)), ["z", "a", "b", "n"])
+    }
 }

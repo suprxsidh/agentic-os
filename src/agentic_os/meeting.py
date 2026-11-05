@@ -78,13 +78,13 @@ def _known(brain_root: Path, project: str) -> None:
 def seat(brain_root: Path, today: date, called: list[str], picked: list[str],
          include_asking: bool = True) -> list[str]:
     """Who sits at the table, at most 6. Order: managers asking him (oldest ask first,
-    by last reminder, then name), then those he called, then those Kai picked.
+    by ask_since, none last, then name), then those he called, then those Kai picked.
     Unknown or closed managers never sit."""
     items = {m.project: m for m in managers.list_managers(brain_root, today)}
     asking: list[str] = []
     if include_asking:
         rows = [m for m in items.values() if m.ask and m.band != "hard_completed"]
-        rows.sort(key=lambda m: (m.last_reminded or date.min, m.project))
+        rows.sort(key=lambda m: (m.ask_since is None, m.ask_since or date.min, m.project))
         asking = [m.project for m in rows]
     out: list[str] = []
     for name in asking + list(called) + list(picked):

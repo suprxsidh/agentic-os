@@ -15,7 +15,7 @@ BANDS = ("active", "stale", "blocked", "completed", "hard_completed")
 _MAX_LIST = 8
 _KEYS = ("band", "last_contact", "last_reminded", "session_pending", "deferred",
          "deferred_text", "deferred_since", "suggested", "character", "personality",
-         "ask", "green_light")
+         "ask", "ask_since", "green_light")
 GREEN_WORDS = ("yes", "stop")
 _CHARACTERS = ("🦊", "🐙", "🦉", "🐢", "🦄", "🐝", "🦖", "🐧", "🦋", "🐳", "🦔", "🐸")
 _DEADLINE = re.compile(r"^\d{4}-\d{2}-\d{2}(\s|$)")
@@ -37,6 +37,7 @@ class Manager:
     character: str = ""
     personality: str = ""
     ask: str = ""
+    ask_since: date | None = None
     green_light: str = ""  # "", "yes" or "stop"
     deadlines: list[str] = field(default_factory=list)  # "YYYY-MM-DD text"
 
@@ -91,6 +92,7 @@ def render(m: Manager) -> str:
            f"character: {_one_line(m.character)}",
            f"personality: {_one_line(m.personality)}",
            f"ask: {_one_line(m.ask)}",
+           f"ask_since: {_fmt_d(m.ask_since)}",
            f"green_light: {m.green_light}",
            "", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
@@ -145,6 +147,8 @@ def parse(project: str, text: str, today: date) -> Manager | None:
                 m.personality = val
             elif key == "ask":
                 m.ask = val
+            elif key == "ask_since":
+                m.ask_since = _d(val)
             elif key == "green_light":
                 m.green_light = val if val in GREEN_WORDS else ""
     return m if seen_band else None
@@ -651,13 +655,13 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
         last = m.pending[-1] if m.pending else ""
         text = re.sub(r"^\d{4}-\d{2}-\d{2}:\s*", "", last) or template_reminder(m)
         m.deferred, m.deferred_text, m.deferred_since = True, text, today
-        m.ask = ""
+        m.ask, m.ask_since = "", None
         save_manager(brain_root, m)
         return f"{project}: will remind you next time you are home."
     band = {"active": "active", "stale": "stale", "blocked": "blocked",
             "done": "completed", "closed": "hard_completed"}[word]
     m.band = band
-    m.pending, m.session_pending, m.ask = [], False, ""
+    m.pending, m.session_pending, m.ask, m.ask_since = [], False, "", None
     m.deferred, m.deferred_text, m.deferred_since = False, "", None
     if band == "active":
         m.last_contact = today
@@ -678,13 +682,14 @@ def _known(brain_root: Path, project: str) -> None:
 def set_ask(brain_root: Path, project: str, text: str) -> None:
     m = load_manager(brain_root, project, date.today())
     m.ask = _one_line(text)
+    m.ask_since = date.today() if m.ask else None
     save_manager(brain_root, m)
 
 
 def clear_ask(brain_root: Path, project: str) -> None:
     m = load_manager(brain_root, project, date.today())
     if m.ask:
-        m.ask = ""
+        m.ask, m.ask_since = "", None
         save_manager(brain_root, m)
 
 
@@ -702,7 +707,7 @@ def green(brain_root: Path, project: str, word: str, today: date) -> str:
     if word not in GREEN_WORDS:
         raise ValueError(f"unknown word {word!r}, use yes or stop")
     m = load_manager(brain_root, project, today)
-    m.green_light, m.ask = word, ""
+    m.green_light, m.ask, m.ask_since = word, "", None
     if word == "stop":
         m.band = "blocked"
         m.last_reminded = today
