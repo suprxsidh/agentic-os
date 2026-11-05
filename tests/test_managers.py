@@ -482,3 +482,60 @@ def test_bad_green_light_and_deadline_lines_ignored(tmp_path):
                             "\n## Deadlines\n- not a date\n- 2026-11-20 real one\n")
     m = managers.load_manager(tmp_path, "x", date(2026, 11, 5))
     assert m.green_light == "" and m.deadlines == ["2026-11-20 real one"]
+
+
+# --- meeting room task 2: asks, deadlines, green light ------------------------
+
+def test_tick_sets_ask(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    notes = _tick(root, FakeChain(reply="Is a still parked?"))
+    assert notes.sent
+    assert managers.load_manager(root, "a", NOW.date()).ask == "Is a still parked?"
+
+
+def test_green_clears_ask(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    managers.save_manager(root, managers.Manager("a", ask="tonight?"))
+    managers.green(root, "a", "yes", T)
+    m = managers.load_manager(root, "a", T)
+    assert m.ask == "" and m.green_light == "yes" and m.band == "active"
+
+
+def test_reply_clears_ask(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    managers.set_ask(root, "a", "tonight?")
+    managers.reply(root, "a", "stale", T)
+    assert managers.load_manager(root, "a", T).ask == ""
+
+
+def test_green_stop_blocks(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    managers.set_ask(root, "a", "tonight?")
+    managers.green(root, "a", "stop", T)
+    m = managers.load_manager(root, "a", T)
+    assert m.band == "blocked" and m.green_light == "stop" and m.ask == ""
+
+
+def test_green_rejects_bad_word_and_unknown_project(tmp_path):
+    import pytest
+    root = _brain(tmp_path, {"a": None})
+    with pytest.raises(ValueError):
+        managers.green(root, "a", "maybe", T)
+    with pytest.raises(ValueError):
+        managers.green(root, "ghost", "yes", T)
+
+
+def test_deadline_sorted(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    managers.add_deadline(root, "a", date(2026, 12, 1), "demo")
+    managers.add_deadline(root, "a", date(2026, 11, 20), "beta")
+    assert managers.load_manager(root, "a", T).deadlines == ["2026-11-20 beta", "2026-12-01 demo"]
+
+
+def test_set_and_clear_ask(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    managers.set_ask(root, "a", "line one\nline two")
+    assert managers.load_manager(root, "a", T).ask == "line one line two"
+    managers.clear_ask(root, "a")
+    assert managers.load_manager(root, "a", T).ask == ""

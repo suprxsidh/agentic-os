@@ -470,6 +470,7 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn) -> list[str]:
             m.session_pending = False
             m.pending.append(f"{today.isoformat()}: {text}")
         save_manager(brain_root, m)
+        set_ask(brain_root, project, text)
         add_usage(brain_root, today, tokens, 1)
         room -= 1
         try:
@@ -614,12 +615,13 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
         last = m.pending[-1] if m.pending else ""
         text = re.sub(r"^\d{4}-\d{2}-\d{2}:\s*", "", last) or template_reminder(m)
         m.deferred, m.deferred_text, m.deferred_since = True, text, today
+        m.ask = ""
         save_manager(brain_root, m)
         return f"{project}: will remind you next time you are home."
     band = {"active": "active", "stale": "stale", "blocked": "blocked",
             "done": "completed", "closed": "hard_completed"}[word]
     m.band = band
-    m.pending, m.session_pending = [], False
+    m.pending, m.session_pending, m.ask = [], False, ""
     m.deferred, m.deferred_text, m.deferred_since = False, "", None
     if band == "active":
         m.last_contact = today
@@ -627,3 +629,46 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
         m.last_reminded = today  # cadence restarts from his answer
     save_manager(brain_root, m)
     return f"{project}: band is now {band}."
+
+
+# --- asks, deadlines, green light (meeting room) -----------------------------
+
+def _known(brain_root: Path, project: str) -> None:
+    _check_name(project)
+    if not (brain_root / "projects" / f"{project}.md").exists() and not _path(brain_root, project).exists():
+        raise ValueError(f"no project {project!r}")
+
+
+def set_ask(brain_root: Path, project: str, text: str) -> None:
+    m = load_manager(brain_root, project, date.today())
+    m.ask = _one_line(text)
+    save_manager(brain_root, m)
+
+
+def clear_ask(brain_root: Path, project: str) -> None:
+    m = load_manager(brain_root, project, date.today())
+    if m.ask:
+        m.ask = ""
+        save_manager(brain_root, m)
+
+
+def add_deadline(brain_root: Path, project: str, due: date, text: str) -> None:
+    m = load_manager(brain_root, project, date.today())
+    m.deadlines.append(f"{due.isoformat()} {_one_line(text)}".strip())
+    m.deadlines.sort()
+    save_manager(brain_root, m)
+
+
+def green(brain_root: Path, project: str, word: str, today: date) -> str:
+    """Record his green light. Yes: note it, clear the ask. Stop: park as blocked.
+    Starting a work session is phase 4 and not built. Raises ValueError."""
+    _known(brain_root, project)
+    if word not in GREEN_WORDS:
+        raise ValueError(f"unknown word {word!r}, use yes or stop")
+    m = load_manager(brain_root, project, today)
+    m.green_light, m.ask = word, ""
+    if word == "stop":
+        m.band = "blocked"
+        m.last_reminded = today
+    save_manager(brain_root, m)
+    return f"{project}: green light {word}." + (" Parked as blocked." if word == "stop" else "")
