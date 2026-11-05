@@ -33,4 +33,19 @@ final class EngineTests: XCTestCase {
         do { _ = try await e.list(); XCTFail("should throw") }
         catch { XCTAssertEqual(error as? EngineError, .binaryNotFound) }
     }
+
+    func testChattyStderrDoesNotHang() async {
+        let e = ProcessEngine(binary: URL(fileURLWithPath: "/bin/sh"))
+        let script = "head -c 300000 /dev/zero | tr '\\0' x >&2; echo '{\"managers\": []}'"
+        let done = expectation(description: "run returns")
+        let box = ResultBox()
+        Task.detached {
+            box.data = try? await e.run(["-c", script])
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 15)
+        XCTAssertEqual(box.data.map { String(decoding: $0, as: UTF8.self) }, "{\"managers\": []}\n")
+    }
 }
+
+final class ResultBox: @unchecked Sendable { var data: Data? }

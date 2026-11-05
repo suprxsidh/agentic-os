@@ -8,6 +8,8 @@ public protocol Engine: Sendable {
     func green(_ project: String, _ word: String) async throws -> String
 }
 
+final class DataBox: @unchecked Sendable { var data = Data() }
+
 /// Runs `agentic managers ...` with an argument array. No shell.
 public struct ProcessEngine: Engine {
     let binary: URL?
@@ -45,8 +47,17 @@ public struct ProcessEngine: Engine {
                 let out = Pipe(), err = Pipe()
                 p.standardOutput = out; p.standardError = err
                 do { try p.run() } catch { cont.resume(throwing: EngineError.failed("\(error)")); return }
+                // Drain stderr on its own thread so a chatty child cannot fill a pipe and hang.
+                let errBox = DataBox()
+                let errDone = DispatchGroup()
+                errDone.enter()
+                DispatchQueue.global().async {
+                    errBox.data = err.fileHandleForReading.readDataToEndOfFile()
+                    errDone.leave()
+                }
                 let data = out.fileHandleForReading.readDataToEndOfFile()
-                let errData = err.fileHandleForReading.readDataToEndOfFile()
+                errDone.wait()
+                let errData = errBox.data
                 p.waitUntilExit()
                 if let e = try? JSONDecoder().decode(ErrorReply.self, from: data) {
                     cont.resume(throwing: EngineError.failed(e.error)); return
