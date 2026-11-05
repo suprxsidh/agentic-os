@@ -168,4 +168,5 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Engine: `meeting.py`. 6 seats at most. EEN projects never reach a model. Live chat cap 100k tokens a day (`live=` in `usage.md`), apart from the 200k reminder cap.
 - Manager file fields: `character` (emoji for now), `personality`, `ask`, `ask_since`, `green_light`, deadlines.
 - Green light only records yes or stop. Starting a session is phase 4, not built.
-- Not tested live: `say`, `broadcast`, `kai` against a real model.
+- Token cost: `managers.digest` (800 chars, no model), one batched `say_many` call, `candidates` prefilter. About 1.5k estimated tokens per Kai question (was 5-6k).
+- Real use so far: 2 questions, 11,556 tokens before this cut.
