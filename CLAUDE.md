@@ -170,3 +170,4 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Green light only records yes or stop. Starting a session is phase 4, not built.
 - Token cost: `managers.digest` (800 chars, no model), one batched `say_many` call, `candidates` prefilter. About 1.5k estimated tokens per Kai question (was 5-6k).
 - Real use so far: 2 questions, 11,556 tokens before this cut.
+- Delivery: banners only when he is present (display awake, screen unlocked; `presence.py`). Away: no banner, no model call. Un-acked asks repeat every 60 min with one combined banner, 0 tokens, outside the 2-new-a-day limit. Opening the window or `agentic managers ack|reply|green|say` stops repeats. Wake and unlock trigger a tick. Nothing in `agentd` opens the window.

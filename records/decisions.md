@@ -21,3 +21,4 @@
 | 2026-11-05 | "mark boardom and guitar app as gated-stale" then "yes" (meaning blocked stale) | boardom, guitar-app band = blocked stale |
 | 2026-11-05 | "hvnt read it but trust u, sure" | Meeting-room design doc approved; next step = build plan |
 | 2026-11-05 | "yeah sure add managers. yes, those are the same projects" | Managers for anilist-continue, batterylab, binge-butler, velanthor-rpg; ari-verse = ariana-world |
+| 2026-11-06 | "dont send notification till i open the laptop and id prefer a notification system rather than the meeting room opening and interrupting what im doing. keep sending notifs at regular intervals till i check" | Manager reminders: banner only when he is present (screen awake and unlocked); never auto-open the meeting room; repeat un-acknowledged reminders at regular intervals until he checks |

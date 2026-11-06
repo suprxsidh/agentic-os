@@ -362,3 +362,5 @@ Built, commits `bd65595` to `a272425`. 695 tests pass. Seeded 43 managers (13 ac
 Built, commits `69e4368` to `e001e0b`. 748 Python tests and 13 Swift tests pass. Review found 4 bugs, all fixed. agentd RSS about 120 MB. Open: live test of say/broadcast/kai against a real model; SessionEnd hook entry; phase 4 (green-light sessions) not built; real character art later.
 
 Token cut 2026-11-05 (`f95532a` to `c107825`): digest, batched answers, routing prefilter. 765 tests pass.
+
+Reminder delivery 2026-11-06 (`5667bce` to `ddcf02d`): presence gating, hourly repeats until acked, wake/unlock tick. 787 Python and 15 Swift tests pass.
