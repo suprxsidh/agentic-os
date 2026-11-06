@@ -8,14 +8,14 @@ import fcntl
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 BANDS = ("active", "stale", "blocked", "completed", "hard_completed")
 _MAX_LIST = 8
 _KEYS = ("band", "last_contact", "last_reminded", "session_pending", "deferred",
          "deferred_text", "deferred_since", "suggested", "character", "personality",
-         "ask", "ask_since", "green_light")
+         "ask", "ask_since", "green_light", "last_notified", "acked")
 GREEN_WORDS = ("yes", "stop")
 _CHARACTERS = ("🦊", "🐙", "🦉", "🐢", "🦄", "🐝", "🦖", "🐧", "🦋", "🐳", "🦔", "🐸")
 _DEADLINE = re.compile(r"^\d{4}-\d{2}-\d{2}(\s|$)")
@@ -40,6 +40,8 @@ class Manager:
     ask_since: date | None = None
     green_light: str = ""  # "", "yes" or "stop"
     deadlines: list[str] = field(default_factory=list)  # "YYYY-MM-DD text"
+    last_notified: datetime | None = None  # when the ask last reached his screen
+    acked: bool = False  # he has seen the ask: repeats stop (the ask stays in the window)
 
 
 def default_character(project: str) -> str:
@@ -75,6 +77,13 @@ def _fmt_d(d: date | None) -> str:
     return d.isoformat() if d else "never"
 
 
+def _dt(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.strip())
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _one_line(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -94,6 +103,8 @@ def render(m: Manager) -> str:
            f"ask: {_one_line(m.ask)}",
            f"ask_since: {_fmt_d(m.ask_since)}",
            f"green_light: {m.green_light}",
+           f"last_notified: {m.last_notified.isoformat(timespec='seconds') if m.last_notified else 'never'}",
+           f"acked: {'yes' if m.acked else 'no'}",
            "", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
     out += ["", "## Notes"]
@@ -151,6 +162,10 @@ def parse(project: str, text: str, today: date) -> Manager | None:
                 m.ask_since = _d(val)
             elif key == "green_light":
                 m.green_light = val if val in GREEN_WORDS else ""
+            elif key == "last_notified":
+                m.last_notified = _dt(val)
+            elif key == "acked":
+                m.acked = val == "yes"
     return m if seen_band else None
 
 
@@ -505,8 +520,15 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
     items = list_managers(brain_root, today)
     sent_before = load_usage(brain_root, today)[1]
     room = MAX_REMINDERS_PER_DAY - sent_before
-    if room <= 0:
-        return []
+    fired: list[str] = []
+    if room > 0:
+        fired = _send_new(brain_root, now, items, room, get_chain, notify, place_fn)
+    _send_repeats(brain_root, now, notify)
+    return fired
+
+
+def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list[str]:
+    today = now.date()
 
     cands: list[tuple[date, str, str, Manager]] = []
     for m in items:
@@ -557,7 +579,7 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
             m.session_pending = False
             m.pending.append(f"{today.isoformat()}: {text}")
         save_manager(brain_root, m)
-        set_ask(brain_root, project, text)
+        set_ask(brain_root, project, text, notified=now)  # saved before the banner
         add_usage(brain_root, today, tokens, 1)
         room -= 1
         try:
@@ -566,6 +588,44 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
         except Exception as exc:
             _log(f"notification failed for {project}: {exc}")
     return fired
+
+
+REPEAT_MINUTES = 60
+_BANNER_NAMES = 4
+
+
+def _banner(waiting: list[Manager]) -> tuple[str, str]:
+    if len(waiting) == 1:
+        return f"Kai: {waiting[0].project}", waiting[0].ask
+    names = [m.project for m in waiting]
+    shown = ", ".join(names[:_BANNER_NAMES])
+    if len(names) > _BANNER_NAMES:
+        shown += f" and {len(names) - _BANNER_NAMES} more"
+    return "Kai", f"{len(names)} managers are waiting: {shown}"
+
+
+def _send_repeats(brain_root: Path, now, notify) -> list[str]:
+    """Repeat un-acked asks (stored text, zero tokens, not counted in the daily limit).
+    One banner for all. State is saved before the banner, so a restart never doubles it."""
+    from datetime import timedelta
+
+    today = now.date()
+    waiting = [m for m in list_managers(brain_root, today)
+               if m.ask and not m.acked and m.last_notified is not None
+               and now - m.last_notified >= timedelta(minutes=REPEAT_MINUTES)]
+    if not waiting:
+        return []
+    waiting.sort(key=lambda m: (m.ask_since or date.min, m.project))
+    for m in waiting:
+        m.last_notified = now
+        save_manager(brain_root, m)
+    title, body = _banner(waiting)
+    try:
+        notify(title, body)
+    except Exception as exc:
+        _log(f"repeat notification failed: {exc}")
+        return []
+    return [m.project for m in waiting]
 
 
 SUGGEST_AFTER_DAYS = 25
@@ -726,11 +786,30 @@ def _known(brain_root: Path, project: str) -> None:
         raise ValueError(f"no project {project!r}")
 
 
-def set_ask(brain_root: Path, project: str, text: str) -> None:
+def set_ask(brain_root: Path, project: str, text: str, notified: datetime | None = None) -> None:
+    """A new ask is un-acked. `notified` is when it is about to reach his screen."""
     m = load_manager(brain_root, project, date.today())
     m.ask = _one_line(text)
     m.ask_since = date.today() if m.ask else None
+    if m.ask:
+        m.acked, m.last_notified = False, notified
     save_manager(brain_root, m)
+
+
+def ack_project(brain_root: Path, project: str, today: date) -> bool:
+    """Stop repeating this project's ask. The ask text stays. True when it changed."""
+    m = load_manager(brain_root, project, today)
+    if m.ask and not m.acked:
+        m.acked = True
+        save_manager(brain_root, m)
+        return True
+    return False
+
+
+def ack_all(brain_root: Path, today: date) -> list[str]:
+    """Ack every current ask. Returns the projects that changed."""
+    return [m.project for m in list_managers(brain_root, today)
+            if m.ask and not m.acked and ack_project(brain_root, m.project, today)]
 
 
 def clear_ask(brain_root: Path, project: str) -> None:

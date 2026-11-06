@@ -39,8 +39,10 @@ def minimal_model():
 
 
 @pytest.fixture(autouse=True)
-def _always_present(monkeypatch):
+def _always_present(monkeypatch, request):
     """Manager ticks default to the real screen probe. Tests must not depend on it."""
     from agentic_os import presence
 
+    if request.module.__name__.endswith("test_presence"):
+        return
     monkeypatch.setattr(presence, "is_present", lambda run=None: True)

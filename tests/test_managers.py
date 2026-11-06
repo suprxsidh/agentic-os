@@ -298,6 +298,11 @@ def _stale(root, name, contact):
     managers.save_manager(root, managers.Manager(name, "stale", last_contact=contact))
 
 
+def _ack(root):
+    """He looked: repeats stop, so these tests see only NEW reminders."""
+    managers.ack_all(root, NOW.date())
+
+
 def _tick(root, chain=None, notes=None, place="other"):
     notes = notes if notes is not None else Notes()
     managers.tick(root, NOW, lambda: chain or FakeChain(), notes, lambda: place)
@@ -310,6 +315,7 @@ def test_throttle_two_per_day_oldest_first(tmp_path):
         _stale(root, f"p{i}", d)
     notes = _tick(root)
     assert [t for t, _ in notes.sent] == ["Kai: p3", "Kai: p1"]
+    _ack(root)
     # same day, second tick sends nothing more
     assert _tick(root).sent == []
     # next day: the next oldest two
@@ -322,6 +328,7 @@ def test_no_double_fire_after_restart(tmp_path):
     _stale(root, "a", date(2026, 9, 1))
     first = _tick(root)
     assert len(first.sent) == 1
+    _ack(root)
     # "restart": everything is re-read from files
     assert _tick(root).sent == []
     later = datetime(2026, 11, 7, 9)  # 2 days later, inside the 4-day window
@@ -435,6 +442,7 @@ def test_suggestion_repeats_no_sooner_than_7_days(tmp_path):
     managers.save_manager(root, managers.Manager("a", "active", last_contact=date(2026, 10, 1)))
     n = Notes()
     managers.tick(root, NOW, lambda: FakeChain(), n, lambda: "other")
+    _ack(root)
     managers.tick(root, datetime(2026, 11, 8, 9), lambda: FakeChain(), n, lambda: "other")
     assert len(n.sent) == 1
     managers.tick(root, datetime(2026, 11, 12, 9), lambda: FakeChain(), n, lambda: "other")
@@ -572,3 +580,117 @@ def test_tick_not_present_leaves_markers(tmp_path):
     (md / "1.json").write_text("{}")
     managers.tick(root, NOW, lambda: FakeChain(), Notes(), lambda: "other", present_fn=lambda: False)
     assert (md / "1.json").exists()
+
+
+# --- repeats until checked -------------------------------------------------------
+
+from datetime import timedelta
+
+
+def _ask(root, name, text, notified, acked=False):
+    managers.save_manager(root, managers.Manager(
+        name, "active", last_contact=NOW.date(), ask=text, ask_since=NOW.date(),
+        last_notified=notified, acked=acked))
+
+
+def _tick_at(root, when, notes, chain=None):
+    chain = chain or FakeChain()
+    managers.tick(root, when, lambda: chain, notes, lambda: "other", present_fn=lambda: True)
+    return chain
+
+
+def test_repeat_after_60_minutes_not_before(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    _ask(root, "a", "tonight?", NOW)
+    notes = Notes()
+    _tick_at(root, NOW + timedelta(minutes=59), notes)
+    assert notes.sent == []
+    _tick_at(root, NOW + timedelta(minutes=60), notes)
+    assert notes.sent == [("Kai: a", "tonight?")]
+    _tick_at(root, NOW + timedelta(minutes=90), notes)  # 30 min after the repeat
+    assert len(notes.sent) == 1
+    _tick_at(root, NOW + timedelta(minutes=120), notes)
+    assert len(notes.sent) == 2
+
+
+def test_acked_ask_does_not_repeat(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    _ask(root, "a", "tonight?", NOW, acked=True)
+    notes = Notes()
+    _tick_at(root, NOW + timedelta(hours=5), notes)
+    assert notes.sent == []
+
+
+def test_combined_banner(tmp_path):
+    root = _brain(tmp_path, {n: None for n in "abc"})
+    for n in "abc":
+        _ask(root, n, f"ask {n}", NOW)
+    notes = Notes()
+    _tick_at(root, NOW + timedelta(hours=1), notes)
+    assert notes.sent == [("Kai", "3 managers are waiting: a, b, c")]
+
+
+def test_combined_banner_caps_names(tmp_path):
+    root = _brain(tmp_path, {n: None for n in "abcdefg"})
+    for n in "abcdefg":
+        _ask(root, n, f"ask {n}", NOW)
+    notes = Notes()
+    _tick_at(root, NOW + timedelta(hours=1), notes)
+    assert notes.sent == [("Kai", "7 managers are waiting: a, b, c, d and 3 more")]
+
+
+def test_repeats_cost_zero_tokens_and_skip_the_daily_limit(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    _ask(root, "a", "tonight?", NOW)
+    managers.add_usage(root, NOW.date(), 0, managers.MAX_REMINDERS_PER_DAY)  # limit used up
+    chain, notes = FakeChain(), Notes()
+    _tick_at(root, NOW + timedelta(hours=1), notes, chain)
+    assert len(notes.sent) == 1 and chain.calls == []
+    assert managers.load_usage(root, NOW.date()) == (0, managers.MAX_REMINDERS_PER_DAY)
+
+
+def test_repeat_restart_safe(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    _ask(root, "a", "tonight?", NOW)
+    when = NOW + timedelta(hours=1)
+    notes = Notes(fail=True)  # banner fails after state is saved
+    _tick_at(root, when, notes)
+    m = managers.load_manager(root, "a", NOW.date())
+    assert m.last_notified == when
+    again = Notes()
+    _tick_at(root, when + timedelta(minutes=5), again)  # "restart": all state from files
+    assert again.sent == []
+
+
+def test_new_reminder_sets_last_notified_and_new_ask_resets_ack(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    _tick(root)
+    m = managers.load_manager(root, "a", NOW.date())
+    assert m.last_notified == NOW and m.acked is False
+    managers.ack_project(root, "a", NOW.date())
+    managers.set_ask(root, "a", "new question?")
+    m = managers.load_manager(root, "a", NOW.date())
+    assert m.acked is False and m.last_notified is None
+
+
+def test_old_file_without_new_fields_loads(tmp_path):
+    d = tmp_path / "kai" / "managers"
+    d.mkdir(parents=True)
+    (d / "o.md").write_text("# Manager: o\nband: active\nask: hi\n")
+    m = managers.load_manager(tmp_path, "o", NOW.date())
+    assert m.ask == "hi" and m.last_notified is None and m.acked is False
+    notes = Notes()
+    _tick_at(tmp_path, NOW + timedelta(hours=9), notes)
+    assert notes.sent == []  # a legacy ask never notified: no sudden repeat
+
+
+def test_new_reminders_still_limited_but_repeats_still_run(tmp_path):
+    root = _brain(tmp_path, {})
+    for i in range(3):
+        _stale(root, f"p{i}", date(2026, 9, 1 + i))
+    notes = Notes()
+    _tick_at(root, NOW, notes)
+    assert len(notes.sent) == 2  # limit of 2 new
+    _tick_at(root, NOW + timedelta(hours=1), notes)
+    assert len(notes.sent) == 3 and notes.sent[2][0] == "Kai"  # one combined repeat, no third new one
