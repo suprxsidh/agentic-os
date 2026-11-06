@@ -163,11 +163,8 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 
 ## Kai meeting room (phase 5, built 2026-11-05)
 
-- Window: native SwiftUI app in `meeting-room/`. `meeting-room/build-app.sh` installs `~/Applications/KaiMeetingRoom.app`. The menu-bar click and ⌥Space open it. Old panel code stays, unused.
-- The window only calls `agentic managers list|say|broadcast|kai|green|deadline` (one JSON object each). It writes no state.
-- Engine: `meeting.py`. 6 seats at most. EEN projects never reach a model. Live chat cap 100k tokens a day (`live=` in `usage.md`), apart from the 200k reminder cap.
-- Manager file fields: `character` (emoji for now), `personality`, `ask`, `ask_since`, `green_light`, deadlines.
-- Green light only records yes or stop. Starting a session is phase 4, not built.
-- Token cost: `managers.digest` (800 chars, no model), one batched `say_many` call, `candidates` prefilter. About 1.5k estimated tokens per Kai question (was 5-6k).
-- Real use so far: 2 questions, 11,556 tokens before this cut.
-- Delivery: banners only when he is present (display awake, screen unlocked; `presence.py`). Away: no banner, no model call. Un-acked asks repeat every 60 min with one combined banner, 0 tokens, outside the 2-new-a-day limit. Opening the window or `agentic managers ack|reply|green|say` stops repeats. Wake and unlock trigger a tick. Nothing in `agentd` opens the window.
+- Window: SwiftUI app in `meeting-room/`. `meeting-room/build-app.sh` installs `~/Applications/KaiMeetingRoom.app`. Menu-bar click and ⌥Space open it; nothing else does.
+- It only calls `agentic managers list|say|broadcast|kai|green|deadline|ack` (one JSON object each) and writes no state.
+- Engine `meeting.py`: 6 seats. EEN projects never reach a model. Live cap 100k tokens a day, apart from the 200k reminder cap. Cost is about 1.5k estimated tokens a question: `managers.digest`, batched `say_many`, `candidates` prefilter.
+- Banners only when present (`presence.py`: display awake, screen unlocked). Un-acked asks repeat hourly, one combined banner, 0 tokens. Opening the window or replying acks.
+- Green light only records yes or stop. Phase 4 starts sessions.
