@@ -762,13 +762,14 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
         last = m.pending[-1] if m.pending else ""
         text = re.sub(r"^\d{4}-\d{2}-\d{2}:\s*", "", last) or template_reminder(m)
         m.deferred, m.deferred_text, m.deferred_since = True, text, today
-        m.ask, m.ask_since = "", None
+        m.ask, m.ask_since, m.acked = "", None, True
         save_manager(brain_root, m)
         return f"{project}: will remind you next time you are home."
     band = {"active": "active", "stale": "stale", "blocked": "blocked",
             "done": "completed", "closed": "hard_completed"}[word]
     m.band = band
     m.pending, m.session_pending, m.ask, m.ask_since = [], False, "", None
+    m.acked = True
     m.deferred, m.deferred_text, m.deferred_since = False, "", None
     if band == "active":
         m.last_contact = today
@@ -833,7 +834,7 @@ def green(brain_root: Path, project: str, word: str, today: date) -> str:
     if word not in GREEN_WORDS:
         raise ValueError(f"unknown word {word!r}, use yes or stop")
     m = load_manager(brain_root, project, today)
-    m.green_light, m.ask, m.ask_since = word, "", None
+    m.green_light, m.ask, m.ask_since, m.acked = word, "", None, True
     if word == "stop":
         m.band = "blocked"
         m.last_reminded = today

@@ -116,7 +116,7 @@ class _LazyChain:
         return self._chain.complete(tier, system, messages)
 
 
-_MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline")
+_MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack")
 
 
 def _meeting_verb(args) -> dict:
@@ -140,6 +140,8 @@ def _meeting_verb(args) -> dict:
              "ask_since": m.ask_since.isoformat() if m.ask_since else "", "green_light": m.green_light,
              "deadlines": list(m.deadlines), "seated": m.project in seated}
             for m in rows]}
+    if args.action == "ack":
+        return {"acked": managers.ack_all(root, today)}
     if args.action == "say":
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say -- <project> <text...>")

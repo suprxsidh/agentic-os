@@ -100,6 +100,7 @@ def seat(brain_root: Path, today: date, called: list[str], picked: list[str],
 def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     """One manager answers. Raises ValueError for an unknown project. Never returns blank."""
     _known(brain_root, project)
+    managers.ack_project(brain_root, project, today)  # he is talking to it: stop repeating
     m = managers.load_manager(brain_root, project, today)
     if is_een(brain_root, project):
         return een_line(m)

@@ -157,3 +157,38 @@ def test_dash_project_reply(dash, capsys):
     code = cli.main(["managers", "reply", "--", "-x", "done"])
     assert code == 0 and "completed" in capsys.readouterr().out
     assert managers.load_manager(root, "-x", date.today()).band == "completed"
+
+
+# --- ack ---------------------------------------------------------------------
+
+def _asking(root, *names):
+    for n in names:
+        managers.set_ask(root, n, f"ask {n}")
+
+
+def test_ack_acks_every_ask_and_keeps_text(room, capsys):
+    root, _ = room
+    _asking(root, "alpha", "beta")
+    code, data = _run(capsys, "ack")
+    assert code == 0 and sorted(data["acked"]) == ["alpha", "beta"]
+    m = managers.load_manager(root, "alpha", date.today())
+    assert m.acked is True and m.ask == "ask alpha"
+    code, data = _run(capsys, "ack")  # nothing left to ack
+    assert code == 0 and data == {"acked": []}
+
+
+def test_say_acks_only_that_project(room, capsys):
+    root, _ = room
+    _asking(root, "alpha", "beta")
+    _run(capsys, "say", "alpha", "hello")
+    assert managers.load_manager(root, "alpha", date.today()).acked is True
+    assert managers.load_manager(root, "beta", date.today()).acked is False
+
+
+def test_green_and_reply_ack(room):
+    root, _ = room
+    _asking(root, "alpha", "beta")
+    managers.green(root, "alpha", "yes", date.today())
+    managers.reply(root, "beta", "stale", date.today())
+    assert managers.load_manager(root, "alpha", date.today()).acked is True
+    assert managers.load_manager(root, "beta", date.today()).acked is True
