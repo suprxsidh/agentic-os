@@ -14,6 +14,7 @@ final class StubEngine: Engine, @unchecked Sendable {
     }
     func kai(_ t: String) async throws -> KaiReply { calls.append("kai:\(t)"); return kaiReply }
     func green(_ p: String, _ w: String) async throws -> String { calls.append("green:\(p):\(w)"); return "done" }
+    func ack() async throws { calls.append("ack") }
 }
 
 @MainActor
@@ -21,6 +22,20 @@ final class ViewModelTests: XCTestCase {
     func make(_ n: Int = 10) -> (RoomViewModel, StubEngine) {
         let e = StubEngine((0..<n).map { Manager(project: "p\($0)") })
         return (RoomViewModel(engine: e), e)
+    }
+
+    func testLaunchAcks() async {
+        let (vm, e) = make(3)
+        await vm.appLaunched()
+        XCTAssertEqual(e.calls, ["ack"])
+        XCTAssertEqual(vm.managers.count, 3)  // and it still loads the list
+    }
+
+    func testBecomingActiveAcks() async {
+        let (vm, e) = make(3)
+        await vm.appBecameActive()
+        await vm.appBecameActive()
+        XCTAssertEqual(e.calls, ["ack", "ack"])
     }
 
     func testEveryoneCallsBroadcast() async {

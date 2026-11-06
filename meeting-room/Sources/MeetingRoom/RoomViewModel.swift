@@ -52,6 +52,12 @@ public final class RoomViewModel: ObservableObject {
         seatedNames = Array(out.prefix(Self.seatCap))
     }
 
+    /// Opening the window means he has seen the asks. A failed ack is not an error to show.
+    private func ackAsks() async { try? await engine.ack() }
+
+    public func appLaunched() async { await ackAsks(); await refresh() }
+    public func appBecameActive() async { await ackAsks(); await refresh() }
+
     public func refresh() async {
         do {
             managers = try await engine.list()

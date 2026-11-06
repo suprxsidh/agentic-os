@@ -6,6 +6,8 @@ public protocol Engine: Sendable {
     func broadcast(_ text: String) async throws -> [String: String]
     func kai(_ text: String) async throws -> KaiReply
     func green(_ project: String, _ word: String) async throws -> String
+    /// Tell the engine he has seen the asks: it stops repeating notifications.
+    func ack() async throws
 }
 
 final class DataBox: @unchecked Sendable { var data = Data() }
@@ -87,6 +89,10 @@ public struct ProcessEngine: Engine {
     public func green(_ project: String, _ word: String) async throws -> String {
         try Self.decode(MessageReply.self, from: await run(Self.greenArgs(project, word))).message
     }
+
+    public func ack() async throws { _ = try await run(Self.ackArgs) }
+
+    static let ackArgs = ["managers", "ack"]
 
     // Positionals go after "--" so a project or text that starts with "-" is not an option.
     static func sayArgs(_ project: String, _ text: String) -> [String] { ["managers", "say", "--", project, text] }

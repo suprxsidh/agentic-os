@@ -15,8 +15,11 @@ import MeetingRoomCore
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        Task { await vm.appLaunched() }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [vm] _ in Task { @MainActor in await vm.appBecameActive() } }
     }
-    func applicationDidBecomeActive(_ n: Notification) { Task { await vm.refresh() } }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil); return true

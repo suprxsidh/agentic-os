@@ -38,6 +38,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(ProcessEngine.sayArgs("-x", "-hi"), ["managers", "say", "--", "-x", "-hi"])
         XCTAssertEqual(ProcessEngine.greenArgs("-x", "yes"), ["managers", "green", "--", "-x", "yes"])
         XCTAssertEqual(ProcessEngine.broadcastArgs("-hi"), ["managers", "broadcast", "--", "-hi"])
+        XCTAssertEqual(ProcessEngine.ackArgs, ["managers", "ack"])
         XCTAssertEqual(ProcessEngine.kaiArgs("-hi"), ["managers", "kai", "--", "-hi"])
     }
 
