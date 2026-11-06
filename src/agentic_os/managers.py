@@ -488,11 +488,18 @@ def _log(msg: str) -> None:
     print(f"managers: {msg}", flush=True)
 
 
-def tick(brain_root: Path, now, get_chain, notify, place_fn) -> list[str]:
-    """One heartbeat. Zero LLM unless a manager is due. `get_chain()` builds the
+def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) -> list[str]:
+    """One heartbeat. Not present (display asleep or screen locked): do nothing at all,
+    managers stay due and the next tick after he returns sends. Zero LLM unless a manager is due. `get_chain()` builds the
     provider chain lazily, `notify(title, body)` shows a notification, `place_fn()`
     returns "home"/"office"/"other" and is only called when something is deferred.
     State is saved before each notification, so a restart never fires twice."""
+    if present_fn is None:
+        from . import presence
+
+        present_fn = presence.is_present
+    if not present_fn():
+        return []
     today = now.date()
     ingest_markers(brain_root, today)
     items = list_managers(brain_root, today)

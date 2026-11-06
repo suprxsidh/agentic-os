@@ -539,3 +539,36 @@ def test_set_and_clear_ask(tmp_path):
     assert managers.load_manager(root, "a", T).ask == "line one line two"
     managers.clear_ask(root, "a")
     assert managers.load_manager(root, "a", T).ask == ""
+
+
+# --- presence gating -----------------------------------------------------------
+
+def test_tick_not_present_does_nothing(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    chain, notes = FakeChain(), Notes()
+    before = (root / "kai" / "managers" / "a.md").read_text()
+    out = managers.tick(root, NOW, lambda: chain, notes, lambda: "other", present_fn=lambda: False)
+    assert out == [] and notes.sent == []
+    assert (root / "kai" / "managers" / "a.md").read_text() == before
+    assert managers.load_usage(root, NOW.date()) == (0, 0)
+    assert not (root / "kai" / "managers" / "usage.md").exists()
+
+
+def test_tick_sends_after_he_returns(tmp_path):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    notes = Notes()
+    managers.tick(root, NOW, lambda: FakeChain(), notes, lambda: "other", present_fn=lambda: False)
+    assert notes.sent == []
+    managers.tick(root, NOW, lambda: FakeChain(), notes, lambda: "other", present_fn=lambda: True)
+    assert len(notes.sent) == 1
+
+
+def test_tick_not_present_leaves_markers(tmp_path):
+    root = _brain(tmp_path, {})
+    md = managers.markers_dir(root)
+    md.mkdir(parents=True)
+    (md / "1.json").write_text("{}")
+    managers.tick(root, NOW, lambda: FakeChain(), Notes(), lambda: "other", present_fn=lambda: False)
+    assert (md / "1.json").exists()
