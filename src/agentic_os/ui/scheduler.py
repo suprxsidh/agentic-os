@@ -300,12 +300,29 @@ class ManagerScheduler(NSObject):
     thread. The provider is called only when a manager is due. Never fatal to agentd."""
 
     def start(self) -> None:
+        from AppKit import NSWorkspace
+        from Foundation import NSDistributedNotificationCenter
+
         self._busy = False
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             MANAGER_CHECK_SECONDS, self, "checkManagers:", None, True)
-        print("managers: heartbeat started", flush=True)
+        # Wake and unlock: tick at once, so a waiting reminder shows when he sits down.
+        nc = NSWorkspace.sharedWorkspace().notificationCenter()
+        nc.addObserver_selector_name_object_(
+            self, "managersDidWake:", "NSWorkspaceDidWakeNotification", None)
+        nc.addObserver_selector_name_object_(
+            self, "managersDidWake:", "NSWorkspaceScreensDidWakeNotification", None)
+        NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self, "managersDidWake:", "com.apple.screenIsUnlocked", None)
+        print("managers: heartbeat started (also on wake and unlock)", flush=True)
 
     def checkManagers_(self, timer) -> None:
+        self._start_tick()
+
+    def managersDidWake_(self, note) -> None:
+        self._start_tick()
+
+    def _start_tick(self) -> None:
         if self._busy:
             return
         self._busy = True
