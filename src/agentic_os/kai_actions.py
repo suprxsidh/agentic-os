@@ -177,7 +177,7 @@ def kai_act(brain_root: Path, text: str, chain, today: date) -> dict | None:
             parts.append(f"Not run: {p} ({why}).")
     if blocked:
         parts.append(f"Not run: {', '.join(dict.fromkeys(blocked))} (not named). Say which.")
-    if not results and parts or say and not results:
+    if not results and (parts or say):
         if say and not _CLAIM_RE.search(say):  # a claim of success is dropped: code decides
             parts.append(say)
         parts.append(_candidate_list(brain_root, names))
