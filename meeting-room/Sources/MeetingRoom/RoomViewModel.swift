@@ -11,6 +11,7 @@ public enum InputMode: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 public final class RoomViewModel: ObservableObject {
     public static let seatCap = 6
+    static let threadCap = 200
 
     @Published public private(set) var managers: [Manager] = []
     @Published public private(set) var seatedNames: [String] = []
@@ -19,17 +20,25 @@ public final class RoomViewModel: ObservableObject {
     @Published public private(set) var kaiNote = ""
     @Published public private(set) var kaiActions: [KaiAction] = []
     @Published public private(set) var greenResults: [String: String] = [:]
+    @Published public private(set) var thread: [ThreadMessage] = []
     @Published public private(set) var busy = false
     /// Projects with a stop request in flight.
     @Published public private(set) var stopping: Set<String> = []
     @Published public private(set) var error: String?
-    @Published public var mode: InputMode = .everyone
+    @Published public var mode: InputMode = .kai
     @Published public var oneOnOneProject: String?
     @Published public var input = ""
     /// Rises each time a banner click asks the reply box to take the cursor.
     @Published public var focusTick = 0
 
     private let engine: Engine
+    private var nextMessageID = 1
+
+    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = []) {
+        thread.append(ThreadMessage(id: nextMessageID, speaker: speaker, kind: kind, text: text, ranked: ranked))
+        nextMessageID += 1
+        if thread.count > Self.threadCap { thread.removeFirst(thread.count - Self.threadCap) }
+    }
 
     public init(engine: Engine) { self.engine = engine }
 
@@ -100,6 +109,8 @@ public final class RoomViewModel: ObservableObject {
                 kaiNote = ""; kaiActions = []; ranked = []
                 seat(answers.keys.sorted())
                 for (k, v) in answers { bubbles[k] = v.isEmpty ? "…" : v }
+                append(.you, .say, text)
+                for k in answers.keys.sorted() { let v = answers[k] ?? ""; append(.manager(k), .say, v.isEmpty ? "…" : v) }
             case .kai:
                 let r = try await engine.kai(text)
                 kaiNote = r.note
@@ -107,12 +118,23 @@ public final class RoomViewModel: ObservableObject {
                 ranked = r.ranked
                 seat(r.picked)
                 for (k, v) in r.answers { bubbles[k] = v.isEmpty ? "…" : v }
+                append(.you, .say, text)
+                if !r.note.isEmpty { append(.kai, .note, r.note) }
+                for a in failedKaiActions { append(.kai, .failure, "✗ \(a.project): \(a.message)") }
+                let order = r.ranked + r.answers.keys.filter { !r.ranked.contains($0) }.sorted()
+                for k in order {
+                    guard let v = r.answers[k] else { continue }
+                    append(.manager(k), .say, v.isEmpty ? "…" : v)
+                }
+                if !r.ranked.isEmpty { append(.kai, .greenLight, "Kai ranked these. Green-light one?", ranked: r.ranked) }
             case .oneOnOne:
                 let p = oneOnOneProject!
                 let r = try await engine.say(p, text)
                 kaiActions = []
                 seat([p])
                 bubbles[p] = r.text.isEmpty ? "…" : r.text
+                append(.you, .say, text)
+                append(.manager(p), .say, r.text.isEmpty ? "…" : r.text)
             }
             input = ""
             await reload()

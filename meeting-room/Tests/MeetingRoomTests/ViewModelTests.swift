@@ -160,4 +160,92 @@ final class ViewModelTests: XCTestCase {
         let vm = RoomViewModel(engine: e); await vm.refresh()
         XCTAssertEqual(vm.seatedNames, ["live"])
     }
+
+    // MARK: thread
+
+    func testDefaultModeIsKai() {
+        let (vm, _) = make()
+        XCTAssertEqual(vm.mode, .kai)
+    }
+
+    func testKaiThreadOrder() async {
+        let (vm, e) = make(); await vm.refresh()
+        let bad = KaiAction(project: "p2", word: "closed", ok: false, message: "gate")
+        let ok = KaiAction(project: "p1", word: "closed", ok: true, message: "")
+        e.kaiReply = KaiReply(picked: ["p3", "p7"], answers: ["p3": "a", "p7": "b", "p9": "", "p5": "extra"],
+                              ranked: ["p7", "p3", "p9"], note: "the note", actions: [ok, bad])
+        vm.mode = .kai; vm.input = "  games?  "
+        await vm.submit()
+        let t = vm.thread
+        XCTAssertEqual(t.map(\.speaker), [.you, .kai, .kai, .manager("p7"), .manager("p3"), .manager("p9"), .manager("p5"), .kai])
+        XCTAssertEqual(t.map(\.kind), [.say, .note, .failure, .say, .say, .say, .say, .greenLight])
+        XCTAssertEqual(t[0].text, "games?")
+        XCTAssertEqual(t[1].text, "the note")
+        XCTAssertEqual(t[2].text, "✗ p2: gate")
+        XCTAssertEqual(t[3].text, "b")
+        XCTAssertEqual(t[4].text, "a")
+        XCTAssertEqual(t[5].text, "…")
+        XCTAssertEqual(t[6].text, "extra")
+        XCTAssertEqual(t[7].text, "Kai ranked these. Green-light one?")
+        XCTAssertEqual(t[7].ranked, ["p7", "p3", "p9"])
+        XCTAssertEqual(t[0].ranked, [])
+        XCTAssertEqual(vm.input, "")
+    }
+
+    func testKaiEmptyNoteNoRankedAddsNoNoteOrGreenLight() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "")
+        vm.mode = .kai; vm.input = "x"; await vm.submit()
+        XCTAssertEqual(vm.thread.map(\.kind), [.say])
+        XCTAssertEqual(vm.thread.first?.speaker, .you)
+    }
+
+    func testKaiKeepsFullLongText() async {
+        let (vm, e) = make(); await vm.refresh()
+        let long = String(repeating: "word ", count: 200)
+        e.kaiReply = KaiReply(picked: ["p1"], answers: ["p1": long], ranked: ["p1"], note: long)
+        vm.mode = .kai; vm.input = "x"; await vm.submit()
+        XCTAssertEqual(vm.thread[1].text, long)
+        XCTAssertEqual(vm.thread[2].text, long)
+    }
+
+    func testEveryoneThreadSortedByName() async {
+        let (vm, _) = make(); await vm.refresh()
+        vm.mode = .everyone; vm.input = "ideas?"
+        await vm.submit()
+        XCTAssertEqual(vm.thread.map(\.speaker),
+                       [.you] + (0..<6).map { .manager("p\($0)") })
+        XCTAssertTrue(vm.thread.allSatisfy { $0.kind == .say })
+        XCTAssertEqual(vm.thread[1].text, "hi")
+    }
+
+    func testOneOnOneThread() async {
+        let (vm, _) = make(); await vm.refresh()
+        vm.talkTo("p8"); vm.input = "status?"
+        await vm.submit()
+        XCTAssertEqual(vm.thread.map(\.speaker), [.you, .manager("p8")])
+        XCTAssertEqual(vm.thread.map(\.text), ["status?", "ok p8"])
+    }
+
+    func testFailedSubmitLeavesNoMessage() async {
+        let (vm, _) = make()
+        vm.mode = .oneOnOne
+        vm.input = "hello"
+        await vm.submit()
+        XCTAssertTrue(vm.thread.isEmpty)
+    }
+
+    func testThreadCapAndIds() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "n")
+        vm.mode = .kai
+        for i in 0..<205 { vm.input = "q\(i)"; await vm.submit() }
+        XCTAssertEqual(RoomViewModel.threadCap, 200)
+        XCTAssertEqual(vm.thread.count, 200)
+        let ids = vm.thread.map(\.id)
+        XCTAssertEqual(Set(ids).count, 200)
+        XCTAssertEqual(ids, ids.sorted())
+        XCTAssertEqual(ids.last, 410)
+        XCTAssertEqual(ids.first, 211)
+    }
 }

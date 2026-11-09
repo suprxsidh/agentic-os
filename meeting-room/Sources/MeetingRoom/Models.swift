@@ -114,3 +114,17 @@ public enum EngineError: Error, Equatable, LocalizedError {
         }
     }
 }
+
+public struct ThreadMessage: Identifiable, Equatable, Sendable {
+    public enum Speaker: Equatable, Sendable { case you, kai, manager(String), system }
+    public enum Kind: Equatable, Sendable { case say, note, failure, greenLight }
+    public let id: Int
+    public let speaker: Speaker
+    public let kind: Kind
+    public let text: String
+    /// Only set for `.greenLight`.
+    public let ranked: [String]
+    public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = []) {
+        self.id = id; self.speaker = speaker; self.kind = kind; self.text = text; self.ranked = ranked
+    }
+}

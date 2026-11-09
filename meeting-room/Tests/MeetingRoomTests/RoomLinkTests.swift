@@ -62,6 +62,7 @@ final class RoomLinkRaceTests: XCTestCase {
     func testUnknownProjectShowsErrorAndKeepsMode() async {
         let stub = StubEngine([Manager(project: "p1")])
         let vm = RoomViewModel(engine: stub)
+        vm.mode = .everyone
         await vm.open(.project("nope"))
         XCTAssertEqual(vm.error, "Unknown manager: nope")
         XCTAssertEqual(vm.mode, .everyone)
