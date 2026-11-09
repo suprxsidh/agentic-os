@@ -77,3 +77,153 @@ def test_live_pid_stays_running(tmp_path):
 def test_bad_project_name_rejected(tmp_path):
     with pytest.raises(ValueError):
         builds.open_jobs(tmp_path, "../x")
+
+
+# ---- Task 2: start, run, stop, ready ----
+from collections import namedtuple
+
+from agentic_os import dispatch, managers
+
+_Usage = namedtuple("_Usage", "total used free")
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    wt_calls = []
+    monkeypatch.setattr(managers, "is_een", lambda root, p: p == "work")
+    monkeypatch.setattr(managers, "project_paths",
+                        lambda root: {"proj": str(tmp_path / "proj"), "other": "/x/o",
+                                      "third": "/x/t", "work": "/x/w", "bad": "/x/bad"})
+    monkeypatch.setattr(dispatch, "is_allowed_project_path", lambda p: "bad" not in str(p))
+    monkeypatch.setattr(builds.shutil, "disk_usage", lambda p: _Usage(0, 0, 100 * 10**9))
+
+    def fake_wt(path, job_id, branch=None):
+        wt_calls.append((path, job_id, branch))
+        return tmp_path / f"wt-{job_id}"
+    monkeypatch.setattr(dispatch, "create_dispatch_worktree", fake_wt)
+    return tmp_path, wt_calls
+
+
+def _spawn_rec():
+    calls = []
+
+    class P:
+        pid = os.getpid()
+
+    def spawn(argv, **kw):
+        calls.append((argv, kw))
+        return P()
+    return spawn, calls
+
+
+def test_build_command_flags():
+    argv = builds.build_command(_job(model="opus"), "do it")
+    assert argv[:3] == ["claude", "-p", "do it"]
+    assert argv[argv.index("--model") + 1] == "opus"
+    assert argv[argv.index("--max-budget-usd") + 1] == "10"
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    assert "Bash(git *)" in argv[argv.index("--allowedTools") + 1]
+    assert argv[-2:] == ["--output-format", "json"]
+    assert not any("skip-permissions" in a for a in argv)
+    assert builds.build_command(_job(), "x")[builds.build_command(_job(), "x").index("--max-budget-usd") + 1] == "5"
+
+
+def test_start_job_good(env):
+    root, wt = env
+    spawn, calls = _spawn_rec()
+    job = builds.start_job(root, "proj", "Add Dark Mode!", "sonnet", "2026-11-09T10:00:00", spawn)
+    assert job.status == "running" and job.cap_usd == 5
+    assert job.branch == f"kai/add-dark-mode-{job.id}" and "-" not in job.id
+    assert wt[0][2] == job.branch
+    assert len(calls) == 1 and calls[0][1]["start_new_session"] is True
+    assert calls[0][0][-4:-1] == ["agentic_os.builds", "run", "proj"] or "run" in calls[0][0]
+    saved = builds.open_jobs(root, "proj")
+    assert len(saved) == 1 and saved[0].pid == os.getpid()
+
+
+def test_start_job_refusals(env):
+    root, _ = env
+    spawn, _c = _spawn_rec()
+    with pytest.raises(PermissionError):
+        builds.start_job(root, "work", "x", "sonnet", "t", spawn)
+    with pytest.raises(PermissionError):
+        builds.start_job(root, "bad", "x", "sonnet", "t", spawn)
+    with pytest.raises(ValueError):
+        builds.start_job(root, "nowhere", "x", "sonnet", "t", spawn)
+    builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
+    with pytest.raises(RuntimeError):
+        builds.start_job(root, "proj", "b", "sonnet", "t", spawn)
+    builds.start_job(root, "other", "a", "sonnet", "t", spawn)
+    with pytest.raises(RuntimeError):
+        builds.start_job(root, "third", "a", "sonnet", "t", spawn)
+
+
+def test_start_job_low_disk(env, monkeypatch):
+    root, _ = env
+    monkeypatch.setattr(builds.shutil, "disk_usage", lambda p: _Usage(0, 0, 5 * 10**9))
+    spawn, calls = _spawn_rec()
+    with pytest.raises(RuntimeError):
+        builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
+    assert calls == []
+
+
+def test_run_job_missing_claude(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+
+    def boom(*a, **k):
+        raise FileNotFoundError("claude")
+    monkeypatch.setattr(builds.subprocess, "run", boom)
+    sent = []
+    rc = builds.run_job(root, "proj", "ab", lambda t, b: sent.append((t, b)))
+    assert rc != 0
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "failed" and "claude" in j.summary
+    assert sent[0][0] == "Kai: proj" and sent[0][1].startswith("Build failed: ")
+
+
+def test_run_job_success_and_notify_error(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    out = '{"result": "' + "x" * 400 + 'done"}'
+    monkeypatch.setattr(builds.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+
+    def bad(t, b):
+        raise OSError("no")
+    assert builds.run_job(root, "proj", "ab", bad) == 0
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "finished" and j.summary.endswith("done") and len(j.summary) == 300
+
+
+def test_run_job_nonzero_and_plain_stdout(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    monkeypatch.setattr(builds.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 3, "not json", "err"))
+    assert builds.run_job(root, "proj", "ab", lambda t, b: None) == 3
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "failed" and "3" in j.summary
+
+
+def test_mark_ready(env):
+    root, _ = env
+    assert builds.mark_ready(root, "proj") == "no build job to mark ready"
+    builds.save_job(root, _job(project="proj", id="r1"))
+    assert "running" in builds.mark_ready(root, "proj")
+    builds.save_job(root, _job(project="proj", id="r1", status="finished"))
+    builds.mark_ready(root, "proj")
+    assert builds.list_jobs(root, "proj")[0].status == "ready"
+    builds.save_job(root, _job(project="other", id="f1", status="failed"))
+    assert "failed" in builds.mark_ready(root, "other")
+
+
+def test_stop_job(env):
+    root, _ = env
+    assert builds.stop_job(root, "proj") == "no running build for proj"
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         start_new_session=True)
+    builds.save_job(root, _job(project="proj", id="s1", pid=p.pid))
+    msg = builds.stop_job(root, "proj")
+    p.wait(timeout=5)
+    assert "proj" in msg and builds.list_jobs(root, "proj")[0].status == "stopped"

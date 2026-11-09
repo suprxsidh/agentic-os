@@ -3,11 +3,18 @@ named <project>-<id>.md. Open jobs (running, finished, failed) block Kai from
 saying a project is done. No network."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
+import signal
+import subprocess
+import sys
+import uuid
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from agentic_os import dispatch, managers
 from agentic_os.managers import _check_name
 
 STATUSES = ("running", "finished", "failed", "ready", "stopped")
@@ -145,3 +152,146 @@ def parse_build(reply: str) -> tuple[str, str] | None:
     if not m:
         return None
     return (m.group(1) or "sonnet").lower(), _one_line(m.group(2))
+
+
+CAPS = {"sonnet": 5, "opus": 10}
+MAX_RUNNING = 2
+MIN_FREE_BYTES = 20 * 10**9
+ALLOWED_TOOLS = ("Read Edit Write Glob Grep Bash(git *) Bash(uv run pytest*) "
+                 "Bash(python3 -m pytest*) Bash(npm test*) Bash(swift test*)")
+RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
+         "Commit your work. Never push. End with a 3-line summary.")
+
+
+def build_command(job: Job, brief: str) -> list[str]:
+    return ["claude", "-p", brief, "--model", job.model,
+            "--max-budget-usd", str(CAPS[job.model]),
+            "--permission-mode", "acceptEdits",
+            "--allowedTools", ALLOWED_TOOLS,
+            "--output-format", "json"]
+
+
+def _brief(request: str) -> str:
+    return f"{request}\n\n{RULES}"
+
+
+def _slug(request: str) -> str:
+    words = re.findall(r"[a-z0-9]+", request.lower())
+    return "-".join(words)[:30].strip("-") or "build"
+
+
+def start_job(brain_root: Path, project: str, request: str, model: str, now: str,
+              spawn=subprocess.Popen) -> Job:
+    _check_name(project)
+    if model not in CAPS:
+        raise ValueError(f"unknown model {model!r}")
+    if managers.is_een(brain_root, project):
+        raise PermissionError(f"{project} is a work project; Kai does not build it")
+    path = managers.project_paths(brain_root).get(project)
+    if not path:
+        raise ValueError(f"no folder known for project {project}")
+    if not dispatch.is_allowed_project_path(Path(path)):
+        raise PermissionError(f"{path} is not in the build allowlist")
+    if open_jobs(brain_root, project):
+        raise RuntimeError(f"{project} already has an open build job")
+    running = [j for j in list_jobs(brain_root)
+               if j.status == "running" and _alive(j.pid)]
+    if len(running) >= MAX_RUNNING:
+        raise RuntimeError(f"{MAX_RUNNING} builds already running")
+    if shutil.disk_usage(Path.home()).free < MIN_FREE_BYTES:
+        raise RuntimeError("less than 20 GB free on disk")
+    job_id = uuid.uuid4().hex[:8]
+    branch = f"kai/{_slug(request)}-{job_id}"
+    worktree = dispatch.create_dispatch_worktree(Path(path), job_id, branch=branch)
+    job = Job(id=job_id, project=project, request=_one_line(request), status="running",
+              model=model, cap_usd=float(CAPS[model]), branch=branch, worktree=str(worktree),
+              pid=os.getpid(), started=now)
+    save_job(brain_root, job)
+    proc = spawn([sys.executable, "-m", "agentic_os.builds", "run", project, job_id],
+                 start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    job.pid = proc.pid
+    save_job(brain_root, job)
+    return job
+
+
+def _find(brain_root: Path, project: str, job_id: str) -> Job:
+    for j in list_jobs(brain_root, project):
+        if j.id == job_id:
+            return j
+    raise ValueError(f"no job {project}-{job_id}")
+
+
+def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
+    job = _find(brain_root, project, job_id)
+    try:
+        r = subprocess.run(build_command(job, _brief(job.request)), cwd=job.worktree,
+                           capture_output=True, text=True)
+    except FileNotFoundError:
+        job.status, job.summary, code = "failed", "claude binary not found", 127
+    except OSError as e:
+        job.status, job.summary, code = "failed", f"could not run claude: {type(e).__name__}", 126
+    else:
+        code = r.returncode
+        out = r.stdout or ""
+        try:
+            data = json.loads(out)
+            text = str(data.get("result", out)) if isinstance(data, dict) else out
+        except ValueError:
+            text = out
+        text = _one_line(text)[-300:]
+        if code == 0:
+            job.status, job.summary = "finished", text
+        else:
+            job.status = "failed"
+            job.summary = _one_line(f"claude exited with code {code}: {text}")[-300:]
+    save_job(brain_root, job)
+    try:
+        notify(f"Kai: {project}", f"Build {job.status}: {job.request[:80]}")
+    except Exception:
+        pass
+    return code
+
+
+def _open_one(brain_root: Path, project: str, status: str) -> Job | None:
+    for j in open_jobs(brain_root, project):
+        if j.status == status:
+            return j
+    return None
+
+
+def stop_job(brain_root: Path, project: str) -> str:
+    job = _open_one(brain_root, project, "running")
+    if job is None:
+        return f"no running build for {project}"
+    if job.pid > 0:
+        try:
+            os.killpg(job.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+    job.status = "stopped"
+    job.summary = job.summary or "stopped by user"
+    save_job(brain_root, job)
+    return f"stopped build {project}-{job.id}"
+
+
+def mark_ready(brain_root: Path, project: str) -> str:
+    jobs = open_jobs(brain_root, project)
+    if not jobs:
+        return "no build job to mark ready"
+    for status, msg in (("running", f"build for {project} is still running; not ready"),
+                        ("failed", f"build for {project} failed; not ready")):
+        if any(j.status == status for j in jobs):
+            return msg
+    job = next(j for j in jobs if j.status == "finished")
+    job.status = "ready"
+    save_job(brain_root, job)
+    return f"build {project}-{job.id} marked ready"
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "run":
+        from agentic_os.config import brain_root as _brain_root
+        from agentic_os.digest import send_notification
+        sys.exit(run_job(_brain_root(), sys.argv[2], sys.argv[3], send_notification))
+    print("usage: python -m agentic_os.builds run <project> <job_id>", file=sys.stderr)
+    sys.exit(2)

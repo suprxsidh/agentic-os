@@ -188,11 +188,12 @@ def is_allowed_project_path(path: Path) -> bool:
     return False
 
 
-def create_dispatch_worktree(project_path: Path, dispatch_id: str) -> Path:
+def create_dispatch_worktree(project_path: Path, dispatch_id: str,
+                             branch: str | None = None) -> Path:
     if not is_allowed_project_path(project_path):
         raise PermissionError(f"{project_path} is not in the dispatch allowlist")
     worktree_path = project_path / ".claude" / "worktrees" / f"dispatch-{dispatch_id}"
-    branch = f"dispatch-{dispatch_id}"
+    branch = branch or f"dispatch-{dispatch_id}"
     subprocess.run(
         ["git", "-C", str(project_path), "worktree", "add", str(worktree_path), "-b", branch],
         check=True, capture_output=True, text=True,
