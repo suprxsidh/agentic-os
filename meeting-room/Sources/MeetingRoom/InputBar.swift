@@ -63,7 +63,9 @@ struct BuildStrip: View {
             } else if build.status == "finished" {
                 Text("Say ready when you are happy.").foregroundStyle(.secondary)
             } else if build.status == "failed" {
-                Text("Build failed. Say done only after you check it.").foregroundStyle(.secondary)
+                Text("Build failed. Dismiss it, or say done only after you check it.").foregroundStyle(.secondary)
+                Button("Dismiss") { Task { await vm.stopBuild(project) } }.controlSize(.small)
+                    .disabled(vm.stopping.contains(project))
             }
             if let r = vm.greenResults[project], !r.isEmpty { Text(r).foregroundStyle(.secondary).lineLimit(1) }
         }
