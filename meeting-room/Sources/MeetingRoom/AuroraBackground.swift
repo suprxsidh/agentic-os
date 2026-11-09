@@ -1,15 +1,31 @@
 import SwiftUI
 
 public enum AuroraClock {
-    /// The aurora drifts only while the window is active and Reduce Motion is off.
-    public static func shouldAnimate(isActive: Bool, reduceMotion: Bool) -> Bool {
-        isActive && !reduceMotion
+    /// Animate only while the window is key-or-main, on screen, and Reduce Motion is off.
+    public static func shouldAnimate(isActive: Bool, isVisible: Bool, reduceMotion: Bool) -> Bool {
+        isActive && isVisible && !reduceMotion
+    }
+
+    /// Keeps the drift time. Frozen while paused, and resumes from where it stopped.
+    final class Time {
+        private var virtual = 0.0
+        private var lastReal: Double?
+        func now(_ real: Double, animate: Bool) -> Double {
+            if animate {
+                if let l = lastReal { virtual += min(max(real - l, 0), 0.25) }
+                lastReal = real
+            } else {
+                lastReal = nil
+            }
+            return virtual
+        }
     }
 }
 
 /// Near-black base with three slow, soft colour blobs. One Canvas, 12 fps, paused when idle.
 public struct AuroraBackground: View {
-    @Environment(\.controlActiveState) private var controlActiveState
+    @EnvironmentObject private var activity: WindowActivity
+    @State private var time = AuroraClock.Time()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
@@ -31,12 +47,12 @@ public struct AuroraBackground: View {
     ]
 
     private var animate: Bool {
-        AuroraClock.shouldAnimate(isActive: controlActiveState != .inactive, reduceMotion: reduceMotion)
+        activity.shouldAnimate(reduceMotion: reduceMotion)
     }
 
     public var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !animate)) { tl in
-            let t = animate ? tl.date.timeIntervalSinceReferenceDate : 0
+            let t = time.now(tl.date.timeIntervalSinceReferenceDate, animate: animate)
             Canvas { ctx, size in
                 ctx.fill(Path(CGRect(origin: .zero, size: size)),
                          with: .color(Color(red: 1 / 255, green: 1 / 255, blue: 3 / 255)))

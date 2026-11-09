@@ -4,6 +4,8 @@ import MeetingRoomCore
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     static let demo = ProcessInfo.processInfo.environment["KAI_ROOM_DEMO"] == "1"
+    /// Demo runs stay in the background unless asked, so they do not steal focus.
+    static let activates = !demo || ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_ACTIVATE"] == "1"
     let vm = RoomViewModel(engine: Delegate.demo ? DemoEngine() : ProcessEngine())
     var window: NSWindow!
     var pending: [RoomLink] = []
@@ -23,7 +25,7 @@ import MeetingRoomCore
 
     func run(_ link: RoomLink) {
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if Delegate.activates { NSApp.activate(ignoringOtherApps: true) }
         Task { await vm.open(link) }
     }
 
@@ -38,7 +40,7 @@ import MeetingRoomCore
         window.contentView = NSHostingView(rootView: RoomView(vm: vm))
         window.center()
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if Delegate.activates { NSApp.activate(ignoringOtherApps: true) }
         Task { await vm.appLaunched() }
         if Delegate.demo, ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_SCRIPT"] == "1" { runDemoScript() }
         NotificationCenter.default.addObserver(

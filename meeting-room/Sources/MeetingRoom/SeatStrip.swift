@@ -12,6 +12,17 @@ public enum SeatStatus: Equatable, Sendable {
         return .idle
     }
 
+    /// Tooltip for the dot.
+    var label: String? {
+        switch self {
+        case .asking: return "Asking you"
+        case .building: return "Building"
+        case .finished: return "Build finished"
+        case .stale: return "Stale"
+        case .idle: return nil
+        }
+    }
+
     var dot: Color? {
         switch self {
         case .asking: return .orange
@@ -32,13 +43,13 @@ struct SeatStrip: View {
             kai
             Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 44).padding(.horizontal, 6)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 10) {
                     ForEach(vm.seated) { SeatChip(manager: $0, vm: vm) }
+                    if vm.offscreenCount > 0 { moreMenu }
                 }
                 .padding(.vertical, 2)
             }
             Spacer(minLength: 0)
-            if vm.offscreenCount > 0 { moreMenu }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity)
@@ -47,30 +58,31 @@ struct SeatStrip: View {
 
     private var kai: some View {
         let selected = vm.mode == .kai
-        return Button { vm.mode = .kai } label: {
+        return Button { vm.mode = .kai; vm.focusTick += 1 } label: {
             VStack(spacing: 4) {
-                Text("🪄").font(.system(size: 34))
-                    .frame(width: 56, height: 56)
+                Text("🪄").font(.system(size: 38))
+                    .frame(width: 64, height: 64)
                     .background(
                         Circle().fill(RadialGradient(
                             colors: [Palette.accent.opacity(0.55), Palette.accent.opacity(0.12)],
-                            center: .center, startRadius: 2, endRadius: 34))
+                            center: .center, startRadius: 2, endRadius: 38))
                     )
                     .overlay(Circle().strokeBorder(Palette.accent.opacity(selected ? 0.95 : 0.35), lineWidth: selected ? 2 : 1))
                     .shadow(color: Palette.accent.opacity(0.55), radius: 10)
-                Text("Kai").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Kai").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
             }
-            .frame(width: 70)
+            .frame(width: 76)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("Kai")
         .animation(.easeInOut(duration: 0.2), value: selected)
     }
 
     private var moreMenu: some View {
         Menu {
             ForEach(vm.managers.filter { m in !vm.seatedNames.contains(m.project) }) { m in
-                Button("\(m.character) \(m.project)") { vm.talkTo(m.project) }
+                Button("\(m.character) \(m.project)") { vm.talkTo(m.project); vm.focusTick += 1 }
             }
         } label: {
             Text("+\(vm.offscreenCount)")
@@ -92,7 +104,7 @@ struct SeatChip: View {
     var body: some View {
         let status = SeatStatus.of(manager)
         let selected = vm.mode == .oneOnOne && vm.oneOnOneProject == manager.project
-        Button { vm.talkTo(manager.project) } label: {
+        Button { vm.talkTo(manager.project); vm.focusTick += 1 } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
                     VStack(spacing: 2) {
@@ -102,13 +114,15 @@ struct SeatChip: View {
                             .overlay(Circle().strokeBorder(selected ? Palette.accent : Color.white.opacity(0.1), lineWidth: selected ? 2 : 1))
                             .shadow(color: selected ? Palette.accent.opacity(0.6) : .clear, radius: 8)
                             .opacity(status == .stale ? 0.5 : 1)
-                        if status == .building { IndeterminateLine().frame(width: 38, height: 2) }
+                            .help(manager.project)
+                        if manager.build?.status == "running" { IndeterminateLine().frame(width: 38, height: 2) }
                         else { Color.clear.frame(width: 38, height: 2) }
                     }
                     if let c = status.dot {
                         Circle().fill(c).frame(width: 10, height: 10)
                             .overlay(Circle().strokeBorder(Color.black.opacity(0.5), lineWidth: 1.5))
                             .offset(x: 1, y: 2)
+                            .help(status.label ?? "")
                     }
                 }
                 Text(manager.project)
@@ -124,20 +138,33 @@ struct SeatChip: View {
     }
 }
 
-/// A thin bar with a bright segment sliding across. Runs only while on screen.
+/// A thin bar with a bright segment sliding across. Runs at 12 fps only while the room is
+/// visible and active (same rule as the aurora). Otherwise it shows a still bar.
 struct IndeterminateLine: View {
-    @State private var go = false
+    @EnvironmentObject private var activity: WindowActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        GeometryReader { g in
-            let w = g.size.width
-            Capsule().fill(Color.white.opacity(0.12))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(Color(red: 0.35, green: 0.85, blue: 0.5))
-                        .frame(width: w * 0.4)
-                        .offset(x: go ? w * 0.6 : 0)
-                }
-                .clipShape(Capsule())
+        let animate = activity.shouldAnimate(reduceMotion: reduceMotion)
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !animate)) { tl in
+            let pos = animate ? Self.position(tl.date.timeIntervalSinceReferenceDate) : 0.3
+            GeometryReader { g in
+                let w = g.size.width
+                Capsule().fill(Color.white.opacity(0.12))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Color(red: 0.35, green: 0.85, blue: 0.5))
+                            .frame(width: w * 0.4)
+                            .offset(x: w * 0.6 * pos)
+                    }
+                    .clipShape(Capsule())
+            }
         }
-        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { go = true } }
+    }
+
+    /// 0...1 back and forth, eased, one sweep per 1.1 s.
+    static func position(_ t: Double) -> Double {
+        let ph = (t / 2.2).truncatingRemainder(dividingBy: 1)
+        let tri = ph < 0.5 ? ph * 2 : (1 - ph) * 2
+        return tri * tri * (3 - 2 * tri)
     }
 }

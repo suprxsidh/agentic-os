@@ -6,15 +6,20 @@ final class StubEngine: Engine, @unchecked Sendable {
     var calls: [String] = []
     var stopDelay: UInt64 = 0
     var kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "")
+    var throwing = false
+    var greenDelay: UInt64 = 0
+    var onCall: (@Sendable () -> Void)?
     init(_ m: [Manager]) { managers = m }
     func list() async throws -> [Manager] { managers }
-    func say(_ p: String, _ t: String) async throws -> SayReply { calls.append("say:\(p):\(t)"); return SayReply(project: p, text: "ok \(p)") }
+    struct Boom: Error, LocalizedError { var errorDescription: String? { "boom" } }
+    func say(_ p: String, _ t: String) async throws -> SayReply { onCall?(); if throwing { throw Boom() }; calls.append("say:\(p):\(t)"); return SayReply(project: p, text: "ok \(p)") }
     func broadcast(_ t: String) async throws -> [String: String] {
+        onCall?(); if throwing { throw Boom() }
         calls.append("broadcast:\(t)")
         return Dictionary(uniqueKeysWithValues: managers.prefix(6).map { ($0.project, "hi") })
     }
-    func kai(_ t: String) async throws -> KaiReply { calls.append("kai:\(t)"); return kaiReply }
-    func green(_ p: String, _ w: String) async throws -> String { calls.append("green:\(p):\(w)"); return "done" }
+    func kai(_ t: String) async throws -> KaiReply { onCall?(); if throwing { throw Boom() }; calls.append("kai:\(t)"); return kaiReply }
+    func green(_ p: String, _ w: String) async throws -> String { if greenDelay > 0 { try await Task.sleep(nanoseconds: greenDelay) }; calls.append("green:\(p):\(w)"); return "done" }
     func ack() async throws { calls.append("ack") }
     func stopBuild(_ p: String) async throws -> String { if stopDelay > 0 { try await Task.sleep(nanoseconds: stopDelay) }; calls.append("stopBuild:\(p)"); return "stopped" }
 }
@@ -177,7 +182,7 @@ final class ViewModelTests: XCTestCase {
         vm.mode = .kai; vm.input = "  games?  "
         await vm.submit()
         let t = vm.thread
-        XCTAssertEqual(t.map(\.speaker), [.you, .kai, .kai, .manager("p7"), .manager("p3"), .manager("p9"), .manager("p5"), .kai])
+        XCTAssertEqual(t.map(\.speaker), [.you, .kai, .kai, .manager("p7"), .manager("p3"), .manager("p9"), .manager("p5"), .system])
         XCTAssertEqual(t.map(\.kind), [.say, .note, .failure, .say, .say, .say, .say, .greenLight])
         XCTAssertEqual(t[0].text, "games?")
         XCTAssertEqual(t[1].text, "the note")
@@ -248,4 +253,59 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(ids.last, 410)
         XCTAssertEqual(ids.first, 211)
     }
+
+    // MARK: fix wave
+
+    func testThrowingEnginesRemoveYouMessageAndRestoreInput() async {
+        for mode in InputMode.allCases {
+            let (vm, e) = make(); await vm.refresh()
+            e.throwing = true
+            vm.mode = mode
+            if mode == .oneOnOne { vm.talkTo("p1") }
+            vm.input = "hello \(mode.rawValue)"
+            await vm.submit()
+            XCTAssertTrue(vm.thread.isEmpty, "mode \(mode)")
+            XCTAssertEqual(vm.input, "hello \(mode.rawValue)")
+            XCTAssertEqual(vm.error, "boom")
+            XCTAssertFalse(vm.busy)
+        }
+    }
+
+    func testYouMessageAppearsBeforeEngineAnswers() async {
+        let (vm, e) = make(); await vm.refresh()
+        let seen = Seen()
+        e.onCall = { [unowned vm] in
+            DispatchQueue.main.sync { MainActor.assumeIsolated { seen.thread = vm.thread; seen.input = vm.input } }
+        }
+        vm.mode = .kai; vm.input = "now"
+        // run the call off the main actor's busy loop so onCall can hop to main
+        await vm.submit()
+        XCTAssertEqual(seen.thread.map(\.text), ["now"])
+        XCTAssertEqual(seen.input, "")
+    }
+
+    func testGreenTwiceConcurrentlyCallsEngineOnce() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.greenDelay = 200_000_000
+        async let a: Void = vm.green("p1", "yes")
+        async let b: Void = vm.green("p1", "yes")
+        _ = await (a, b)
+        XCTAssertEqual(e.calls.filter { $0 == "green:p1:yes" }.count, 1)
+        XCTAssertTrue(vm.greening.isEmpty)
+    }
+
+    func testNewestGreenLightID() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.kaiReply = KaiReply(picked: ["p1"], answers: ["p1": "a"], ranked: ["p1"], note: "")
+        vm.mode = .kai
+        vm.input = "one"; await vm.submit()
+        let first = vm.newestGreenLightID
+        vm.input = "two"; await vm.submit()
+        XCTAssertNotNil(first)
+        XCTAssertNotEqual(vm.newestGreenLightID, first)
+        XCTAssertEqual(vm.thread.filter { $0.kind == .greenLight }.count, 2)
+        XCTAssertEqual(vm.newestGreenLightID, vm.thread.last?.id)
+    }
 }
+
+final class Seen: @unchecked Sendable { var thread: [ThreadMessage] = []; var input = "?" }

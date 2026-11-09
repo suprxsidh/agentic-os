@@ -24,6 +24,8 @@ public final class RoomViewModel: ObservableObject {
     @Published public private(set) var busy = false
     /// Projects with a stop request in flight.
     @Published public private(set) var stopping: Set<String> = []
+    /// Projects with a green-light call in flight.
+    @Published public private(set) var greening: Set<String> = []
     @Published public private(set) var error: String?
     @Published public var mode: InputMode = .kai
     @Published public var oneOnOneProject: String?
@@ -34,11 +36,17 @@ public final class RoomViewModel: ObservableObject {
     private let engine: Engine
     private var nextMessageID = 1
 
-    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = []) {
-        thread.append(ThreadMessage(id: nextMessageID, speaker: speaker, kind: kind, text: text, ranked: ranked))
+    @discardableResult
+    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = []) -> Int {
+        let id = nextMessageID
+        thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked))
         nextMessageID += 1
         if thread.count > Self.threadCap { thread.removeFirst(thread.count - Self.threadCap) }
+        return id
     }
+
+    /// The id of the newest green-light card, the only one whose buttons work.
+    public var newestGreenLightID: Int? { thread.last(where: { $0.kind == .greenLight })?.id }
 
     public init(engine: Engine) { self.engine = engine }
 
@@ -53,6 +61,11 @@ public final class RoomViewModel: ObservableObject {
     public var deadlines: [(project: String, line: String)] {
         managers.flatMap { m in m.deadlines.map { (m.project, $0) } }
             .sorted { $0.1 < $1.1 }
+    }
+
+    /// project -> avatar emoji, for rows that must not watch the whole model.
+    public var characters: [String: String] {
+        Dictionary(managers.map { ($0.project, $0.character) }, uniquingKeysWith: { a, _ in a })
     }
 
     public var offscreenCount: Int { max(0, managers.count - seatedNames.count) }
@@ -102,6 +115,9 @@ public final class RoomViewModel: ObservableObject {
         if mode == .oneOnOne && oneOnOneProject == nil { error = "Pick a manager first."; return }
         busy = true; error = nil
         defer { busy = false }
+        // His message shows at once. A failed call takes it back and restores the text.
+        let sentID = append(.you, .say, text)
+        input = ""
         do {
             switch mode {
             case .everyone:
@@ -109,7 +125,6 @@ public final class RoomViewModel: ObservableObject {
                 kaiNote = ""; kaiActions = []; ranked = []
                 seat(answers.keys.sorted())
                 for (k, v) in answers { bubbles[k] = v.isEmpty ? "…" : v }
-                append(.you, .say, text)
                 for k in answers.keys.sorted() { let v = answers[k] ?? ""; append(.manager(k), .say, v.isEmpty ? "…" : v) }
             case .kai:
                 let r = try await engine.kai(text)
@@ -118,7 +133,6 @@ public final class RoomViewModel: ObservableObject {
                 ranked = r.ranked
                 seat(r.picked)
                 for (k, v) in r.answers { bubbles[k] = v.isEmpty ? "…" : v }
-                append(.you, .say, text)
                 if !r.note.isEmpty { append(.kai, .note, r.note) }
                 for a in failedKaiActions { append(.kai, .failure, "✗ \(a.project): \(a.message)") }
                 let order = r.ranked + r.answers.keys.filter { !r.ranked.contains($0) }.sorted()
@@ -126,22 +140,27 @@ public final class RoomViewModel: ObservableObject {
                     guard let v = r.answers[k] else { continue }
                     append(.manager(k), .say, v.isEmpty ? "…" : v)
                 }
-                if !r.ranked.isEmpty { append(.kai, .greenLight, "Kai ranked these. Green-light one?", ranked: r.ranked) }
+                if !r.ranked.isEmpty { append(.system, .greenLight, "Kai ranked these. Green-light one?", ranked: r.ranked) }
             case .oneOnOne:
                 let p = oneOnOneProject!
                 let r = try await engine.say(p, text)
                 kaiActions = []
                 seat([p])
                 bubbles[p] = r.text.isEmpty ? "…" : r.text
-                append(.you, .say, text)
                 append(.manager(p), .say, r.text.isEmpty ? "…" : r.text)
             }
-            input = ""
             await reload()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            thread.removeAll { $0.id == sentID }
+            input = text
+            self.error = error.localizedDescription
+        }
     }
 
     public func green(_ project: String, _ word: String) async {
+        guard !greening.contains(project) else { return }
+        greening.insert(project)
+        defer { greening.remove(project) }
         do {
             greenResults[project] = try await engine.green(project, word)
             await reload()

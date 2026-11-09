@@ -16,7 +16,14 @@ struct ThreadView: View {
                 } else {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(vm.thread) { m in
-                            MessageRow(message: m, vm: vm)
+                            MessageRow(
+                                message: m,
+                                avatar: avatar(for: m),
+                                isNewestGreenLight: m.id == vm.newestGreenLightID,
+                                characters: vm.characters,
+                                greenResults: vm.greenResults,
+                                greening: vm.greening,
+                                onGreen: { p, w in Task { await vm.green(p, w) } })
                                 .id(m.id)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
@@ -30,12 +37,23 @@ struct ThreadView: View {
                     .animation(.easeInOut(duration: 0.2), value: vm.thread.count)
                 }
             }
-            .onChange(of: vm.thread.count) { _, _ in scroll(proxy) }
+            .onChange(of: vm.thread.last?.id) { _, _ in scroll(proxy) }
             .onChange(of: vm.busy) { _, _ in scroll(proxy) }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
+        .mask(
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
+                Rectangle()
+            }
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glass(radius: 14)
+        .glass(radius: 14, tint: 0.28)
+    }
+
+    private func avatar(for m: ThreadMessage) -> String {
+        if case .manager(let p) = m.speaker { return vm.characters[p] ?? "🙂" }
+        return "🪄"
     }
 
     private func scroll(_ proxy: ScrollViewProxy) {

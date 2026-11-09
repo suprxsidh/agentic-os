@@ -72,13 +72,13 @@ struct BuildStrip: View {
                 .foregroundStyle(build.status == "failed" ? Color.orange : Color(red: 0.45, green: 0.88, blue: 0.6))
             Text("Build: \(String(build.request.prefix(80))), \(build.status)").lineLimit(2).textSelection(.enabled)
             if build.status == "running" {
-                Button("Stop") { Task { await vm.stopBuild(project) } }.controlSize(.small)
+                Button("Stop") { Task { await vm.stopBuild(project) } }.buttonStyle(.bordered).controlSize(.small)
                     .disabled(vm.stopping.contains(project))
             } else if build.status == "finished" {
                 Text("Say ready when you are happy.").foregroundStyle(Palette.secondary)
             } else if build.status == "failed" {
                 Text("Build failed. Dismiss it, or say done only after you check it.").foregroundStyle(Palette.secondary)
-                Button("Dismiss") { Task { await vm.stopBuild(project) } }.controlSize(.small)
+                Button("Dismiss") { Task { await vm.stopBuild(project) } }.buttonStyle(.bordered).controlSize(.small)
                     .disabled(vm.stopping.contains(project))
             }
             if let r = vm.greenResults[project], !r.isEmpty { Text(r).foregroundStyle(Palette.secondary).textSelection(.enabled) }

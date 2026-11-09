@@ -3,10 +3,10 @@ import XCTest
 
 final class LookTests: XCTestCase {
     func testAuroraClockTruthTable() {
-        XCTAssertTrue(AuroraClock.shouldAnimate(isActive: true, reduceMotion: false))
-        XCTAssertFalse(AuroraClock.shouldAnimate(isActive: true, reduceMotion: true))
-        XCTAssertFalse(AuroraClock.shouldAnimate(isActive: false, reduceMotion: false))
-        XCTAssertFalse(AuroraClock.shouldAnimate(isActive: false, reduceMotion: true))
+        for active in [false, true] { for visible in [false, true] { for reduce in [false, true] {
+            XCTAssertEqual(AuroraClock.shouldAnimate(isActive: active, isVisible: visible, reduceMotion: reduce),
+                           active && visible && !reduce, "\(active) \(visible) \(reduce)")
+        } } }
     }
 
     func testGrainTileSize() throws {
