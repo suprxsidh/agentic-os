@@ -201,7 +201,8 @@ def test_claimed_result_in_say_gets_no_change_prefix(tmp_path):
     root = _brain(tmp_path, ["gravbox"])
     chain = Chain('{"actions":[],"say":"I closed it."}')
     r = kai_actions.kai_act(root, "close gravbox", chain, T)
-    assert r["note"].startswith("No change made. ") and "I closed it." in r["note"]
+    assert "I closed it." not in r["note"] and "No change made" not in r["note"]
+    assert r["note"].startswith("Which ones? gravbox")
     assert managers.load_manager(root, "gravbox", T).band == "active"
 
 
@@ -221,7 +222,7 @@ def test_kai_act_unclear_asks_and_changes_nothing(tmp_path):
     root = _brain(tmp_path, ["gravbox", "other"])
     chain = Chain('{"actions":[],"say":"Which four? gravbox is a toy, other is a tool."}')
     r = kai_actions.kai_act(root, "close the four old ones", chain, T)
-    assert r["note"] == "Which four? gravbox is a toy, other is a tool."
+    assert r["note"].startswith("Which four? gravbox is a toy, other is a tool. Which ones? ")
     assert r["actions"] == []
     assert managers.load_manager(root, "gravbox", T).band == "active"
 
@@ -307,3 +308,35 @@ def test_say_replaces_false_claim_when_action_asked(tmp_path):
         == "I cannot change projects. Ask Kai."
     assert meeting.say(root, "gravbox", "what is gravbox", Chain(answer="Closed in July."), T) \
         == "Closed in July."
+
+
+def _brain_titles(tmp_path, names):
+    root = _brain(tmp_path, names)
+    for n in names:
+        (root / "projects" / f"{n}.md").write_text(f"# {n} is a toy\nbody\n")
+    return root
+
+
+def test_false_claim_dropped_and_candidates_listed(tmp_path):
+    root = _brain_titles(tmp_path, _FOUR)
+    chain = Chain(json.dumps({"actions": [{"project": n, "word": "closed"} for n in _FOUR],
+                              "say": "I have closed those four projects for you."}))
+    r = kai_actions.kai_act(root, "close 4 projects and remind me what the other 2 are", chain, T)
+    assert "Not run:" in r["note"] and "Which ones?" in r["note"]
+    assert "alpha — alpha is a toy" in r["note"]
+    assert "closed those four" not in r["note"] and "No change made" not in r["note"]
+
+
+def test_clarifying_say_kept_then_list(tmp_path):
+    root = _brain_titles(tmp_path, ["gravbox", "other"])
+    chain = Chain('{"actions":[],"say":"Which four do you mean?"}')
+    r = kai_actions.kai_act(root, "close the four old ones", chain, T)
+    assert r["note"].startswith("Which four do you mean? Which ones? ")
+    assert "gravbox — gravbox is a toy" in r["note"]
+
+
+def test_successful_action_has_no_candidate_list(tmp_path):
+    root = _brain_titles(tmp_path, ["gravbox", "other"])
+    chain = Chain('{"actions":[{"project":"gravbox","word":"closed"}],"say":""}')
+    r = kai_actions.kai_act(root, "close gravbox", chain, T)
+    assert r["note"] == "Closed: gravbox." and "Which ones?" not in r["note"]

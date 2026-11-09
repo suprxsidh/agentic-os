@@ -132,6 +132,15 @@ def _allowed(project: str, word: str, owner_text: str) -> bool:
     return bool(set(re.findall(r"[a-z0-9]+", t)) & _RULE_WORDS)
 
 
+def _candidate_list(brain_root: Path, names: list[str]) -> str:
+    items = []
+    for n in names[:6]:
+        m = re.search(r"What: ([^\n]*)", managers.digest(brain_root, n))
+        what = managers._one_line(m.group(1))[:60] if m else ""
+        items.append(f"{n} — {what or 'no description'}")
+    return "Which ones? " + "; ".join(items) + "."
+
+
 def kai_act(brain_root: Path, text: str, chain, today: date) -> dict | None:
     """None when the text is not an action or the model names nothing to say or do.
     Else a kai_route-shaped dict plus "actions"."""
@@ -168,8 +177,10 @@ def kai_act(brain_root: Path, text: str, chain, today: date) -> dict | None:
             parts.append(f"Not run: {p} ({why}).")
     if blocked:
         parts.append(f"Not run: {', '.join(dict.fromkeys(blocked))} (not named). Say which.")
-    if not results and say:
-        parts.append(("No change made. " if _CLAIM_RE.search(say) else "") + say)
+    if not results and parts or say and not results:
+        if say and not _CLAIM_RE.search(say):  # a claim of success is dropped: code decides
+            parts.append(say)
+        parts.append(_candidate_list(brain_root, names))
     if not parts:
         return None
     return {**shape, "note": " ".join(parts), "actions": results}
