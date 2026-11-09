@@ -358,3 +358,26 @@ def test_build_command_denies_dangerous_git():
         assert pat in argv
     assert "Bash(git *)" in argv
     assert "--dangerously-skip-permissions" not in argv
+
+
+def test_run_job_env_is_allowlist(env, monkeypatch, tmp_path):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    monkeypatch.setattr(builds.Path, "home", classmethod(lambda cls: tmp_path))
+    for k in list(os.environ):
+        monkeypatch.delenv(k)
+    for k, v in {"ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "b", "OPENAI_COMPAT_API_KEY": "c",
+                 "SUPABASE_KEY": "d", "HOME": "/h", "USER": "u", "PATH": "/usr/bin::/bin"}.items():
+        monkeypatch.setenv(k, v)
+    seen = {}
+
+    def fake(*a, **k):
+        seen.update(k)
+        return subprocess.CompletedProcess(a, 0, "{}", "")
+    monkeypatch.setattr(builds.subprocess, "run", fake)
+    builds.run_job(root, "proj", "ab", lambda t, b: None)
+    e = seen["env"]
+    for bad in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPAT_API_KEY", "SUPABASE_KEY"):
+        assert bad not in e
+    assert e["HOME"] == "/h" and e["USER"] == "u"
+    assert e["PATH"] == f"{tmp_path}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"

@@ -174,10 +174,14 @@ def _claude_binary() -> str:
     return str(fallback) if fallback.exists() else "claude"
 
 
+_ENV_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM")
+
+
 def _job_env() -> dict[str, str]:
-    env = dict(os.environ)
+    """Allowlist env: no provider keys, so claude uses the owner's login."""
+    env = {k: os.environ[k] for k in _ENV_KEEP if k in os.environ}
     front = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin"]
-    env["PATH"] = os.pathsep.join(front + [p for p in env.get("PATH", "").split(os.pathsep) if p])
+    env["PATH"] = os.pathsep.join(front + [p for p in os.environ.get("PATH", "").split(os.pathsep) if p])
     return env
 
 
