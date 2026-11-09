@@ -15,18 +15,21 @@ from .managers import _one_line, _plan_head, est_tokens, is_een
 LIVE_DAILY_CAP = managers.LIVE_DAILY_CAP  # 100_000 tokens a day
 MAX_SEATS = 6
 CHAT_OUTPUT_RESERVE = 300
-MAX_REPLY_CHARS = 240
+MAX_REPLY_CHARS = 600
 PLAN_LINES = 15
 PLAN_CHARS = 1500
 
 OUT_OF_BUDGET = "Out of budget today."
-FALLBACK_LINE = "I cannot answer right now. Ask me again later."
+FALLBACK_LINE = "I cannot answer right now. Ask me again later."  # kept for imports; unused
+NO_ANSWER_LINE = "No answer came back from the model. Ask again."
 NO_FIT_NOTE = "No project fits that. Nobody sits down."
 ROUTE_FAIL_NOTE = "I could not route that right now."
 
 _CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
                 "Answer in 1 to 3 plain sentences, no emoji. "
                 "Use only the project text you are given. If it does not say, say you do not know. "
+                "You cannot change, close, build or schedule anything in this chat, except that a "
+                "BUILD reply below starts a build. Never say you did any of these things. "
                 "When the owner asks to build, fix or change something in the project, reply with "
                 "only `BUILD: <one-line brief>`, or `BUILD opus: <one-line brief>` for a redesign, "
                 "many files or multi-day work. "
@@ -34,13 +37,22 @@ _CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
                 "something, ask one short question instead of starting a build.")
 _MANY_SYSTEM = ("You voice several project managers for their owner. Each speaks in "
                 "1 to 2 plain sentences, no emoji, using only its own digest. If it does "
-                "not say, the manager says it does not know. Reply with one JSON object "
+                "not say, the manager says it does not know. You cannot change, close, build or "
+                "schedule anything. Never say you did. Reply with one JSON object "
                 'only: {"project": "line", ...} with one key per project.')
 _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit the owner's request. "
                  "Reply with one JSON object only: "
                  '{"picked": ["project", ...], "note": "one short sentence"}. '
                  "List the best fit first, at most 6. Use only the project names given. "
                  'If none fit, reply {"picked": [], "note": "..."}.')
+
+
+def norm_key(key: str) -> str:
+    """Match model JSON keys to project names: strip spaces and leading emoji, lowercase."""
+    k = str(key).strip()
+    while k and not k[0].isalnum():
+        k = k[1:]
+    return k.lower()
 
 
 def een_line(m: managers.Manager) -> str:
@@ -157,13 +169,34 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     return _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE
 
 
+def _parse_many(reply: str, live: list[str]) -> dict[str, str]:
+    """project -> one capped line, for the projects the reply answers with a usable string."""
+    mt = re.search(r"\{.*\}", reply or "", re.S)
+    if not mt:
+        return {}
+    try:
+        data = json.loads(mt.group(0))
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    keyed = {norm_key(k): v for k, v in data.items()}
+    out: dict[str, str] = {}
+    for p in live:
+        v = keyed.get(norm_key(p))
+        line = _one_line(v)[:MAX_REPLY_CHARS] if isinstance(v, str) else ""
+        if line:
+            out[p] = line
+    return out
+
+
 def say_many(brain_root: Path, projects: list[str], text: str, chain,
              today: date) -> dict[str, str]:
     """Several managers answer in ONE provider call. EEN projects get their fixed text
     and never appear in the prompt. Over the cap: OUT_OF_BUDGET for the rest. A reply
-    that cannot be parsed, or lacks a project, gives FALLBACK_LINE (no retry)."""
+    that lacks a project triggers one retry for those projects; still missing gives NO_ANSWER_LINE."""
     out: dict[str, str] = {}
-    blocks: list[str] = []
+    blocks: dict[str, str] = {}
     live: list[str] = []
     for p in dict.fromkeys(projects):
         _known(brain_root, p)
@@ -174,25 +207,29 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
         live.append(p)
         head = f"## {p}\npersonality: {_one_line(m.personality) or 'plain'}"
         note = managers.digest(brain_root, p)
-        blocks.append(head + (f"\n{note}" if note else ""))
+        blocks[p] = head + (f"\n{note}" if note else "")
     if live:
-        user = "\n\n".join(blocks) + f"\n\nOwner says: {_one_line(text)}"
-        reply = _complete(brain_root, chain, _MANY_SYSTEM, user, today, many_reserve(len(live)))
-        data: dict = {}
-        if reply:
-            if mt := re.search(r"\{.*\}", reply, re.S):
-                try:
-                    parsed = json.loads(mt.group(0))
-                    data = parsed if isinstance(parsed, dict) else {}
-                except (ValueError, TypeError):
-                    data = {}
-        for p in live:
-            if reply is None:
+        owner = f"\n\nOwner says: {_one_line(text)}"
+        reply = _complete(brain_root, chain, _MANY_SYSTEM, "\n\n".join(blocks[p] for p in live) + owner,
+                          today, many_reserve(len(live)))
+        if reply is None:
+            for p in live:
                 out[p] = OUT_OF_BUDGET
-            else:
-                v = data.get(p)
-                line = _one_line(v)[:MAX_REPLY_CHARS] if isinstance(v, str) else ""
-                out[p] = line or FALLBACK_LINE
+        else:
+            found = _parse_many(reply, live)
+            missing = [p for p in live if p not in found]
+            if missing:
+                retry = _complete(brain_root, chain, _MANY_SYSTEM,
+                                  "\n\n".join(blocks[p] for p in missing) + owner,
+                                  today, many_reserve(len(missing)))
+                if retry is None:
+                    for p in missing:
+                        out[p] = OUT_OF_BUDGET
+                    missing = []
+                else:
+                    found.update(_parse_many(retry, missing))
+            for p in live:
+                out.setdefault(p, found.get(p) or NO_ANSWER_LINE)
     return {p: out[p] for p in dict.fromkeys(projects)}
 
 
@@ -254,6 +291,12 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the managers, picks those that fit, collects their answers.
     Returns picked, answers, ranked, note. EEN and closed projects are never sent to
     the model. No fit: nobody is seated."""
+    from . import kai_actions
+
+    if kai_actions.looks_like_action(text):
+        acted = kai_actions.kai_act(brain_root, text, chain, today)
+        if acted is not None:
+            return acted
     names = candidates(brain_root, text, today)
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
     if not names:

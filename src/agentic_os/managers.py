@@ -431,11 +431,17 @@ def _clip(text: str, n: int) -> str:
 
 
 def digest(brain_root: Path, project: str) -> str:
-    """Short no-model summary of a brain note, at most 800 chars: first lines under
-    "Current state", the "Blocked on:" line, the "Next 3:" line. Never raises."""
+    """Short no-model summary of a brain note, at most 800 chars: "What:" (the H1 title),
+    first lines under "Current state", the "Blocked on:" line, the "Next 3:" line.
+    Never raises."""
     try:
         text = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
         lines = text.splitlines()
+        what = ""
+        for ln in lines:
+            if ln.startswith("# "):
+                what = "What: " + _one_line(ln[2:])[:120]
+                break
         parts: list[str] = []
         for i, ln in enumerate(lines):
             if ln.lstrip().startswith("#") and "current state" in ln.lower():
@@ -453,9 +459,9 @@ def digest(brain_root: Path, project: str) -> str:
         if mn:
             parts.append(_clip(mn.group(0), 250))
         if parts:
-            return "\n".join(parts)[:DIGEST_CHARS]
+            return "\n".join(([what] if what else []) + parts)[:DIGEST_CHARS]
         body = "\n".join(lines[1:] if lines and lines[0].startswith("#") else lines).strip()
-        return body[:DIGEST_CHARS]
+        return "\n".join(([what] if what else []) + ([body] if body else []))[:DIGEST_CHARS]
     except (OSError, ValueError):
         return ""
 

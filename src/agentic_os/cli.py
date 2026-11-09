@@ -172,7 +172,9 @@ def _meeting_verb(args) -> dict:
     if args.action == "kai":
         if not parts:
             raise ValueError("usage: agentic managers kai <text>")
-        return meeting.kai_route(root, " ".join(parts), _LazyChain(), today)
+        res = meeting.kai_route(root, " ".join(parts), _LazyChain(), today)
+        res.setdefault("actions", [])
+        return res
     if args.action == "green":
         if len(parts) != 2:
             raise ValueError("usage: agentic managers green -- <project> yes|stop")

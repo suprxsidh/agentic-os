@@ -65,6 +65,7 @@ def test_broadcast_and_kai(room, capsys):
     assert code == 0 and data["answers"] == {"alpha": "Fine.", "beta": "Fine."}
     code, data = _run(capsys, "kai", "party tonight")
     assert code == 0 and data["picked"] == ["alpha"] and data["answers"]["alpha"] == "Fine."
+    assert data["actions"] == []
 
 
 def test_green_and_deadline(room, capsys):

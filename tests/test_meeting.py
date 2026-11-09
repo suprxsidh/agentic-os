@@ -103,12 +103,48 @@ def test_say_many_only_een_makes_no_call(tmp_path):
     assert "work project" in out["eagle-eye-networks"] and chain.calls == []
 
 
-def test_say_many_bad_json_gives_fallback_without_retry(tmp_path):
+def test_say_many_bad_json_retries_once_then_no_answer_line(tmp_path):
     root = _brain(tmp_path, ["a", "b"])
     chain = Chain(many_text="sorry, no json here")
     out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
-    assert out == {"a": meeting.FALLBACK_LINE, "b": meeting.FALLBACK_LINE}
+    assert out == {"a": meeting.NO_ANSWER_LINE, "b": meeting.NO_ANSWER_LINE}
+    assert meeting.NO_ANSWER_LINE == "No answer came back from the model. Ask again."
+    assert len(chain.calls) == 2
+
+
+def test_say_many_missing_key_retries_only_missing_once(tmp_path):
+    root = _brain(tmp_path, ["a", "b"])
+
+    class C(Chain):
+        def complete(self, tier, system, messages):
+            self.calls.append((tier, system, messages))
+            return json.dumps({"a": "A line"}) if len(self.calls) == 1 else json.dumps({"b": "B line"})
+    chain = C()
+    out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
+    assert out == {"a": "A line", "b": "B line"}
+    assert len(chain.calls) == 2
+    retry = chain.calls[1][2][0].content
+    assert "## b" in retry and "## a" not in retry
+
+
+def test_say_many_all_keys_makes_one_call(tmp_path):
+    root = _brain(tmp_path, ["a", "b"])
+    chain = Chain()
+    meeting.say_many(root, ["a", "b"], "hi", chain, T)
     assert len(chain.calls) == 1
+
+
+def test_say_many_keys_match_case_and_emoji(tmp_path):
+    root = _brain(tmp_path, ["Laziness"])
+    chain = Chain(many_text=json.dumps({"😴 laziness": "Parked."}))
+    out = meeting.say_many(root, ["Laziness"], "hi", chain, T)
+    assert out == {"Laziness": "Parked."} and len(chain.calls) == 1
+
+
+def test_chat_and_many_prompts_deny_powers():
+    for s in (meeting._CHAT_SYSTEM, meeting._MANY_SYSTEM):
+        assert "You cannot change, close, build or schedule anything" in s
+        assert "Never say you did" in s
 
 
 def test_say_many_missing_key_gets_fallback_others_kept_and_lines_capped(tmp_path):
@@ -116,13 +152,13 @@ def test_say_many_missing_key_gets_fallback_others_kept_and_lines_capped(tmp_pat
     chain = Chain(many_text=json.dumps({"a": "x\n" + "word " * 200}))
     out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
     assert "\n" not in out["a"] and 0 < len(out["a"]) <= meeting.MAX_REPLY_CHARS
-    assert out["b"] == meeting.FALLBACK_LINE
+    assert out["b"] == meeting.NO_ANSWER_LINE
 
 
 def test_say_many_provider_failure_gives_back_reserve(tmp_path):
     root = _brain(tmp_path, ["a", "b"])
     out = meeting.say_many(root, ["a", "b"], "hi", Chain(fail=True), T)
-    assert out == {"a": meeting.FALLBACK_LINE, "b": meeting.FALLBACK_LINE}
+    assert out == {"a": meeting.NO_ANSWER_LINE, "b": meeting.NO_ANSWER_LINE}
     assert managers.load_live(root, T) == 0
 
 
@@ -339,7 +375,7 @@ def test_digest_structured_note_takes_state_blocked_next_in_order(tmp_path):
           "- third point\n- fourth point\n\n## Other\nNext 3 mentioned late\n"
           "Blocked on: the API key. Next 3: ship, test, write docs.\n")
     d = managers.digest(tmp_path, "a")
-    assert len(d) <= 800
+    assert len(d) <= 800 and d.startswith("What: a\n")
     assert d.index("built the engine") < d.index("third point") < d.index("Blocked on: the API key")
     assert d.index("Blocked on") < d.index("Next 3: ship")
     assert "fourth point" not in d and "intro junk" not in d
@@ -349,7 +385,16 @@ def test_digest_structured_note_takes_state_blocked_next_in_order(tmp_path):
 def test_digest_unstructured_note_uses_first_800_chars_after_title(tmp_path):
     _note(tmp_path, "b", "# b\n" + "x" * 2000)
     d = managers.digest(tmp_path, "b")
-    assert d == "x" * 800
+    assert d == ("What: b\n" + "x" * 2000)[:800]
+
+
+def test_digest_what_line_from_h1(tmp_path):
+    _note(tmp_path, "lz", "# 😴 Laziness — Auto Skip Chrome extension\n\n## Current state\n- parked\n")
+    assert managers.digest(tmp_path, "lz").splitlines()[0] == "What: 😴 Laziness — Auto Skip Chrome extension"
+    _note(tmp_path, "long", "# " + "w" * 300 + "\n## Current state\n- x\n")
+    assert managers.digest(tmp_path, "long").splitlines()[0] == "What: " + "w" * 120
+    _note(tmp_path, "noh", "no heading here\n")
+    assert managers.digest(tmp_path, "noh") == "no heading here"
 
 
 def test_digest_missing_or_bad_file_gives_empty_string(tmp_path):
@@ -396,8 +441,8 @@ def test_kai_route_sends_only_candidates_one_line_each(tmp_path):
 
 # --- measurement ----------------------------------------------------------------
 
-def test_reply_cap_is_240_and_batch_reserve_scales_per_project():
-    assert meeting.MAX_REPLY_CHARS == 240
+def test_reply_cap_is_600_and_batch_reserve_scales_per_project():
+    assert meeting.MAX_REPLY_CHARS == 600
     assert meeting.many_reserve(1) == 100 and meeting.many_reserve(6) == 400
 
 
