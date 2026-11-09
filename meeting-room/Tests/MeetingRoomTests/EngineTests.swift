@@ -54,12 +54,6 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(try ProcessEngine.decode(KaiReply.self, from: j2).actions, [])
     }
 
-    func testNeedsExpandBoundary() {
-        XCTAssertFalse(ReplyText.needsExpand(""))
-        XCTAssertFalse(ReplyText.needsExpand(String(repeating: "a", count: 100)))
-        XCTAssertTrue(ReplyText.needsExpand(String(repeating: "a", count: 101)))
-    }
-
     func testMissingBinaryThrows() async {
         let e = ProcessEngine(binary: nil)
         do { _ = try await e.list(); XCTFail("should throw") }

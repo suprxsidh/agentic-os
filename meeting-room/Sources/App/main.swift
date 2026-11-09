@@ -29,9 +29,12 @@ import MeetingRoomCore
 
     func applicationDidFinishLaunching(_ n: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Kai Meeting Room"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = NSColor(red: 0.004, green: 0.004, blue: 0.012, alpha: 1)
         window.contentView = NSHostingView(rootView: RoomView(vm: vm))
         window.center()
         window.makeKeyAndOrderFront(nil)

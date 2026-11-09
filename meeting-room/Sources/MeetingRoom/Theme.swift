@@ -22,3 +22,10 @@ public struct GlassCard: ViewModifier {
 public extension View {
     func glass(radius: CGFloat = 14) -> some View { modifier(GlassCard(radius: radius)) }
 }
+
+/// Shared text colours and accents for the room.
+enum Palette {
+    static let text = Color.white.opacity(0.92)
+    static let secondary = Color.white.opacity(0.6)
+    static let accent = Color(red: 120 / 255, green: 110 / 255, blue: 255 / 255)
+}

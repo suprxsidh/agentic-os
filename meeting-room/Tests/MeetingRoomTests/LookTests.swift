@@ -38,3 +38,15 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(r.actions.filter { !$0.ok }.count, 1)
     }
 }
+
+final class SeatStatusTests: XCTestCase {
+    func testPriority() {
+        let run = BuildInfo(id: "1", status: "running", request: "r")
+        let fin = BuildInfo(id: "2", status: "finished", request: "r")
+        XCTAssertEqual(SeatStatus.of(Manager(project: "a", band: "stale", ask: "q", build: run)), .asking)
+        XCTAssertEqual(SeatStatus.of(Manager(project: "a", band: "stale", build: run)), .building)
+        XCTAssertEqual(SeatStatus.of(Manager(project: "a", band: "stale", build: fin)), .finished)
+        XCTAssertEqual(SeatStatus.of(Manager(project: "a", band: "stale")), .stale)
+        XCTAssertEqual(SeatStatus.of(Manager(project: "a")), .idle)
+    }
+}

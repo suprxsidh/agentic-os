@@ -5,14 +5,23 @@ public struct RoomView: View {
     public init(vm: RoomViewModel) { self.vm = vm }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            AskStrip(vm: vm)
-            Divider()
-            TableView(vm: vm)
-            RankedView(vm: vm)
-            Divider()
-            InputBar(vm: vm)
+        ZStack {
+            AuroraBackground().ignoresSafeArea()
+            GrainOverlay().ignoresSafeArea()
+            VStack(spacing: 12) {
+                AskStrip(vm: vm)
+                SeatStrip(vm: vm)
+                ThreadView(vm: vm)
+                InputBar(vm: vm)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            .padding(.top, 28)
+            .ignoresSafeArea(.container, edges: .top)
+            .animation(.easeInOut(duration: 0.2), value: vm.asking.isEmpty)
         }
+        .tint(Palette.accent)
+        .preferredColorScheme(.dark)
         .frame(minWidth: 860, minHeight: 640)
         .task { await vm.refresh() }
     }

@@ -97,10 +97,6 @@ public struct KaiReply: Decodable, Equatable, Sendable {
         actions = try c.decodeIfPresent([KaiAction].self, forKey: .actions) ?? []
     }
 }
-public enum ReplyText {
-    public static let expandThreshold = 100
-    public static func needsExpand(_ s: String) -> Bool { s.count > expandThreshold }
-}
 struct MessageReply: Decodable { let message: String }
 struct ErrorReply: Decodable { let error: String }
 
