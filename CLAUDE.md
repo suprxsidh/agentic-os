@@ -176,3 +176,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - A manager reply starting `BUILD:` starts `claude -p` in a worktree on branch `kai/<slug>-<id>` (`builds.py`). Sonnet $5; `BUILD opus:` $10. Max 2 running. Job files: `~/brain/kai/builds/`.
 - The job env is an allowlist. `agentic` loads provider keys from `.env`; passing them made `claude` fail with "Invalid API key".
 - `agentic` runs the `~/agentic-os` checkout. Restart `agentd` after a merge.
+
+## Kai actions (built 2026-11-09)
+
+- Only Kai changes projects. `kai_actions.kai_act` (Kai mode) asks the model for actions, then `managers.reply` runs them. Outcome text comes from code, never from model words.
+- `closed`/`done` run only if the project is named in the owner text (whole word) or the text has `all`/`every`/`each`/`stale`/`blocked`. Else: "Not run: X (not named)" plus a "Which ones?" list.
+- Managers cannot act. In code, a manager reply that claims a result to an action request becomes "I cannot change projects. Ask Kai."
+- `digest` starts with `What: <note title>`. A missing batched reply is retried once. Reply cap is 600 chars. The room shows replies in full and selectable.
+- Known gap: a project note with no `Path:` line is not treated as work (EEN), e.g. `blue-ocean`.
