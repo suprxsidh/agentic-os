@@ -70,6 +70,8 @@ public final class RoomViewModel: ObservableObject {
             seat(open.filter { $0.isAsking }.sorted(by: Manager.askOrder).map(\.project)
                  + open.filter { $0.seated }.map(\.project)
                  + open.filter { $0.band != "stale" && $0.band != "completed" }.map(\.project))
+            // A refresh that lands after a banner click must not unseat the manager he opened.
+            if mode == .oneOnOne, let p = oneOnOneProject { seat([p]) }
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -127,7 +129,11 @@ public final class RoomViewModel: ObservableObject {
         switch link {
         case .project(let name):
             if !managers.contains(where: { $0.project == name }) { await refresh() }
-            talkTo(name)
+            if managers.contains(where: { $0.project == name }) {
+                talkTo(name)
+            } else {
+                error = "Unknown manager: \(name)"
+            }
             await ackAsks()
         case .room:
             await ackAsks()
