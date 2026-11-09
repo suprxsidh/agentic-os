@@ -12,7 +12,7 @@ struct SeatView: View {
     private func bubbleBody(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .lineLimit(4)
+            .lineLimit(6)
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
             .padding(8)
@@ -76,21 +76,27 @@ struct TableView: View {
                 VStack(spacing: 2) {
                     Text("🪄").font(.system(size: 44))
                     Text("Kai").font(.system(size: 12, weight: .bold))
-                    if !vm.kaiNote.isEmpty {
-                        ScrollView {
-                            Text(vm.kaiNote).font(.system(size: 11)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    if !vm.kaiNote.isEmpty || !vm.failedKaiActions.isEmpty {
+                        let content = VStack(alignment: .leading, spacing: 4) {
+                            if !vm.kaiNote.isEmpty {
+                                Text(vm.kaiNote).font(.system(size: 11)).textSelection(.enabled)
+                            }
+                            ForEach(Array(vm.failedKaiActions.enumerated()), id: \.offset) { _, a in
+                                Text("✗ \(a.project): \(a.message)")
+                                    .font(.system(size: 11)).textSelection(.enabled)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        ViewThatFits(in: .vertical) {
+                            content
+                            ScrollView { content }
                         }
                         .padding(6).frame(maxWidth: 240).frame(maxHeight: 160)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
                     }
-                    ForEach(Array(vm.kaiActions.enumerated()), id: \.offset) { _, a in
-                        Text(a.ok ? "✓ \(a.project) \(a.word)" : "✗ \(a.project): \(a.message)")
-                            .font(.system(size: 11)).textSelection(.enabled)
-                            .frame(maxWidth: 240, alignment: .leading)
-                    }
                 }
-                .position(x: w / 2, y: max(60, h / 2 - ry - 10))
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 8)
                 let seats = vm.seated
                 ForEach(Array(seats.enumerated()), id: \.element.project) { i, m in
                     let theta = (-90.0 + 360.0 * Double(i + 1) / Double(seats.count + 1)) * .pi / 180

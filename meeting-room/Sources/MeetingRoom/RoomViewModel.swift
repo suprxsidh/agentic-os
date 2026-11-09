@@ -84,6 +84,9 @@ public final class RoomViewModel: ObservableObject {
         if let m = try? await engine.list() { managers = m; seatedNames = seatedNames.filter { n in m.contains { $0.project == n } } }
     }
 
+    /// The note already says what ran, so only failures get their own line.
+    public var failedKaiActions: [KaiAction] { kaiActions.filter { !$0.ok } }
+
     public func submit() async {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }

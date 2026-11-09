@@ -98,7 +98,7 @@ public struct KaiReply: Decodable, Equatable, Sendable {
     }
 }
 public enum ReplyText {
-    public static let expandThreshold = 140
+    public static let expandThreshold = 100
     public static func needsExpand(_ s: String) -> Bool { s.count > expandThreshold }
 }
 struct MessageReply: Decodable { let message: String }

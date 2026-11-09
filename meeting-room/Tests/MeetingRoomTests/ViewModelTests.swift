@@ -70,6 +70,25 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(vm.kaiActions, [])
     }
 
+    func testOneOnOneSubmitClearsKaiActions() async {
+        let (vm, e) = make(); await vm.refresh()
+        let a = KaiAction(project: "p1", word: "closed", ok: true, message: "")
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "n", actions: [a])
+        vm.mode = .kai; vm.input = "close p1"; await vm.submit()
+        XCTAssertEqual(vm.kaiActions, [a])
+        vm.talkTo("p8"); vm.input = "status?"; await vm.submit()
+        XCTAssertEqual(vm.kaiActions, [])
+    }
+
+    func testOnlyFailedActionsAreShown() async {
+        let (vm, e) = make(); await vm.refresh()
+        let ok = KaiAction(project: "p1", word: "closed", ok: true, message: "")
+        let bad = KaiAction(project: "p2", word: "closed", ok: false, message: "gate")
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "n", actions: [ok, bad])
+        vm.mode = .kai; vm.input = "close p1 p2"; await vm.submit()
+        XCTAssertEqual(vm.failedKaiActions, [bad])
+    }
+
     func testKaiNoPickSeatsNone() async {
         let (vm, e) = make(); await vm.refresh()
         let before = vm.seatedNames

@@ -56,8 +56,8 @@ final class EngineTests: XCTestCase {
 
     func testNeedsExpandBoundary() {
         XCTAssertFalse(ReplyText.needsExpand(""))
-        XCTAssertFalse(ReplyText.needsExpand(String(repeating: "a", count: 140)))
-        XCTAssertTrue(ReplyText.needsExpand(String(repeating: "a", count: 141)))
+        XCTAssertFalse(ReplyText.needsExpand(String(repeating: "a", count: 100)))
+        XCTAssertTrue(ReplyText.needsExpand(String(repeating: "a", count: 101)))
     }
 
     func testMissingBinaryThrows() async {
