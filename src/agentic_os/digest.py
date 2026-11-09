@@ -93,7 +93,7 @@ def send_notification(title: str, body: str) -> None:
     global _warned_missing
     command = notification_command(title, body)
     if command is not None:
-        subprocess.run(command, check=True, capture_output=True)
+        subprocess.run(command, check=True, capture_output=True, stdin=subprocess.DEVNULL)
         return
     if not _warned_missing:
         _warned_missing = True

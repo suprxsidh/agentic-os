@@ -127,9 +127,11 @@ def test_notification_command_none_when_missing(monkeypatch):
 def test_send_notification_uses_terminal_notifier(monkeypatch):
     _fake_binary(monkeypatch)
     calls = []
-    monkeypatch.setattr(digest.subprocess, "run", lambda *a, **k: calls.append(a))
+    kws = []
+    monkeypatch.setattr(digest.subprocess, "run", lambda *a, **k: (calls.append(a), kws.append(k)))
     digest.send_notification("Kai: boardom", "hi")
     assert calls[0][0][0] == "/bin/terminal-notifier"
+    assert kws[0]["stdin"] is digest.subprocess.DEVNULL
 
 
 def test_send_notification_missing_binary_falls_back_and_warns_once(monkeypatch, capsys):

@@ -157,17 +157,36 @@ def parse_build(reply: str) -> tuple[str, str] | None:
 CAPS = {"sonnet": 5, "opus": 10}
 MAX_RUNNING = 2
 MIN_FREE_BYTES = 20 * 10**9
-ALLOWED_TOOLS = ("Read Edit Write Glob Grep Bash(git *) Bash(uv run pytest*) "
-                 "Bash(python3 -m pytest*) Bash(npm test*) Bash(swift test*)")
+ALLOWED_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(uv run pytest*)",
+                 "Bash(python3 -m pytest*)", "Bash(npm test*)", "Bash(swift test*)")
+DENIED_TOOLS = ("Bash(git push*)", "Bash(git checkout main*)", "Bash(git switch main*)",
+                "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
+                "Bash(rm -rf*)")
 RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
          "Commit your work. Never push. End with a 3-line summary.")
 
 
+def _claude_binary() -> str:
+    found = shutil.which("claude")
+    if found:
+        return found
+    fallback = Path.home() / ".local" / "bin" / "claude"
+    return str(fallback) if fallback.exists() else "claude"
+
+
+def _job_env() -> dict[str, str]:
+    env = dict(os.environ)
+    front = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin"]
+    env["PATH"] = os.pathsep.join(front + [p for p in env.get("PATH", "").split(os.pathsep) if p])
+    return env
+
+
 def build_command(job: Job, brief: str) -> list[str]:
-    return ["claude", "-p", brief, "--model", job.model,
+    return [_claude_binary(), "-p", brief, "--model", job.model,
             "--max-budget-usd", str(CAPS[job.model]),
             "--permission-mode", "acceptEdits",
-            "--allowedTools", ALLOWED_TOOLS,
+            "--allowedTools", *ALLOWED_TOOLS,
+            "--disallowedTools", *DENIED_TOOLS,
             "--output-format", "json"]
 
 
@@ -255,7 +274,7 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
     job = _find(brain_root, project, job_id)
     try:
         r = subprocess.run(build_command(job, _brief(job.request)), cwd=job.worktree,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=_job_env())
     except FileNotFoundError:
         job.status, job.summary, code = "failed", "claude binary not found", 127
     except OSError as e:
@@ -292,7 +311,12 @@ def _open_one(brain_root: Path, project: str, status: str) -> Job | None:
 def stop_job(brain_root: Path, project: str) -> str:
     job = _open_one(brain_root, project, "running")
     if job is None:
-        return f"no running build for {project}"
+        failed = _open_one(brain_root, project, "failed")
+        if failed is None:
+            return f"no running build for {project}"
+        failed.status = "stopped"
+        save_job(brain_root, failed)
+        return f"{project}: failed build dismissed."
     pid = job.pid
     if pid <= 1 or pid == os.getpid() or pid == os.getpgrp():
         return f"build {project}-{job.id} has no safe pid ({pid}); nothing signalled"

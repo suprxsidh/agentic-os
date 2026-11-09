@@ -1,6 +1,9 @@
 import json
 import re
+import subprocess
 from datetime import date
+
+import pytest
 
 from agentic_os import managers, meeting
 
@@ -494,3 +497,22 @@ def test_say_build_refusal_comes_back_as_text(tmp_path, monkeypatch):
 
 def test_chat_system_mentions_build():
     assert "BUILD:" in meeting._CHAT_SYSTEM and "BUILD opus:" in meeting._CHAT_SYSTEM
+
+
+@pytest.mark.parametrize("exc,expect", [
+    (subprocess.CalledProcessError(1, "git", stderr="fatal: bad ref\nmore"), "fatal: bad ref"),
+    (subprocess.CalledProcessError(1, "git", stderr=""), "could not create the build branch"),
+    (OSError("disk"), "disk"),
+])
+def test_say_build_start_errors_are_text(tmp_path, monkeypatch, exc, expect):
+    from agentic_os import builds
+
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(builds, "start_job", boom)
+    out = meeting.say(_brain(tmp_path, ["alpha"]), "alpha", "build it", Chain(answer="BUILD: x"), T)
+    assert isinstance(out, str) and "\n" not in out and expect in out
+
+
+def test_chat_system_asks_when_unsure():
+    assert "ask one short question" in meeting._CHAT_SYSTEM

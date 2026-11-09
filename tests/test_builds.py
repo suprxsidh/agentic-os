@@ -118,11 +118,12 @@ def _spawn_rec():
 
 def test_build_command_flags():
     argv = builds.build_command(_job(model="opus"), "do it")
-    assert argv[:3] == ["claude", "-p", "do it"]
+    assert os.path.basename(argv[0]) == "claude" and argv[1:3] == ["-p", "do it"]
     assert argv[argv.index("--model") + 1] == "opus"
     assert argv[argv.index("--max-budget-usd") + 1] == "10"
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
-    assert "Bash(git *)" in argv[argv.index("--allowedTools") + 1]
+    assert argv[argv.index("--allowedTools") + 1] == "Read"
+    assert "Bash(git *)" in argv
     assert argv[-2:] == ["--output-format", "json"]
     assert not any("skip-permissions" in a for a in argv)
     assert builds.build_command(_job(), "x")[builds.build_command(_job(), "x").index("--max-budget-usd") + 1] == "5"
@@ -307,3 +308,53 @@ def test_start_job_spawn_gets_devnull_stdin(env):
     spawn, calls = _spawn_rec()
     builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
     assert calls[0][1]["stdin"] == subprocess.DEVNULL
+
+
+def test_build_command_falls_back_to_local_bin(tmp_path, monkeypatch):
+    fake = tmp_path / ".local" / "bin" / "claude"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("")
+    monkeypatch.setattr(builds.shutil, "which", lambda name: None)
+    monkeypatch.setattr(builds.Path, "home", classmethod(lambda cls: tmp_path))
+    assert builds.build_command(_job(), "x")[0] == str(fake)
+
+
+def test_run_job_env_has_local_bin_first(env, monkeypatch, tmp_path):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    monkeypatch.setattr(builds.Path, "home", classmethod(lambda cls: tmp_path))
+    seen = {}
+
+    def fake(*a, **k):
+        seen.update(k)
+        return subprocess.CompletedProcess(a, 0, "{}", "")
+    monkeypatch.setattr(builds.subprocess, "run", fake)
+    builds.run_job(root, "proj", "ab", lambda t, b: None)
+    parts = seen["env"]["PATH"].split(os.pathsep)
+    assert parts[0] == str(tmp_path / ".local" / "bin") and parts[1] == "/opt/homebrew/bin"
+
+
+def test_stop_job_dismisses_failed(env):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="f9", status="failed"))
+    assert builds.stop_job(root, "proj") == "proj: failed build dismissed."
+    assert builds.list_jobs(root, "proj")[0].status == "stopped"
+    assert builds.open_jobs(root, "proj") == []
+
+
+def test_stop_job_leaves_finished(env):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="g9", status="finished"))
+    assert "no running build" in builds.stop_job(root, "proj")
+    assert builds.list_jobs(root, "proj")[0].status == "finished"
+
+
+def test_build_command_denies_dangerous_git():
+    argv = builds.build_command(_job(), "x")
+    assert "--disallowedTools" in argv
+    for pat in ("Bash(git push*)", "Bash(git checkout main*)", "Bash(git switch main*)",
+                "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
+                "Bash(rm -rf*)"):
+        assert pat in argv
+    assert "Bash(git *)" in argv
+    assert "--dangerously-skip-permissions" not in argv

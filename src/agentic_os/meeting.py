@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -28,7 +29,9 @@ _CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
                 "Use only the project text you are given. If it does not say, say you do not know. "
                 "When the owner asks to build, fix or change something in the project, reply with "
                 "only `BUILD: <one-line brief>`, or `BUILD opus: <one-line brief>` for a redesign, "
-                "many files or multi-day work.")
+                "many files or multi-day work. "
+                "If you are unsure whether the owner asks a question or asks you to build "
+                "something, ask one short question instead of starting a build.")
 _MANY_SYSTEM = ("You voice several project managers for their owner. Each speaks in "
                 "1 to 2 plain sentences, no emoji, using only its own digest. If it does "
                 "not say, the manager says it does not know. Reply with one JSON object "
@@ -145,6 +148,11 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
                                    datetime.now().isoformat(timespec="seconds"))
         except (PermissionError, RuntimeError, ValueError) as exc:
             return str(exc)
+        except subprocess.CalledProcessError as exc:
+            lines = str(exc.stderr or "").strip().splitlines()
+            return _one_line(lines[0]) if lines else "could not create the build branch"
+        except OSError as exc:
+            return _one_line(str(exc)) or "could not start the build"
         return f"Build started: {brief} ({job.model}, cap ${job.cap_usd:g})."
     return _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE
 
