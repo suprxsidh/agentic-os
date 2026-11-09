@@ -69,14 +69,37 @@ struct ManagerList: Decodable { let managers: [Manager] }
 public struct SayReply: Decodable, Equatable, Sendable { public let project: String; public let text: String
     public init(project: String, text: String) { self.project = project; self.text = text } }
 struct BroadcastReply: Decodable { let answers: [String: String] }
+public struct KaiAction: Decodable, Equatable, Sendable {
+    public let project: String
+    public let word: String
+    public let ok: Bool
+    public let message: String
+    public init(project: String, word: String, ok: Bool, message: String) {
+        self.project = project; self.word = word; self.ok = ok; self.message = message
+    }
+}
 public struct KaiReply: Decodable, Equatable, Sendable {
     public let picked: [String]
     public let answers: [String: String]
     public let ranked: [String]
     public let note: String
-    public init(picked: [String], answers: [String: String], ranked: [String], note: String) {
-        self.picked = picked; self.answers = answers; self.ranked = ranked; self.note = note
+    public let actions: [KaiAction]
+    public init(picked: [String], answers: [String: String], ranked: [String], note: String, actions: [KaiAction] = []) {
+        self.picked = picked; self.answers = answers; self.ranked = ranked; self.note = note; self.actions = actions
     }
+    private enum CodingKeys: String, CodingKey { case picked, answers, ranked, note, actions }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        picked = try c.decode([String].self, forKey: .picked)
+        answers = try c.decode([String: String].self, forKey: .answers)
+        ranked = try c.decode([String].self, forKey: .ranked)
+        note = try c.decode(String.self, forKey: .note)
+        actions = try c.decodeIfPresent([KaiAction].self, forKey: .actions) ?? []
+    }
+}
+public enum ReplyText {
+    public static let expandThreshold = 140
+    public static func needsExpand(_ s: String) -> Bool { s.count > expandThreshold }
 }
 struct MessageReply: Decodable { let message: String }
 struct ErrorReply: Decodable { let error: String }

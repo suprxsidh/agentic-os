@@ -7,18 +7,36 @@ struct SeatView: View {
     let selected: Bool
     let onTap: () -> Void
     @State private var bob = false
+    @State private var showFull = false
+
+    private func bubbleBody(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .lineLimit(4)
+            .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
+            .padding(8)
+            .frame(maxWidth: 170, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.3)))
+    }
 
     var body: some View {
         VStack(spacing: 4) {
             if let bubble, !bubble.isEmpty {
-                Text(bubble)
-                    .font(.system(size: 11))
-                    .lineLimit(4)
-                    .multilineTextAlignment(.leading)
-                    .padding(8)
-                    .frame(maxWidth: 170, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.3)))
+                if ReplyText.needsExpand(bubble) {
+                    Button { showFull = true } label: { bubbleBody(bubble) }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showFull) {
+                            ScrollView {
+                                Text(bubble).font(.system(size: 12)).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                            }
+                            .frame(width: 420).frame(maxHeight: 320)
+                        }
+                } else {
+                    bubbleBody(bubble)
+                }
             }
             ZStack(alignment: .topTrailing) {
                 Text(manager.character).font(.system(size: 40))
@@ -59,9 +77,17 @@ struct TableView: View {
                     Text("🪄").font(.system(size: 44))
                     Text("Kai").font(.system(size: 12, weight: .bold))
                     if !vm.kaiNote.isEmpty {
-                        Text(vm.kaiNote).font(.system(size: 11)).lineLimit(3)
-                            .padding(6).frame(maxWidth: 240)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+                        ScrollView {
+                            Text(vm.kaiNote).font(.system(size: 11)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(6).frame(maxWidth: 240).frame(maxHeight: 160)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+                    }
+                    ForEach(Array(vm.kaiActions.enumerated()), id: \.offset) { _, a in
+                        Text(a.ok ? "✓ \(a.project) \(a.word)" : "✗ \(a.project): \(a.message)")
+                            .font(.system(size: 11)).textSelection(.enabled)
+                            .frame(maxWidth: 240, alignment: .leading)
                     }
                 }
                 .position(x: w / 2, y: max(60, h / 2 - ry - 10))

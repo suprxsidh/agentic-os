@@ -60,6 +60,16 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(vm.bubbles["p7"], "b")
     }
 
+    func testKaiActionsSetThenClearedByEveryone() async {
+        let (vm, e) = make(); await vm.refresh()
+        let a = KaiAction(project: "p1", word: "closed", ok: true, message: "")
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "n", actions: [a])
+        vm.mode = .kai; vm.input = "close p1"; await vm.submit()
+        XCTAssertEqual(vm.kaiActions, [a])
+        vm.mode = .everyone; vm.input = "hi"; await vm.submit()
+        XCTAssertEqual(vm.kaiActions, [])
+    }
+
     func testKaiNoPickSeatsNone() async {
         let (vm, e) = make(); await vm.refresh()
         let before = vm.seatedNames

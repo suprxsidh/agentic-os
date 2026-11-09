@@ -6,7 +6,7 @@ struct InputBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if let e = vm.error { Text(e).font(.system(size: 11)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
+            if let e = vm.error { Text(e).font(.system(size: 11)).foregroundStyle(.red).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
             if vm.mode == .oneOnOne, let p = vm.oneOnOneProject, let b = vm.managers.first(where: { $0.project == p })?.build {
                 BuildStrip(project: p, build: b, vm: vm)
             }
@@ -56,7 +56,7 @@ struct BuildStrip: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Build: \(String(build.request.prefix(80))), \(build.status)").lineLimit(1)
+            Text("Build: \(String(build.request.prefix(80))), \(build.status)").lineLimit(1).textSelection(.enabled)
             if build.status == "running" {
                 Button("Stop") { Task { await vm.stopBuild(project) } }.controlSize(.small)
                     .disabled(vm.stopping.contains(project))
@@ -67,7 +67,7 @@ struct BuildStrip: View {
                 Button("Dismiss") { Task { await vm.stopBuild(project) } }.controlSize(.small)
                     .disabled(vm.stopping.contains(project))
             }
-            if let r = vm.greenResults[project], !r.isEmpty { Text(r).foregroundStyle(.secondary).lineLimit(1) }
+            if let r = vm.greenResults[project], !r.isEmpty { Text(r).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled) }
         }
         .font(.system(size: 11))
         .frame(maxWidth: .infinity, alignment: .leading)

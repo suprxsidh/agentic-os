@@ -46,6 +46,20 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(r.picked, ["a"]); XCTAssertEqual(r.note, "ok")
     }
 
+    func testKaiReplyDecodesActions() throws {
+        let j = #"{"picked":[],"answers":{},"ranked":[],"note":"n","actions":[{"project":"gravbox","word":"closed","ok":true,"message":"m"}]}"#.data(using: .utf8)!
+        let r = try ProcessEngine.decode(KaiReply.self, from: j)
+        XCTAssertEqual(r.actions, [KaiAction(project: "gravbox", word: "closed", ok: true, message: "m")])
+        let j2 = #"{"picked":[],"answers":{},"ranked":[],"note":"n"}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(KaiReply.self, from: j2).actions, [])
+    }
+
+    func testNeedsExpandBoundary() {
+        XCTAssertFalse(ReplyText.needsExpand(""))
+        XCTAssertFalse(ReplyText.needsExpand(String(repeating: "a", count: 140)))
+        XCTAssertTrue(ReplyText.needsExpand(String(repeating: "a", count: 141)))
+    }
+
     func testMissingBinaryThrows() async {
         let e = ProcessEngine(binary: nil)
         do { _ = try await e.list(); XCTFail("should throw") }

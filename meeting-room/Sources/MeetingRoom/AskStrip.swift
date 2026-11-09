@@ -13,13 +13,13 @@ struct AskStrip: View {
                 HStack(spacing: 8) {
                     ForEach(vm.asking) { m in
                         Button { vm.talkTo(m.project) } label: {
-                            Text("\(m.character) \(m.project): \(m.ask)").font(.system(size: 11)).lineLimit(1)
+                            Text("\(m.character) \(m.project): \(m.ask)").font(.system(size: 11)).lineLimit(1).textSelection(.enabled)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(Capsule().fill(Color.orange.opacity(0.2)))
                         }.buttonStyle(.plain)
                     }
                     ForEach(Array(vm.deadlines.prefix(4).enumerated()), id: \.offset) { _, d in
-                        Text("⏰ \(d.project) \(d.line)").font(.system(size: 11)).lineLimit(1)
+                        Text("⏰ \(d.project) \(d.line)").font(.system(size: 11)).lineLimit(1).textSelection(.enabled)
                             .padding(.horizontal, 8).padding(.vertical, 4)
                             .background(Capsule().fill(Color.red.opacity(0.15)))
                     }

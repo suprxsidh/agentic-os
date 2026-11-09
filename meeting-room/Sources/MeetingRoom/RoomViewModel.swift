@@ -17,6 +17,7 @@ public final class RoomViewModel: ObservableObject {
     @Published public private(set) var bubbles: [String: String] = [:]
     @Published public private(set) var ranked: [String] = []
     @Published public private(set) var kaiNote = ""
+    @Published public private(set) var kaiActions: [KaiAction] = []
     @Published public private(set) var greenResults: [String: String] = [:]
     @Published public private(set) var busy = false
     /// Projects with a stop request in flight.
@@ -93,18 +94,20 @@ public final class RoomViewModel: ObservableObject {
             switch mode {
             case .everyone:
                 let answers = try await engine.broadcast(text)
-                kaiNote = ""; ranked = []
+                kaiNote = ""; kaiActions = []; ranked = []
                 seat(answers.keys.sorted())
                 for (k, v) in answers { bubbles[k] = v.isEmpty ? "…" : v }
             case .kai:
                 let r = try await engine.kai(text)
                 kaiNote = r.note
+                kaiActions = r.actions
                 ranked = r.ranked
                 seat(r.picked)
                 for (k, v) in r.answers { bubbles[k] = v.isEmpty ? "…" : v }
             case .oneOnOne:
                 let p = oneOnOneProject!
                 let r = try await engine.say(p, text)
+                kaiActions = []
                 seat([p])
                 bubbles[p] = r.text.isEmpty ? "…" : r.text
             }
