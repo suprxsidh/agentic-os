@@ -293,10 +293,9 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     the model. No fit: nobody is seated."""
     from . import kai_actions
 
-    if kai_actions.looks_like_action(text):
-        acted = kai_actions.kai_act(brain_root, text, chain, today)
-        if acted is not None:
-            return acted
+    acted = kai_actions.kai_act(brain_root, text, chain, today)  # gates on looks_like_action
+    if acted is not None:
+        return acted
     names = candidates(brain_root, text, today)
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
     if not names:
