@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
 import subprocess
 from datetime import date, datetime, time
 from pathlib import Path
+from urllib.parse import quote
 
 from .applescript import applescript_string
 from .brain import BrainStore
@@ -53,7 +57,50 @@ def build_digest_text(
     return summary + " — " + "; ".join(highlights)
 
 
+_FALLBACK_BINARIES = (
+    "/opt/homebrew/bin/terminal-notifier",
+    "/usr/local/bin/terminal-notifier",
+)
+_PROJECT_TITLE = re.compile(r"^Kai: (.+)$")
+_warned_missing = False
+
+
+def _find_terminal_notifier() -> str | None:
+    found = shutil.which("terminal-notifier")
+    if found:
+        return found
+    for path in _FALLBACK_BINARIES:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _link_for_title(title: str) -> str:
+    match = _PROJECT_TITLE.match(title)
+    if match:
+        return "kairoom://" + quote(match.group(1), safe="")
+    return "kairoom://room"
+
+
+def notification_command(title: str, body: str) -> list[str] | None:
+    binary = _find_terminal_notifier()
+    if binary is None:
+        return None
+    return [binary, "-title", title, "-message", body, "-open", _link_for_title(title)]
+
+
 def send_notification(title: str, body: str) -> None:
+    global _warned_missing
+    command = notification_command(title, body)
+    if command is not None:
+        subprocess.run(command, check=True, capture_output=True)
+        return
+    if not _warned_missing:
+        _warned_missing = True
+        print(
+            "digest: terminal-notifier not found, using osascript (banners will not open the app)",
+            flush=True,
+        )
     script = (
         f"display notification {applescript_string(body)} "
         f"with title {applescript_string(title)}"

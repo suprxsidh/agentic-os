@@ -88,7 +88,62 @@ def test_build_digest_text_no_highlights_is_just_summary(tmp_path):
     assert text == "0 overdue, 0 due today, 0 events"
 
 
+def _no_binary(monkeypatch):
+    monkeypatch.setattr(digest.shutil, "which", lambda name: None)
+    monkeypatch.setattr(digest.os.path, "exists", lambda path: False)
+    monkeypatch.setattr(digest, "_warned_missing", False)
+
+
+def _fake_binary(monkeypatch):
+    monkeypatch.setattr(digest.shutil, "which", lambda name: "/bin/terminal-notifier")
+
+
+def test_notification_command_project_title(monkeypatch):
+    _fake_binary(monkeypatch)
+    argv = digest.notification_command("Kai: boardom", "hi")
+    assert argv == [
+        "/bin/terminal-notifier", "-title", "Kai: boardom", "-message", "hi",
+        "-open", "kairoom://boardom",
+    ]
+
+
+def test_notification_command_plain_title_opens_room(monkeypatch):
+    _fake_binary(monkeypatch)
+    argv = digest.notification_command("Kai", "hi")
+    assert argv[-2:] == ["-open", "kairoom://room"]
+
+
+def test_notification_command_percent_encodes_project(monkeypatch):
+    _fake_binary(monkeypatch)
+    argv = digest.notification_command("Kai: my proj/x", "hi")
+    assert argv[-1] == "kairoom://my%20proj%2Fx"
+
+
+def test_notification_command_none_when_missing(monkeypatch):
+    _no_binary(monkeypatch)
+    assert digest.notification_command("Kai", "hi") is None
+
+
+def test_send_notification_uses_terminal_notifier(monkeypatch):
+    _fake_binary(monkeypatch)
+    calls = []
+    monkeypatch.setattr(digest.subprocess, "run", lambda *a, **k: calls.append(a))
+    digest.send_notification("Kai: boardom", "hi")
+    assert calls[0][0][0] == "/bin/terminal-notifier"
+
+
+def test_send_notification_missing_binary_falls_back_and_warns_once(monkeypatch, capsys):
+    _no_binary(monkeypatch)
+    calls = []
+    monkeypatch.setattr(digest.subprocess, "run", lambda *a, **k: calls.append(a))
+    digest.send_notification("Kai", "one")
+    digest.send_notification("Kai", "two")
+    assert [c[0][0] for c in calls] == ["osascript", "osascript"]
+    assert capsys.readouterr().out.count("terminal-notifier not found") == 1
+
+
 def test_send_notification_calls_osascript_with_escaped_strings(monkeypatch):
+    _no_binary(monkeypatch)
     calls = []
     monkeypatch.setattr(
         digest.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
@@ -105,6 +160,7 @@ def test_send_notification_calls_osascript_with_escaped_strings(monkeypatch):
 
 
 def test_send_notification_escapes_backslashes(monkeypatch):
+    _no_binary(monkeypatch)
     calls = []
     monkeypatch.setattr(
         digest.subprocess, "run", lambda *args, **kwargs: calls.append((args, kwargs))
