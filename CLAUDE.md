@@ -184,3 +184,10 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Managers cannot act. In code, a manager reply that claims a result to an action request becomes "I cannot change projects. Ask Kai."
 - `digest` starts with `What: <note title>`. A missing batched reply is retried once. Reply cap is 600 chars. The room shows replies in full and selectable.
 - Known gap: a project note with no `Path:` line is not treated as work (EEN), e.g. `blue-ocean`.
+
+## Room look, layout C (built 2026-11-09)
+
+- Top to bottom: ask chips, a glass strip of seats (Kai + managers), a chat thread (`RoomViewModel.thread`, cap 200), a glass input bar. Aurora and grain sit behind (`AuroraBackground`, `GrainOverlay`, `.glass()` in `Theme.swift`). Default mode is Kai.
+- The aurora and the build line animate only while the room window is key, visible and Reduce Motion is off (`WindowActivity`). Measured on a release build: 0% CPU inactive, about 12% active, RSS about 130 MB.
+- Demo mode for checks: `KAI_ROOM_DEMO=1` (canned data, never touches the brain), `KAI_ROOM_DEMO_SCRIPT=1` (scripted chat), `KAI_ROOM_DEMO_ACTIVATE=1` (take focus). Launch `.build/debug/KaiMeetingRoom` and capture only its window by CGWindowID.
+- Running `meeting-room/build-app.sh` replaces the installed app. Quit and reopen the room after it.
