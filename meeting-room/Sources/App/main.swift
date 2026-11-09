@@ -3,7 +3,8 @@ import SwiftUI
 import MeetingRoomCore
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
-    let vm = RoomViewModel(engine: ProcessEngine())
+    static let demo = ProcessInfo.processInfo.environment["KAI_ROOM_DEMO"] == "1"
+    let vm = RoomViewModel(engine: Delegate.demo ? DemoEngine() : ProcessEngine())
     var window: NSWindow!
     var pending: [RoomLink] = []
 
@@ -36,11 +37,26 @@ import MeetingRoomCore
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         Task { await vm.appLaunched() }
+        if Delegate.demo, ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_SCRIPT"] == "1" { runDemoScript() }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [vm] _ in Task { @MainActor in await vm.appBecameActive() } }
         let queued = pending; pending = []
         for l in queued { run(l) }
+    }
+    /// Scripted demo for screenshots: fills the thread with canned content.
+    func runDemoScript() {
+        Task { @MainActor in
+            await vm.refresh()
+            vm.mode = .kai
+            vm.input = "what is nebula up to?"
+            await vm.submit()
+            vm.mode = .oneOnOne
+            vm.talkTo("nebula")
+            vm.input = "give me the full status"
+            await vm.submit()
+            vm.talkTo("paperplane")
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
