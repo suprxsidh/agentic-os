@@ -23,6 +23,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>$ID.link</string>
+<key>CFBundleURLSchemes</key><array><string>kairoom</string></array>
+</dict></array>
 </dict></plist>
 PLIST
 xattr -cr "$APP" || true

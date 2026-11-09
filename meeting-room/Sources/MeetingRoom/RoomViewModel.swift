@@ -23,6 +23,8 @@ public final class RoomViewModel: ObservableObject {
     @Published public var mode: InputMode = .everyone
     @Published public var oneOnOneProject: String?
     @Published public var input = ""
+    /// Rises each time a banner click asks the reply box to take the cursor.
+    @Published public var focusTick = 0
 
     private let engine: Engine
 
@@ -118,5 +120,19 @@ public final class RoomViewModel: ObservableObject {
         mode = .oneOnOne
         oneOnOneProject = project
         seat([project])
+    }
+
+    /// Handle a banner click: seat that manager, mark asks seen, ask the reply box for focus.
+    public func open(_ link: RoomLink) async {
+        switch link {
+        case .project(let name):
+            if !managers.contains(where: { $0.project == name }) { await refresh() }
+            talkTo(name)
+            await ackAsks()
+        case .room:
+            await ackAsks()
+            await refresh()
+        }
+        focusTick += 1
     }
 }

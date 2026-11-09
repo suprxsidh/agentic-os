@@ -5,6 +5,26 @@ import MeetingRoomCore
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let vm = RoomViewModel(engine: ProcessEngine())
     var window: NSWindow!
+    var pending: [RoomLink] = []
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleURL(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let link = RoomLink.parse(s) else { return }
+        guard window != nil else { pending.append(link); return }
+        run(link)
+    }
+
+    func run(_ link: RoomLink) {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        Task { await vm.open(link) }
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
@@ -19,6 +39,8 @@ import MeetingRoomCore
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [vm] _ in Task { @MainActor in await vm.appBecameActive() } }
+        let queued = pending; pending = []
+        for l in queued { run(l) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {

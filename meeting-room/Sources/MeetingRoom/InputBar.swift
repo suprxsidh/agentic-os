@@ -2,6 +2,7 @@ import SwiftUI
 
 struct InputBar: View {
     @ObservedObject var vm: RoomViewModel
+    @FocusState private var inputFocused: Bool
 
     var body: some View {
         VStack(spacing: 6) {
@@ -22,6 +23,7 @@ struct InputBar: View {
                 }
                 TextField(placeholder, text: $vm.input)
                     .textFieldStyle(.roundedBorder)
+                    .focused($inputFocused)
                     .onSubmit { Task { await vm.submit() } }
                 if vm.busy { ProgressView().controlSize(.small) }
                 Button("Send") { Task { await vm.submit() } }
@@ -30,6 +32,8 @@ struct InputBar: View {
             }
         }
         .padding(12)
+        .onChange(of: vm.focusTick) { _, _ in inputFocused = true }
+        .onAppear { inputFocused = true }
     }
 
     var placeholder: String {
