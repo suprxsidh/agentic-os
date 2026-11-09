@@ -22,6 +22,24 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(list[0].askSince, "")  // old JSON without the key
     }
 
+    func testStopBuildArgs() {
+        XCTAssertEqual(ProcessEngine.stopBuildArgs("boardom"), ["managers", "stopbuild", "--", "boardom"])
+    }
+
+    func testDecodesBuildInfo() throws {
+        func one(_ extra: String) throws -> Manager {
+            let json = """
+            {"managers": [{"project": "b", "band": "active", "character": "x", "personality": "",
+             "ask": "", "green_light": "", "deadlines": [], "seated": false\(extra)}]}
+            """.data(using: .utf8)!
+            return try ProcessEngine.decode(ManagerList.self, from: json).managers[0]
+        }
+        XCTAssertEqual(try one(", \"build\": {\"id\": \"ab12\", \"status\": \"running\", \"request\": \"add dark mode\"}").build,
+                       BuildInfo(id: "ab12", status: "running", request: "add dark mode"))
+        XCTAssertNil(try one("").build)
+        XCTAssertNil(try one(", \"build\": null").build)
+    }
+
     func testDecodesKaiReply() throws {
         let json = #"{"picked":["a"],"answers":{"a":"hi"},"ranked":["a"],"note":"ok"}"#.data(using: .utf8)!
         let r = try ProcessEngine.decode(KaiReply.self, from: json)

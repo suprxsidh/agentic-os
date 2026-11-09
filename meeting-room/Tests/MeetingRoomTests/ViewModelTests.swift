@@ -15,6 +15,7 @@ final class StubEngine: Engine, @unchecked Sendable {
     func kai(_ t: String) async throws -> KaiReply { calls.append("kai:\(t)"); return kaiReply }
     func green(_ p: String, _ w: String) async throws -> String { calls.append("green:\(p):\(w)"); return "done" }
     func ack() async throws { calls.append("ack") }
+    func stopBuild(_ p: String) async throws -> String { calls.append("stopBuild:\(p)"); return "stopped" }
 }
 
 @MainActor
@@ -88,6 +89,12 @@ final class ViewModelTests: XCTestCase {
         let (vm, e) = make(); await vm.refresh()
         await vm.green("p1", "yes")
         XCTAssertEqual(e.calls, ["green:p1:yes"]); XCTAssertEqual(vm.greenResults["p1"], "done")
+    }
+
+    func testStopBuildCallsEngineAndReloads() async {
+        let (vm, e) = make(); await vm.refresh()
+        await vm.stopBuild("boardom")
+        XCTAssertEqual(e.calls, ["stopBuild:boardom"]); XCTAssertEqual(vm.greenResults["boardom"], "stopped")
     }
 
     func testAskStripOldestFirst() async {

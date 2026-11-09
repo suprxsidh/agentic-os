@@ -8,6 +8,7 @@ public protocol Engine: Sendable {
     func green(_ project: String, _ word: String) async throws -> String
     /// Tell the engine he has seen the asks: it stops repeating notifications.
     func ack() async throws
+    func stopBuild(_ project: String) async throws -> String
 }
 
 final class DataBox: @unchecked Sendable { var data = Data() }
@@ -90,6 +91,10 @@ public struct ProcessEngine: Engine {
         try Self.decode(MessageReply.self, from: await run(Self.greenArgs(project, word))).message
     }
 
+    public func stopBuild(_ project: String) async throws -> String {
+        try Self.decode(MessageReply.self, from: await run(Self.stopBuildArgs(project))).message
+    }
+
     public func ack() async throws { _ = try await run(Self.ackArgs) }
 
     static let ackArgs = ["managers", "ack"]
@@ -99,6 +104,8 @@ public struct ProcessEngine: Engine {
     static func broadcastArgs(_ text: String) -> [String] { ["managers", "broadcast", "--", text] }
     static func kaiArgs(_ text: String) -> [String] { ["managers", "kai", "--", text] }
     static func greenArgs(_ project: String, _ word: String) -> [String] { ["managers", "green", "--", project, word] }
+
+    static func stopBuildArgs(_ project: String) -> [String] { ["managers", "stopbuild", "--", project] }
 
     static func decode<T: Decodable>(_ t: T.Type, from data: Data) throws -> T {
         do { return try JSONDecoder().decode(t, from: data) }

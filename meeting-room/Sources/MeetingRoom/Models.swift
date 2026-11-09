@@ -1,5 +1,12 @@
 import Foundation
 
+public struct BuildInfo: Decodable, Equatable, Sendable {
+    public let id: String
+    public let status: String
+    public let request: String
+    public init(id: String, status: String, request: String) { self.id = id; self.status = status; self.request = request }
+}
+
 public struct Manager: Decodable, Equatable, Sendable, Identifiable {
     public let project: String
     public let band: String
@@ -11,23 +18,24 @@ public struct Manager: Decodable, Equatable, Sendable, Identifiable {
     public let greenLight: String
     public let deadlines: [String]
     public let seated: Bool
+    public let build: BuildInfo?
 
     public var id: String { project }
     public var isStale: Bool { band == "stale" }
     public var isAsking: Bool { !ask.isEmpty }
 
     enum CodingKeys: String, CodingKey {
-        case project, band, character, personality, ask, deadlines, seated
+        case project, band, character, personality, ask, deadlines, seated, build
         case greenLight = "green_light"
         case askSince = "ask_since"
     }
 
     public init(project: String, band: String = "active", character: String = "🙂",
                 personality: String = "", ask: String = "", askSince: String = "", greenLight: String = "",
-                deadlines: [String] = [], seated: Bool = false) {
+                deadlines: [String] = [], seated: Bool = false, build: BuildInfo? = nil) {
         self.project = project; self.band = band; self.character = character
         self.personality = personality; self.ask = ask; self.askSince = askSince; self.greenLight = greenLight
-        self.deadlines = deadlines; self.seated = seated
+        self.deadlines = deadlines; self.seated = seated; self.build = build
     }
 }
 
@@ -43,6 +51,7 @@ extension Manager {
         greenLight = try c.decode(String.self, forKey: .greenLight)
         deadlines = try c.decode([String].self, forKey: .deadlines)
         seated = try c.decode(Bool.self, forKey: .seated)
+        build = try c.decodeIfPresent(BuildInfo.self, forKey: .build)
     }
 
     /// Oldest ask first, undated asks last, then by name.

@@ -38,6 +38,7 @@ final class SlowListEngine: Engine, @unchecked Sendable {
     func kai(_ t: String) async throws -> KaiReply { try await inner.kai(t) }
     func green(_ p: String, _ w: String) async throws -> String { try await inner.green(p, w) }
     func ack() async throws { try await inner.ack() }
+    func stopBuild(_ p: String) async throws -> String { try await inner.stopBuild(p) }
 }
 
 @MainActor

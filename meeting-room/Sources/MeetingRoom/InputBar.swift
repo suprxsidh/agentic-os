@@ -7,6 +7,9 @@ struct InputBar: View {
     var body: some View {
         VStack(spacing: 6) {
             if let e = vm.error { Text(e).font(.system(size: 11)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
+            if vm.mode == .oneOnOne, let p = vm.oneOnOneProject, let b = vm.managers.first(where: { $0.project == p })?.build {
+                BuildStrip(project: p, build: b, vm: vm)
+            }
             HStack(spacing: 8) {
                 Picker("", selection: $vm.mode) {
                     ForEach(InputMode.allCases) { Text($0.rawValue).tag($0) }
@@ -42,5 +45,28 @@ struct InputBar: View {
         case .kai: return "Tell Kai. She picks who answers"
         case .oneOnOne: return "Talk to one manager"
         }
+    }
+}
+
+/// One line about a manager's build job.
+struct BuildStrip: View {
+    let project: String
+    let build: BuildInfo
+    @ObservedObject var vm: RoomViewModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Build: \(String(build.request.prefix(80))), \(build.status)").lineLimit(1)
+            if build.status == "running" {
+                Button("Stop") { Task { await vm.stopBuild(project) } }.controlSize(.small)
+            } else if build.status == "finished" {
+                Text("Say ready when you are happy.").foregroundStyle(.secondary)
+            } else if build.status == "failed" {
+                Text("Build failed. Say done only after you check it.").foregroundStyle(.secondary)
+            }
+            if let r = vm.greenResults[project], !r.isEmpty { Text(r).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .font(.system(size: 11))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

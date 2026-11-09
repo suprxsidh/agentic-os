@@ -118,6 +118,13 @@ public final class RoomViewModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    public func stopBuild(_ project: String) async {
+        do {
+            greenResults[project] = try await engine.stopBuild(project)
+            await reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
     public func talkTo(_ project: String) {
         mode = .oneOnOne
         oneOnOneProject = project
