@@ -218,12 +218,92 @@ def test_mark_ready(env):
     assert "failed" in builds.mark_ready(root, "other")
 
 
-def test_stop_job(env):
+def test_stop_job(env, monkeypatch):
     root, _ = env
     assert builds.stop_job(root, "proj") == "no running build for proj"
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                          start_new_session=True)
+    monkeypatch.setattr(builds, "_command_of", lambda pid: "python -m agentic_os.builds run")
     builds.save_job(root, _job(project="proj", id="s1", pid=p.pid))
     msg = builds.stop_job(root, "proj")
     p.wait(timeout=5)
     assert "proj" in msg and builds.list_jobs(root, "proj")[0].status == "stopped"
+
+
+@pytest.mark.parametrize("which", ["zero", "one", "self", "group"])
+def test_stop_job_guards_send_no_signal(env, monkeypatch, which):
+    root, _ = env
+    pid = {"zero": 0, "one": 1, "self": os.getpid(), "group": os.getpgrp()}[which]
+    sent = []
+    monkeypatch.setattr(builds.os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(builds, "_alive", lambda p: True)
+    builds.save_job(root, _job(project="proj", id="g1", pid=pid))
+    msg = builds.stop_job(root, "proj")
+    assert sent == [] and msg
+
+
+def test_stop_job_not_group_leader(env, monkeypatch):
+    root, _ = env
+    sent = []
+    monkeypatch.setattr(builds.os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(builds.os, "getpgid", lambda p: p + 1)
+    monkeypatch.setattr(builds, "_alive", lambda p: True)
+    builds.save_job(root, _job(project="proj", id="g2", pid=4242))
+    builds.stop_job(root, "proj")
+    assert sent == []
+
+
+def test_stop_job_wrong_identity(env, monkeypatch):
+    root, _ = env
+    sent = []
+    monkeypatch.setattr(builds.os, "killpg", lambda *a: sent.append(a))
+    monkeypatch.setattr(builds.os, "getpgid", lambda p: p)
+    monkeypatch.setattr(builds, "_alive", lambda p: True)
+    monkeypatch.setattr(builds.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, "/bin/vim file\n", ""))
+    builds.save_job(root, _job(project="proj", id="g3", pid=4242))
+    msg = builds.stop_job(root, "proj")
+    j = builds.list_jobs(root, "proj")[0]
+    assert sent == [] and j.status == "failed" and j.summary == "pid no longer our runner"
+    assert msg
+
+
+def test_start_job_spawn_failure_cleans_up(env, monkeypatch):
+    root, _ = env
+    git_calls = []
+    monkeypatch.setattr(builds.subprocess, "run",
+                        lambda argv, **k: git_calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+
+    def bad_spawn(argv, **kw):
+        raise OSError("nope")
+    with pytest.raises(OSError):
+        builds.start_job(root, "proj", "a", "sonnet", "t", bad_spawn)
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "failed" and "OSError" in j.summary
+    assert builds.open_jobs(root, "proj")[0].status == "failed"
+    flat = [" ".join(map(str, c)) for c in git_calls]
+    assert any("worktree remove --force" in c for c in flat)
+    assert any("branch -D" in c for c in flat)
+
+
+def test_start_job_does_not_overwrite_child_result(env):
+    root, _ = env
+
+    def spawn(argv, **kw):
+        j = builds.list_jobs(root, "proj")[0]
+        j.status, j.summary = "finished", "quick"
+        builds.save_job(root, j)
+
+        class P:
+            pid = 999
+        return P()
+    job = builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
+    saved = builds.list_jobs(root, "proj")[0]
+    assert saved.status == "finished" and saved.summary == "quick" and job.status == "finished"
+
+
+def test_start_job_spawn_gets_devnull_stdin(env):
+    root, _ = env
+    spawn, calls = _spawn_rec()
+    builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
+    assert calls[0][1]["stdin"] == subprocess.DEVNULL

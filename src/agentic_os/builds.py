@@ -207,11 +207,41 @@ def start_job(brain_root: Path, project: str, request: str, model: str, now: str
               model=model, cap_usd=float(CAPS[model]), branch=branch, worktree=str(worktree),
               pid=os.getpid(), started=now)
     save_job(brain_root, job)
-    proc = spawn([sys.executable, "-m", "agentic_os.builds", "run", project, job_id],
-                 start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    job.pid = proc.pid
-    save_job(brain_root, job)
-    return job
+    try:
+        proc = spawn([sys.executable, "-m", "agentic_os.builds", "run", project, job_id],
+                     start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except BaseException as e:
+        job.status = "failed"
+        job.summary = f"could not start runner: {type(e).__name__}"
+        try:
+            save_job(brain_root, job)
+        finally:
+            _cleanup_worktree(Path(path), worktree, branch)
+        raise
+    fresh = next((j for j in list_jobs(brain_root, project) if j.id == job_id), job)
+    if fresh.status == "running":
+        fresh.pid = proc.pid
+        save_job(brain_root, fresh)
+    return fresh
+
+
+def _cleanup_worktree(project_path: Path, worktree: Path, branch: str) -> None:
+    for argv in (["git", "-C", str(project_path), "worktree", "remove", "--force", str(worktree)],
+                 ["git", "-C", str(project_path), "branch", "-D", branch]):
+        try:
+            subprocess.run(argv, capture_output=True, text=True)
+        except Exception:
+            pass
+
+
+def _command_of(pid: int) -> str:
+    try:
+        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
+                           capture_output=True, text=True)
+    except OSError:
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def _find(brain_root: Path, project: str, job_id: str) -> Job:
@@ -263,9 +293,22 @@ def stop_job(brain_root: Path, project: str) -> str:
     job = _open_one(brain_root, project, "running")
     if job is None:
         return f"no running build for {project}"
-    if job.pid > 0:
+    pid = job.pid
+    if pid <= 1 or pid == os.getpid() or pid == os.getpgrp():
+        return f"build {project}-{job.id} has no safe pid ({pid}); nothing signalled"
+    try:
+        if os.getpgid(pid) != pid:
+            return f"build {project}-{job.id} pid {pid} is not a runner group leader; nothing signalled"
+    except ProcessLookupError:
+        pass
+    else:
+        if "agentic_os.builds" not in _command_of(pid):
+            job.status = "failed"
+            job.summary = "pid no longer our runner"
+            save_job(brain_root, job)
+            return f"build {project}-{job.id}: pid no longer our runner; nothing signalled"
         try:
-            os.killpg(job.pid, signal.SIGTERM)
+            os.killpg(pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
             pass
     job.status = "stopped"
