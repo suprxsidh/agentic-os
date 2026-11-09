@@ -63,6 +63,9 @@ _FALLBACK_BINARIES = (
 )
 _PROJECT_TITLE = re.compile(r"^Kai: (.+)$")
 _warned_missing = False
+_warned_unauthorized = False
+_authorized_cache: dict[str, bool] = {}
+_ALLOWED_AUTH = ("authorized", "provisional")
 
 
 def _find_terminal_notifier() -> str | None:
@@ -75,10 +78,40 @@ def _find_terminal_notifier() -> str | None:
     return None
 
 
-def _link_for_title(title: str) -> str:
+def _notifier_authorized(binary: str) -> bool:
+    """True if macOS lets terminal-notifier post banners. Cached per process."""
+    if binary in _authorized_cache:
+        return _authorized_cache[binary]
+    result = False
+    try:
+        proc = subprocess.run(
+            [binary, "-diagnose"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            stdin=subprocess.DEVNULL,
+        )
+        for line in (proc.stdout or "").splitlines():
+            line = line.strip()
+            if line.startswith("authorization"):
+                value = line[len("authorization"):].strip().lower()
+                result = value in _ALLOWED_AUTH
+                break
+    except (OSError, subprocess.SubprocessError):
+        result = False
+    _authorized_cache[binary] = result
+    return result
+
+
+def _project_for_title(title: str) -> str | None:
     match = _PROJECT_TITLE.match(title)
-    if match:
-        return "kairoom://" + quote(match.group(1), safe="")
+    return match.group(1) if match else None
+
+
+def _link_for_title(title: str) -> str:
+    project = _project_for_title(title)
+    if project is not None:
+        return "kairoom://" + quote(project, safe="")
     return "kairoom://room"
 
 
@@ -86,23 +119,50 @@ def notification_command(title: str, body: str) -> list[str] | None:
     binary = _find_terminal_notifier()
     if binary is None:
         return None
-    return [binary, "-title", title, "-message", body, "-open", _link_for_title(title)]
+    project = _project_for_title(title)
+    group = f"kai-{project}" if project is not None else "kai-room"
+    return [
+        binary, "-title", title, "-message", body,
+        "-group", group, "-open", _link_for_title(title),
+    ]
 
 
-def send_notification(title: str, body: str) -> None:
-    global _warned_missing
-    command = notification_command(title, body)
-    if command is not None:
-        subprocess.run(command, check=True, capture_output=True, stdin=subprocess.DEVNULL)
-        return
-    if not _warned_missing:
-        _warned_missing = True
-        print(
-            "digest: terminal-notifier not found, using osascript (banners will not open the app)",
-            flush=True,
-        )
+def _osascript(title: str, body: str) -> None:
     script = (
         f"display notification {applescript_string(body)} "
         f"with title {applescript_string(title)}"
     )
     subprocess.run(["osascript", "-e", script], check=True, capture_output=True)
+
+
+def send_notification(title: str, body: str) -> None:
+    global _warned_missing, _warned_unauthorized
+    command = notification_command(title, body)
+    if command is not None:
+        if _notifier_authorized(command[0]):
+            try:
+                # Do not wait: with -open the process lives until the banner is dismissed.
+                subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return
+            except OSError as exc:
+                print(f"digest: warning: terminal-notifier failed to start ({exc}), using osascript", flush=True)
+        elif not _warned_unauthorized:
+            _warned_unauthorized = True
+            print(
+                "digest: warning: notifications are not allowed for terminal-notifier; "
+                "using osascript. Enable it in System Settings > Notifications > terminal-notifier",
+                flush=True,
+            )
+    elif not _warned_missing:
+        _warned_missing = True
+        print(
+            "digest: terminal-notifier not found, using osascript (banners will not open the app)",
+            flush=True,
+        )
+    _osascript(title, body)

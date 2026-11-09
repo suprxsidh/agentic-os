@@ -1,5 +1,7 @@
 from datetime import date, datetime, time
 
+import pytest
+
 from agentic_os import digest
 from agentic_os.brain import BrainStore
 from agentic_os.calendar_types import CalendarEvent
@@ -88,14 +90,21 @@ def test_build_digest_text_no_highlights_is_just_summary(tmp_path):
     assert text == "0 overdue, 0 due today, 0 events"
 
 
+def _reset_state(monkeypatch):
+    monkeypatch.setattr(digest, "_warned_missing", False)
+    monkeypatch.setattr(digest, "_warned_unauthorized", False)
+    monkeypatch.setattr(digest, "_authorized_cache", {})
+
+
 def _no_binary(monkeypatch):
     monkeypatch.setattr(digest.shutil, "which", lambda name: None)
     monkeypatch.setattr(digest.os.path, "exists", lambda path: False)
-    monkeypatch.setattr(digest, "_warned_missing", False)
+    _reset_state(monkeypatch)
 
 
 def _fake_binary(monkeypatch):
     monkeypatch.setattr(digest.shutil, "which", lambda name: "/bin/terminal-notifier")
+    _reset_state(monkeypatch)
 
 
 def test_notification_command_project_title(monkeypatch):
@@ -103,7 +112,7 @@ def test_notification_command_project_title(monkeypatch):
     argv = digest.notification_command("Kai: boardom", "hi")
     assert argv == [
         "/bin/terminal-notifier", "-title", "Kai: boardom", "-message", "hi",
-        "-open", "kairoom://boardom",
+        "-group", "kai-boardom", "-open", "kairoom://boardom",
     ]
 
 
@@ -124,14 +133,112 @@ def test_notification_command_none_when_missing(monkeypatch):
     assert digest.notification_command("Kai", "hi") is None
 
 
-def test_send_notification_uses_terminal_notifier(monkeypatch):
+def _diagnose(monkeypatch, value="authorized", run_calls=None, timeout=False):
+    def fake_run(argv, **kwargs):
+        if run_calls is not None:
+            run_calls.append((argv, kwargs))
+        if argv[-1] == "-diagnose":
+            if timeout:
+                raise digest.subprocess.TimeoutExpired(argv, 5)
+            out = f"terminal-notifier 3.1.0\n  authorization       {value}\n  alert style  x\n"
+            return digest.subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        return digest.subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(digest.subprocess, "run", fake_run)
+
+
+def test_notification_command_group_for_project_and_room(monkeypatch):
     _fake_binary(monkeypatch)
-    calls = []
-    kws = []
-    monkeypatch.setattr(digest.subprocess, "run", lambda *a, **k: (calls.append(a), kws.append(k)))
+    argv = digest.notification_command("Kai: boardom", "hi")
+    assert argv[argv.index("-group") + 1] == "kai-boardom"
+    argv = digest.notification_command("Kai", "hi")
+    assert argv[argv.index("-group") + 1] == "kai-room"
+
+
+def test_send_notification_popen_does_not_wait(monkeypatch):
+    _fake_binary(monkeypatch)
+    _diagnose(monkeypatch, "authorized")
+    popens = []
+    monkeypatch.setattr(
+        digest.subprocess, "Popen", lambda *a, **k: popens.append((a, k)) or object()
+    )
     digest.send_notification("Kai: boardom", "hi")
-    assert calls[0][0][0] == "/bin/terminal-notifier"
-    assert kws[0]["stdin"] is digest.subprocess.DEVNULL
+    assert len(popens) == 1
+    (argv,), kw = popens[0]
+    assert argv == digest.notification_command("Kai: boardom", "hi")
+    assert kw == {
+        "stdin": digest.subprocess.DEVNULL,
+        "stdout": digest.subprocess.DEVNULL,
+        "stderr": digest.subprocess.DEVNULL,
+        "start_new_session": True,
+    }
+
+
+def test_send_notification_popen_oserror_falls_back_to_osascript(monkeypatch, capsys):
+    _fake_binary(monkeypatch)
+    runs = []
+    _diagnose(monkeypatch, "authorized", runs)
+
+    def boom(*a, **k):
+        raise OSError("nope")
+
+    monkeypatch.setattr(digest.subprocess, "Popen", boom)
+    digest.send_notification("Kai", "hi")
+    assert runs[-1][0][0] == "osascript"
+    assert "warning" in capsys.readouterr().out.lower()
+
+
+def test_send_notification_denied_uses_osascript_warns_once(monkeypatch, capsys):
+    _fake_binary(monkeypatch)
+    runs = []
+    _diagnose(monkeypatch, "denied", runs)
+    monkeypatch.setattr(
+        digest.subprocess, "Popen", lambda *a, **k: pytest.fail("Popen must not run")
+    )
+    digest.send_notification("Kai", "one")
+    digest.send_notification("Kai", "two")
+    assert [r[0][0] for r in runs if r[0][-1] != "-diagnose"] == ["osascript", "osascript"]
+    out = capsys.readouterr().out
+    assert out.count("not allowed for terminal-notifier") == 1
+    assert "System Settings > Notifications > terminal-notifier" in out
+
+
+def test_send_notification_provisional_counts_as_authorized(monkeypatch):
+    _fake_binary(monkeypatch)
+    _diagnose(monkeypatch, "Provisional")
+    popens = []
+    monkeypatch.setattr(digest.subprocess, "Popen", lambda *a, **k: popens.append(a))
+    digest.send_notification("Kai", "hi")
+    assert len(popens) == 1
+
+
+def test_send_notification_diagnose_timeout_uses_osascript(monkeypatch):
+    _fake_binary(monkeypatch)
+    runs = []
+    _diagnose(monkeypatch, timeout=True, run_calls=runs)
+    monkeypatch.setattr(
+        digest.subprocess, "Popen", lambda *a, **k: pytest.fail("Popen must not run")
+    )
+    digest.send_notification("Kai", "hi")
+    assert runs[-1][0][0] == "osascript"
+
+
+def test_diagnose_call_shape_and_cached(monkeypatch):
+    _fake_binary(monkeypatch)
+    runs = []
+    _diagnose(monkeypatch, "authorized", runs)
+    monkeypatch.setattr(digest.subprocess, "Popen", lambda *a, **k: object())
+    digest.send_notification("Kai", "one")
+    digest.send_notification("Kai", "two")
+    diag = [r for r in runs if r[0][-1] == "-diagnose"]
+    assert len(diag) == 1
+    assert diag[0][0] == ["/bin/terminal-notifier", "-diagnose"]
+    assert diag[0][1] == {
+        "capture_output": True,
+        "text": True,
+        "timeout": 5,
+        "stdin": digest.subprocess.DEVNULL,
+    }
 
 
 def test_send_notification_missing_binary_falls_back_and_warns_once(monkeypatch, capsys):
