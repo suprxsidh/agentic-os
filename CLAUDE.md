@@ -168,3 +168,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Engine `meeting.py`: 6 seats. EEN projects never reach a model. Live cap 100k tokens a day, apart from the 200k reminder cap. Cost is about 1.5k estimated tokens a question: `managers.digest`, batched `say_many`, `candidates` prefilter.
 - Banners only when present (`presence.py`: display awake, screen unlocked). Un-acked asks repeat hourly, one combined banner, 0 tokens. Opening the window or replying acks.
 - Green light only records yes or stop. Phase 4 starts sessions.
+
+## Banner click and build jobs (built 2026-11-09)
+
+- Banners use `terminal-notifier -open kairoom://<project>` (`digest.py`). The room handles `kairoom://` (`RoomLink.swift`). Needs System Settings > Notifications > terminal-notifier ON. If it is off, `agentd` falls back to `osascript` (click does nothing).
+- Typed "done"/"closed" are refused while a job is open. Only the typed word "ready" closes a `finished` job. A `failed` job is dismissed with Stop or Dismiss.
+- A manager reply starting `BUILD:` starts `claude -p` in a worktree on branch `kai/<slug>-<id>` (`builds.py`). Sonnet $5; `BUILD opus:` $10. Max 2 running. Job files: `~/brain/kai/builds/`.
+- The job env is an allowlist. `agentic` loads provider keys from `.env`; passing them made `claude` fail with "Invalid API key".
+- `agentic` runs the `~/agentic-os` checkout. Restart `agentd` after a merge.
