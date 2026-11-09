@@ -255,3 +255,55 @@ def test_kai_route_runs_act_first_only_when_action_like(tmp_path):
     root2 = _brain(tmp_path / "b", ["gravbox"])
     meeting.kai_route(root2, "what is gravbox", chain2, T)
     assert all(c[1] != kai_actions._ACT_SYSTEM for c in chain2.calls)
+
+
+_FOUR = ["alpha", "bravo", "charlie", "delta"]
+_FOUR_CLOSED = json.dumps({"actions": [{"project": n, "word": "closed"} for n in _FOUR], "say": ""})
+
+
+def test_incident_text_closes_nothing(tmp_path):
+    root = _brain(tmp_path, _FOUR)
+    text = "close 4 projects and remind me what the other 2 are"
+    r = kai_actions.kai_act(root, text, Chain(_FOUR_CLOSED), T)
+    for n in _FOUR:
+        assert managers.load_manager(root, n, T).band == "active"
+        assert f"Not run: {n}" in r["note"] or n in r["note"]
+    assert r["actions"] == []
+    assert "(not named). Say which." in r["note"]
+
+
+def test_close_all_the_stale_ones_runs(tmp_path):
+    root = _brain(tmp_path, _FOUR)
+    kai_actions.kai_act(root, "close all the stale ones", Chain(_FOUR_CLOSED), T)
+    for n in _FOUR:
+        assert managers.load_manager(root, n, T).band == "hard_completed"
+
+
+def test_allowed_word_boundary_name_match():
+    a = kai_actions._allowed
+    assert a("os", "closed", "close gravbox") is False
+    assert a("kai", "closed", "Kai, close gravbox") is False
+    assert a("gravbox", "closed", "Kai, close gravbox") is True
+    assert a("vlm-motion-perception", "closed", "close vlm motion perception") is True
+
+
+def test_say_many_replaces_false_claim_when_action_asked(tmp_path):
+    root = _brain(tmp_path, ["gravbox"])
+    chain = Chain(many_texts=[json.dumps({"gravbox": "Project closed."})])
+    out = meeting.say_many(root, ["gravbox"], "close gravbox", chain, T)
+    assert out["gravbox"] == "I cannot change projects. Ask Kai."
+
+
+def test_say_many_keeps_claim_word_in_a_question(tmp_path):
+    root = _brain(tmp_path, ["gravbox"])
+    chain = Chain(many_texts=[json.dumps({"gravbox": "Project closed in July."})])
+    out = meeting.say_many(root, ["gravbox"], "what is gravbox", chain, T)
+    assert out["gravbox"] == "Project closed in July."
+
+
+def test_say_replaces_false_claim_when_action_asked(tmp_path):
+    root = _brain(tmp_path, ["gravbox"])
+    assert meeting.say(root, "gravbox", "close gravbox", Chain(answer="Done, marked it."), T) \
+        == "I cannot change projects. Ask Kai."
+    assert meeting.say(root, "gravbox", "what is gravbox", Chain(answer="Closed in July."), T) \
+        == "Closed in July."

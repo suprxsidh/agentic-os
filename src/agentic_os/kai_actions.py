@@ -17,8 +17,7 @@ _VERBS = r"(?:close|closed|done|finish|archive|block|unblock|park|reactivate|wak
 _LEAD = r"(?:^\s*|\b(?:please|pls|kai|can you|could you|and|then)[,\s]+|[,.]\s*)"
 _ACTION_RE = re.compile(_LEAD + _VERBS + r"\b", re.I)
 _CLAIM_RE = re.compile(r"\b(closed|done|marked|parked|archived|blocked)\b", re.I)
-_RULE_WORDS = {"all", "every", "each", "rest", "others", "other", "stale", "blocked", "those",
-               "these", "them", "ones", "first", "last"}
+_RULE_WORDS = {"all", "every", "each", "stale", "blocked"}
 _STRICT_WORDS = ("closed", "done")
 
 _ACT_SYSTEM = (
@@ -127,11 +126,10 @@ def _allowed(project: str, word: str, owner_text: str) -> bool:
     """Close or done only when the owner names the project or states a rule."""
     if word not in _STRICT_WORDS:
         return True
-    t = _norm_text(owner_text)
-    if _norm_text(project) in t:
+    t = re.sub(r"^\s*kai\b[,\s]*", "", _norm_text(owner_text))
+    if re.search(rf"(?<![a-z0-9]){re.escape(_norm_text(project))}(?![a-z0-9])", t):
         return True
-    tokens = set(re.findall(r"[a-z0-9]+", t))
-    return bool(tokens & _RULE_WORDS) or any(ch.isdigit() for ch in t)
+    return bool(set(re.findall(r"[a-z0-9]+", t)) & _RULE_WORDS)
 
 
 def kai_act(brain_root: Path, text: str, chain, today: date) -> dict | None:

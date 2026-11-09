@@ -115,6 +115,18 @@ def seat(brain_root: Path, today: date, called: list[str], picked: list[str],
     return out[:MAX_SEATS]
 
 
+NO_POWER_LINE = "I cannot change projects. Ask Kai."
+
+
+def _honest(owner_text: str, reply: str) -> str:
+    """Code, not the model, stops a manager from claiming a state change it cannot make."""
+    from . import kai_actions
+
+    if kai_actions.looks_like_action(owner_text) and kai_actions._CLAIM_RE.search(reply):
+        return NO_POWER_LINE
+    return reply
+
+
 def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     """One manager answers. Raises ValueError for an unknown project. Never returns blank."""
     _known(brain_root, project)
@@ -166,7 +178,7 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
         except OSError as exc:
             return _one_line(str(exc)) or "could not start the build"
         return f"Build started: {brief} ({job.model}, cap ${job.cap_usd:g})."
-    return _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE
+    return _honest(text, _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE)
 
 
 def _parse_many(reply: str, live: list[str]) -> dict[str, str]:
@@ -229,7 +241,7 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
                 else:
                     found.update(_parse_many(retry, missing))
             for p in live:
-                out.setdefault(p, found.get(p) or NO_ANSWER_LINE)
+                out.setdefault(p, _honest(text, found[p]) if p in found else NO_ANSWER_LINE)
     return {p: out[p] for p in dict.fromkeys(projects)}
 
 
