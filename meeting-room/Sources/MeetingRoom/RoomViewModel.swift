@@ -19,6 +19,8 @@ public final class RoomViewModel: ObservableObject {
     @Published public private(set) var kaiNote = ""
     @Published public private(set) var greenResults: [String: String] = [:]
     @Published public private(set) var busy = false
+    /// Projects with a stop request in flight.
+    @Published public private(set) var stopping: Set<String> = []
     @Published public private(set) var error: String?
     @Published public var mode: InputMode = .everyone
     @Published public var oneOnOneProject: String?
@@ -119,6 +121,9 @@ public final class RoomViewModel: ObservableObject {
     }
 
     public func stopBuild(_ project: String) async {
+        guard !stopping.contains(project) else { return }
+        stopping.insert(project)
+        defer { stopping.remove(project) }
         do {
             greenResults[project] = try await engine.stopBuild(project)
             await reload()

@@ -4,6 +4,7 @@ import XCTest
 final class StubEngine: Engine, @unchecked Sendable {
     var managers: [Manager]
     var calls: [String] = []
+    var stopDelay: UInt64 = 0
     var kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "")
     init(_ m: [Manager]) { managers = m }
     func list() async throws -> [Manager] { managers }
@@ -15,7 +16,7 @@ final class StubEngine: Engine, @unchecked Sendable {
     func kai(_ t: String) async throws -> KaiReply { calls.append("kai:\(t)"); return kaiReply }
     func green(_ p: String, _ w: String) async throws -> String { calls.append("green:\(p):\(w)"); return "done" }
     func ack() async throws { calls.append("ack") }
-    func stopBuild(_ p: String) async throws -> String { calls.append("stopBuild:\(p)"); return "stopped" }
+    func stopBuild(_ p: String) async throws -> String { if stopDelay > 0 { try await Task.sleep(nanoseconds: stopDelay) }; calls.append("stopBuild:\(p)"); return "stopped" }
 }
 
 @MainActor
@@ -95,6 +96,16 @@ final class ViewModelTests: XCTestCase {
         let (vm, e) = make(); await vm.refresh()
         await vm.stopBuild("boardom")
         XCTAssertEqual(e.calls, ["stopBuild:boardom"]); XCTAssertEqual(vm.greenResults["boardom"], "stopped")
+    }
+
+    func testStopBuildTwiceConcurrentlyCallsEngineOnce() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.stopDelay = 200_000_000
+        async let a: Void = vm.stopBuild("boardom")
+        async let b: Void = vm.stopBuild("boardom")
+        _ = await (a, b)
+        XCTAssertEqual(e.calls.filter { $0 == "stopBuild:boardom" }.count, 1)
+        XCTAssertTrue(vm.stopping.isEmpty)
     }
 
     func testAskStripOldestFirst() async {

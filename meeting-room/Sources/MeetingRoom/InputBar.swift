@@ -59,6 +59,7 @@ struct BuildStrip: View {
             Text("Build: \(String(build.request.prefix(80))), \(build.status)").lineLimit(1)
             if build.status == "running" {
                 Button("Stop") { Task { await vm.stopBuild(project) } }.controlSize(.small)
+                    .disabled(vm.stopping.contains(project))
             } else if build.status == "finished" {
                 Text("Say ready when you are happy.").foregroundStyle(.secondary)
             } else if build.status == "failed" {
