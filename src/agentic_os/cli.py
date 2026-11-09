@@ -116,7 +116,17 @@ class _LazyChain:
         return self._chain.complete(tier, system, messages)
 
 
-_MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack")
+_MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack",
+                  "ready", "stopbuild")
+
+
+def _build_field(root, project: str) -> dict | None:
+    from . import builds
+
+    jobs = builds.open_jobs(root, project)
+    if not jobs:
+        return None
+    return {"id": jobs[0].id, "status": jobs[0].status, "request": jobs[0].request}
 
 
 def _meeting_verb(args) -> dict:
@@ -138,7 +148,8 @@ def _meeting_verb(args) -> dict:
              "character": m.character or managers.default_character(m.project),
              "personality": m.personality, "ask": m.ask,
              "ask_since": m.ask_since.isoformat() if m.ask_since else "", "green_light": m.green_light,
-             "deadlines": list(m.deadlines), "seated": m.project in seated}
+             "deadlines": list(m.deadlines), "seated": m.project in seated,
+             "build": _build_field(root, m.project)}
             for m in rows]}
     if args.action == "ack":
         return {"acked": managers.ack_all(root, today)}
@@ -146,7 +157,14 @@ def _meeting_verb(args) -> dict:
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say -- <project> <text...>")
         text = meeting.say(root, parts[0], " ".join(parts[1:]), _LazyChain(), today)
-        return {"project": parts[0], "text": text}
+        return {"project": parts[0], "text": text, "build": _build_field(root, parts[0])}
+    if args.action in ("ready", "stopbuild"):
+        from . import builds
+
+        if len(parts) != 1:
+            raise ValueError(f"usage: agentic managers {args.action} -- <project>")
+        fn = builds.mark_ready if args.action == "ready" else builds.stop_job
+        return {"message": fn(root, parts[0])}
     if args.action == "broadcast":
         if not parts:
             raise ValueError("usage: agentic managers broadcast <text>")

@@ -755,6 +755,12 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
         raise ValueError(f"unknown word {word!r}, use one of: {', '.join(REPLY_WORDS)}")
     if not (brain_root / "projects" / f"{project}.md").exists() and not _path(brain_root, project).exists():
         raise ValueError(f"no project {project!r}")
+    if word in ("done", "closed"):
+        from . import builds  # lazy: builds imports managers
+
+        if jobs := builds.open_jobs(brain_root, project):
+            raise ValueError(f"{project} has a build job: {jobs[0].request}, "
+                             f"{jobs[0].status}, waiting for you.")
     m = load_manager(brain_root, project, today)
     if word == "home":
         if m.band == "hard_completed":

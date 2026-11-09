@@ -429,3 +429,68 @@ def test_measure_prompt_sizes_with_48_managers_and_six_big_notes(tmp_path, capsy
         print(f"\nMEASURE fixture: broadcast prompt={a} routing prompt={b} full Kai question={total} est tokens")
     assert len(r["answers"]) == 6
     assert a < 1500 and b < 1000 and total < 3000
+
+
+def _job(status="finished"):
+    from agentic_os import builds
+    return builds.Job(id="j1", project="alpha", request="add dark mode", status=status,
+                      model="sonnet", cap_usd=5)
+
+
+def test_say_done_applies_reply_without_model(tmp_path):
+    root = _brain(tmp_path, ["alpha"])
+    chain = Chain()
+    out = meeting.say(root, "alpha", " Done ", chain, T)
+    assert "completed" in out and chain.calls == []
+    assert managers.load_manager(root, "alpha", T).band == "completed"
+
+
+def test_say_done_with_open_job_returns_text_not_crash(tmp_path, monkeypatch):
+    from agentic_os import builds
+    root = _brain(tmp_path, ["alpha"])
+    monkeypatch.setattr(builds, "open_jobs", lambda r, p: [_job()])
+    chain = Chain()
+    out = meeting.say(root, "alpha", "done", chain, T)
+    assert "build job" in out and chain.calls == []
+    assert managers.load_manager(root, "alpha", T).band != "completed"
+
+
+def test_say_ready_calls_mark_ready_no_model(tmp_path, monkeypatch):
+    from agentic_os import builds
+    root = _brain(tmp_path, ["alpha"])
+    monkeypatch.setattr(builds, "mark_ready", lambda r, p: f"{p} marked ready")
+    chain = Chain()
+    assert meeting.say(root, "alpha", "ready", chain, T) == "alpha marked ready"
+    assert chain.calls == []
+
+
+def test_say_build_reply_starts_job(tmp_path, monkeypatch):
+    from agentic_os import builds
+    root = _brain(tmp_path, ["alpha"])
+    seen = []
+
+    def fake(r, p, request, model, now, **kw):
+        seen.append((p, request, model, now))
+        j = _job()
+        j.model, j.cap_usd = model, 10
+        return j
+
+    monkeypatch.setattr(builds, "start_job", fake)
+    out = meeting.say(root, "alpha", "please add dark mode", Chain(answer="BUILD opus: add dark mode"), T)
+    assert len(seen) == 1 and seen[0][:3] == ("alpha", "add dark mode", "opus")
+    assert "add dark mode" in out and "opus" in out and "$" in out
+
+
+def test_say_build_refusal_comes_back_as_text(tmp_path, monkeypatch):
+    from agentic_os import builds
+
+    def boom(*a, **k):
+        raise RuntimeError("alpha already has an open build job")
+
+    monkeypatch.setattr(builds, "start_job", boom)
+    out = meeting.say(_brain(tmp_path, ["alpha"]), "alpha", "build it", Chain(answer="BUILD: x"), T)
+    assert out == "alpha already has an open build job"
+
+
+def test_chat_system_mentions_build():
+    assert "BUILD:" in meeting._CHAT_SYSTEM and "BUILD opus:" in meeting._CHAT_SYSTEM

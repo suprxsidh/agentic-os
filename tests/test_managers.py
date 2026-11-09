@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from agentic_os import managers
 
 
@@ -694,3 +696,26 @@ def test_new_reminders_still_limited_but_repeats_still_run(tmp_path):
     assert len(notes.sent) == 2  # limit of 2 new
     _tick_at(root, NOW + timedelta(hours=1), notes)
     assert len(notes.sent) == 3 and notes.sent[2][0] == "Kai"  # one combined repeat, no third new one
+
+
+def _fake_job(project="a", status="finished"):
+    from agentic_os import builds
+    return builds.Job(id="j1", project=project, request="add dark mode", status=status)
+
+
+@pytest.mark.parametrize("word", ["done", "closed"])
+def test_reply_done_closed_blocked_by_open_build_job(tmp_path, monkeypatch, word):
+    from agentic_os import builds
+    root = _brain(tmp_path, {"a": None})
+    monkeypatch.setattr(builds, "open_jobs", lambda r, p: [_fake_job()])
+    before = managers.load_manager(root, "a", T).band
+    with pytest.raises(ValueError, match="build job"):
+        managers.reply(root, "a", word, T)
+    assert managers.load_manager(root, "a", T).band == before
+
+
+def test_reply_other_words_ignore_open_build_job(tmp_path, monkeypatch):
+    from agentic_os import builds
+    root = _brain(tmp_path, {"a": None})
+    monkeypatch.setattr(builds, "open_jobs", lambda r, p: [_fake_job()])
+    assert "blocked" in managers.reply(root, "a", "blocked", T)

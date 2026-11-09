@@ -25,7 +25,10 @@ ROUTE_FAIL_NOTE = "I could not route that right now."
 
 _CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
                 "Answer in 1 to 3 plain sentences, no emoji. "
-                "Use only the project text you are given. If it does not say, say you do not know.")
+                "Use only the project text you are given. If it does not say, say you do not know. "
+                "When the owner asks to build, fix or change something in the project, reply with "
+                "only `BUILD: <one-line brief>`, or `BUILD opus: <one-line brief>` for a redesign, "
+                "many files or multi-day work.")
 _MANY_SYSTEM = ("You voice several project managers for their owner. Each speaks in "
                 "1 to 2 plain sentences, no emoji, using only its own digest. If it does "
                 "not say, the manager says it does not know. Reply with one JSON object "
@@ -101,6 +104,19 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     """One manager answers. Raises ValueError for an unknown project. Never returns blank."""
     _known(brain_root, project)
     managers.ack_project(brain_root, project, today)  # he is talking to it: stop repeating
+    word = text.strip().lower()
+    if word in managers.REPLY_WORDS:
+        try:
+            return managers.reply(brain_root, project, word, today)
+        except ValueError as exc:
+            return str(exc)
+    if word == "ready":
+        from . import builds
+
+        try:
+            return builds.mark_ready(brain_root, project)
+        except (PermissionError, RuntimeError, ValueError) as exc:
+            return str(exc)
     m = managers.load_manager(brain_root, project, today)
     if is_een(brain_root, project):
         return een_line(m)
@@ -118,6 +134,18 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     reply = _complete(brain_root, chain, system, user, today)
     if reply is None:
         return OUT_OF_BUDGET
+    from datetime import datetime
+
+    from . import builds
+
+    if parsed := builds.parse_build(reply):
+        model, brief = parsed
+        try:
+            job = builds.start_job(brain_root, project, brief, model,
+                                   datetime.now().isoformat(timespec="seconds"))
+        except (PermissionError, RuntimeError, ValueError) as exc:
+            return str(exc)
+        return f"Build started: {brief} ({job.model}, cap ${job.cap_usd:g})."
     return _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE
 
 

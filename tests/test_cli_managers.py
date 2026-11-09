@@ -46,7 +46,7 @@ def test_list_json_shape(room, capsys):
     assert code == 0
     rows = {r["project"]: r for r in data["managers"]}
     assert set(rows["beta"]) == {"project", "band", "character", "personality", "ask",
-                                 "green_light", "deadlines", "seated", "ask_since"}
+                                 "green_light", "deadlines", "seated", "ask_since", "build"}
     assert rows["beta"]["ask"] == "tonight?" and rows["beta"]["seated"] is True
     assert rows["beta"]["deadlines"] == ["2026-12-01 demo"]
     assert rows["alpha"]["seated"] is False
@@ -56,7 +56,7 @@ def test_list_json_shape(room, capsys):
 def test_say_prints_one_json_object(room, capsys):
     _, chain = room
     code, data = _run(capsys, "say", "alpha", "how", "is", "it")
-    assert code == 0 and data == {"project": "alpha", "text": "Fine."}
+    assert code == 0 and data == {"project": "alpha", "text": "Fine.", "build": None}
     assert len(chain.calls) == 1
 
 
@@ -192,3 +192,23 @@ def test_green_and_reply_ack(room):
     managers.reply(root, "beta", "stale", date.today())
     assert managers.load_manager(root, "alpha", date.today()).acked is True
     assert managers.load_manager(root, "beta", date.today()).acked is True
+
+
+def test_list_and_say_carry_build_field(room, capsys, monkeypatch):
+    from agentic_os import builds
+    job = builds.Job(id="j1", project="alpha", request="add dark mode", status="finished")
+    monkeypatch.setattr(builds, "open_jobs", lambda r, p: [job] if p == "alpha" else [])
+    _, out = _run(capsys, "list")
+    rows = {r["project"]: r for r in out["managers"]}
+    assert rows["alpha"]["build"] == {"id": "j1", "status": "finished", "request": "add dark mode"}
+    assert rows["beta"]["build"] is None
+    _, out = _run(capsys, "say", "--", "alpha", "hi")
+    assert out["build"]["id"] == "j1" and out["text"]
+
+
+def test_ready_and_stopbuild_verbs(room, capsys, monkeypatch):
+    from agentic_os import builds
+    monkeypatch.setattr(builds, "mark_ready", lambda r, p: f"{p} ready")
+    monkeypatch.setattr(builds, "stop_job", lambda r, p: f"{p} stopped")
+    assert _run(capsys, "ready", "--", "alpha") == (0, {"message": "alpha ready"})
+    assert _run(capsys, "stopbuild", "--", "alpha") == (0, {"message": "alpha stopped"})
