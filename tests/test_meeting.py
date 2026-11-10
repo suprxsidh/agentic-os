@@ -578,3 +578,11 @@ def test_say_build_start_errors_are_text(tmp_path, monkeypatch, exc, expect):
 
 def test_chat_system_asks_when_unsure():
     assert "ask one short question" in meeting._CHAT_SYSTEM
+
+
+def test_candidates_match_plural_and_singular(tmp_path):
+    root = _brain(tmp_path, ["worlds-game", "ariana-world", "guitar-app"])
+    managers.set_ask(root, "ariana-world", "tonight?")
+    got = meeting.candidates(root, "do u remember the world game project?", T)
+    assert got[0] == "worlds-game"
+    assert meeting.candidates(root, "any guitars?", T)[0] == "guitar-app"

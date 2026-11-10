@@ -281,8 +281,15 @@ def _parse_picks(reply: str, names: list[str]) -> tuple[list[str], str]:
 _WORD = re.compile(r"[a-z0-9]{3,}")
 
 
+def _stem(word: str) -> str:
+    """Plural to singular, so "world" matches "worlds". Only a trailing s."""
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
 def _words(text: str) -> set[str]:
-    return set(_WORD.findall(text.lower()))
+    return {_stem(w) for w in _WORD.findall(text.lower())}
 
 
 def candidates(brain_root: Path, text: str, today: date, limit: int = 10) -> list[str]:
