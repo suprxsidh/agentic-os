@@ -12,7 +12,7 @@ struct MessageRow: View {
     let onGreen: (String, String) -> Void
     var isNewestFailure = false
     var busy = false
-    var onRetry: (String) -> Void = { _ in }
+    var onRetry: () -> Void = {}
 
     private static let green = Color(red: 0.25, green: 0.7, blue: 0.4)
 
@@ -50,8 +50,8 @@ struct MessageRow: View {
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.red.opacity(0.18)))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.red.opacity(0.3), lineWidth: 1))
-                        if let retry = message.retryText {
-                            Button("Retry") { onRetry(retry) }
+                        if message.retryText != nil {
+                            Button("Retry") { onRetry() }
                                 .buttonStyle(.bordered).controlSize(.small)
                                 .disabled(!isNewestFailure || busy)
                                 .padding(.leading, 4)

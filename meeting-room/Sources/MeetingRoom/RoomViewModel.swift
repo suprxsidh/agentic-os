@@ -37,9 +37,11 @@ public final class RoomViewModel: ObservableObject {
     private var nextMessageID = 1
 
     @discardableResult
-    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = [], retryText: String? = nil) -> Int {
+    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = [], retryText: String? = nil,
+                        retryMode: InputMode? = nil, retryProject: String? = nil) -> Int {
         let id = nextMessageID
-        thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked, retryText: retryText))
+        thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked, retryText: retryText,
+                                   retryMode: retryMode, retryProject: retryProject))
         nextMessageID += 1
         if thread.count > Self.threadCap { thread.removeFirst(thread.count - Self.threadCap) }
         return id
@@ -172,14 +174,26 @@ public final class RoomViewModel: ObservableObject {
     /// The engine's fixed fallback lines are not shown as Kai or manager bubbles.
     private func modelsFailed(_ reason: String, _ sent: String) {
         kaiNote = ""; kaiActions = []; ranked = []
-        append(.system, .failure, "Models unavailable. \(reason)", retryText: sent)
+        append(.system, .failure, "Models unavailable. \(reason)", retryText: sent,
+               retryMode: mode, retryProject: mode == .oneOnOne ? oneOnOneProject : nil)
     }
 
-    /// Put the text back in the box and send it again.
-    public func retry(_ text: String) async {
-        guard !busy else { return }
+    /// Send a failed message again, the way it was first sent. The failed row and the
+    /// "you" row before it go away, so the thread shows the message once. His draft stays.
+    public func retry(_ message: ThreadMessage) async {
+        guard !busy, let text = message.retryText,
+              let idx = thread.firstIndex(where: { $0.id == message.id }) else { return }
+        var drop: Set<Int> = [message.id]
+        if idx > 0, thread[idx - 1].speaker == .you, thread[idx - 1].text == text { drop.insert(thread[idx - 1].id) }
+        thread.removeAll { drop.contains($0.id) }
+        let draft = input, savedMode = mode, savedProject = oneOnOneProject
+        mode = message.retryMode ?? mode
+        if let p = message.retryProject { oneOnOneProject = p }
         input = text
         await submit()
+        mode = savedMode; oneOnOneProject = savedProject
+        // A thrown error puts the text back in the box. Keep it there unless a draft was waiting.
+        if input != text || !draft.isEmpty { input = draft }
     }
 
     public func green(_ project: String, _ word: String) async {

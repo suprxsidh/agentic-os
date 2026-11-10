@@ -55,11 +55,18 @@ def norm_key(key: str) -> str:
     return k.lower()
 
 
+EEN_MARK = "is a work project. I do not discuss it here."
+
+
+def is_een_line(line: str) -> bool:
+    return EEN_MARK in line
+
+
 def een_line(m: managers.Manager) -> str:
     """Fixed text for a work project. Never a model call."""
     nxt = m.deadlines[0] if m.deadlines else ""
     tail = f" Next deadline: {nxt}." if nxt else " No deadline on file."
-    return f"{m.project} is a work project. I do not discuss it here.{tail}"
+    return f"{m.project} {EEN_MARK}{tail}"
 
 
 def many_reserve(n: int) -> int:
@@ -230,7 +237,7 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
         else:
             found = _parse_many(reply, live)
             missing = [p for p in live if p not in found]
-            if missing:
+            if missing and not getattr(chain, "failures", None):  # a provider failure is not retried
                 retry = _complete(brain_root, chain, _MANY_SYSTEM,
                                   "\n\n".join(blocks[p] for p in missing) + owner,
                                   today, many_reserve(len(missing)))

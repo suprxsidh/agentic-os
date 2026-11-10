@@ -160,7 +160,7 @@ def test_deadline_stops_before_next_provider():
         chain.complete("smart", "s", [ChatMessage("user", "hi")])
     assert b.calls == 0
     assert "first failed" in str(e.value)
-    assert chain.failures == [("_StubAdapter", "first failed")]
+    assert chain.failures == [("_StubAdapter", "first failed"), ("chain", "took too long")]
 
 
 def test_deadline_stops_before_retry():
@@ -171,6 +171,8 @@ def test_deadline_stops_before_retry():
     with pytest.raises(ProviderError, match="took too long"):
         chain.complete("smart", "s", [ChatMessage("user", "hi")])
     assert a.calls == 1
+    assert chain.failures[-1] == ("chain", "took too long")
+    assert [n for n, _ in chain.failures].count("chain") == 1
 
 
 @pytest.mark.parametrize("raw,leak", [

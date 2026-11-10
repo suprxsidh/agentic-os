@@ -338,9 +338,27 @@ final class ViewModelTests: XCTestCase {
         vm.mode = .oneOnOne; vm.oneOnOneProject = "p1"; vm.input = "hello"
         await vm.submit()
         e.replyError = ""
-        await vm.retry("hello")
+        await vm.retry(vm.thread[1])
         XCTAssertEqual(e.calls.filter { $0 == "say:p1:hello" }.count, 2)  // first try plus one retry
+        XCTAssertEqual(vm.thread.filter { $0.speaker == .you && $0.text == "hello" }.count, 1)
+        XCTAssertEqual(vm.thread.filter { $0.kind == .failure }.count, 0)
         XCTAssertEqual(vm.thread.last?.text, "ok p1")
+    }
+
+    func testRetryUsesStoredModeAndKeepsDraft() async {
+        let (vm, e) = make(3); await vm.refresh()
+        e.replyError = "Gemini: busy"
+        vm.mode = .oneOnOne; vm.oneOnOneProject = "p1"; vm.input = "hello"
+        await vm.submit()
+        let failure = vm.thread[1]
+        XCTAssertEqual(failure.retryMode, .oneOnOne); XCTAssertEqual(failure.retryProject, "p1")
+        e.replyError = ""
+        vm.mode = .everyone; vm.oneOnOneProject = "p2"; vm.input = "my draft"
+        await vm.retry(failure)
+        XCTAssertEqual(e.calls.last, "say:p1:hello")
+        XCTAssertFalse(e.calls.contains("broadcast:hello"))
+        XCTAssertEqual(vm.input, "my draft")
+        XCTAssertEqual(vm.mode, .everyone); XCTAssertEqual(vm.oneOnOneProject, "p2")
     }
 
     func testOnlyNewestFailureIsLive() async {

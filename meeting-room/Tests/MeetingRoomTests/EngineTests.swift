@@ -96,6 +96,52 @@ final class EngineTests: XCTestCase {
         await fulfillment(of: [done], timeout: 15)
         XCTAssertEqual(box.data.map { String(decoding: $0, as: UTF8.self) }, "{\"managers\": []}\n")
     }
+
+    /// A fake `agentic` that prints `json` and exits with `code`, run through the real `run` path.
+    private func fakeAgentic(json: String, code: Int32 = 0) throws -> ProcessEngine {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let reply = dir.appendingPathComponent("reply.json")
+        try json.write(to: reply, atomically: true, encoding: .utf8)
+        let script = dir.appendingPathComponent("agentic")
+        try "#!/bin/sh\ncat '\(reply.path)'\nexit \(code)\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return ProcessEngine(binary: script)
+    }
+
+    func testGoodReplyWithEmptyErrorDecodes() async throws {
+        let say = try fakeAgentic(json: #"{"project":"a","text":"t","build":null,"error":""}"#)
+        let r = try await say.say("a", "hi")
+        XCTAssertEqual(r.text, "t"); XCTAssertEqual(r.error, "")
+        let b = try fakeAgentic(json: #"{"answers":{"a":"x"},"error":""}"#)
+        let br = try await b.broadcast("hi")
+        XCTAssertEqual(br.answers, ["a": "x"]); XCTAssertEqual(br.error, "")
+        let k = try fakeAgentic(json: #"{"picked":[],"answers":{},"ranked":[],"note":"n","actions":[],"error":""}"#)
+        let kr = try await k.kai("hi")
+        XCTAssertEqual(kr.note, "n"); XCTAssertEqual(kr.error, "")
+    }
+
+    func testExitZeroWithErrorTextIsAReplyNotAThrow() async throws {
+        let say = try fakeAgentic(json: #"{"project":"a","text":"fixed","build":null,"error":"Gemini: busy"}"#)
+        let r = try await say.say("a", "hi")
+        XCTAssertEqual(r.error, "Gemini: busy")
+        let b = try fakeAgentic(json: #"{"answers":{"a":"x"},"error":"Gemini: busy"}"#)
+        let br = try await b.broadcast("hi")
+        XCTAssertEqual(br.error, "Gemini: busy")
+        let k = try fakeAgentic(json: #"{"picked":[],"answers":{},"ranked":[],"note":"n","error":"Gemini: busy"}"#)
+        let kr = try await k.kai("hi")
+        XCTAssertEqual(kr.error, "Gemini: busy")
+    }
+
+    func testNonZeroExitWithErrorJsonStillThrows() async throws {
+        let e = try fakeAgentic(json: #"{"error":"boom"}"#, code: 1)
+        do { _ = try await e.say("a", "hi"); XCTFail("should throw") }
+        catch { XCTAssertEqual(error as? EngineError, .failed("boom")) }
+        do { _ = try await e.broadcast("hi"); XCTFail("should throw") }
+        catch { XCTAssertEqual(error as? EngineError, .failed("boom")) }
+        do { _ = try await e.kai("hi"); XCTFail("should throw") }
+        catch { XCTAssertEqual(error as? EngineError, .failed("boom")) }
+    }
 }
 
 final class ResultBox: @unchecked Sendable { var data: Data? }

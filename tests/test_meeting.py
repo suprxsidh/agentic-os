@@ -112,6 +112,23 @@ def test_say_many_bad_json_retries_once_then_no_answer_line(tmp_path):
     assert len(chain.calls) == 2
 
 
+def test_say_many_provider_failure_is_not_retried(tmp_path):
+    class Down:
+        def __init__(self):
+            self.calls, self.failures = 0, []
+
+        def complete(self, tier, system, messages):
+            self.calls += 1
+            self.failures = [("gemini", "HTTP 503: busy")]
+            raise RuntimeError("down")
+
+    root = _brain(tmp_path, ["a", "b"])
+    chain = Down()
+    out = meeting.say_many(root, ["a", "b"], "hi", chain, T)
+    assert out == {"a": meeting.NO_ANSWER_LINE, "b": meeting.NO_ANSWER_LINE}
+    assert chain.calls == 1
+
+
 def test_say_many_missing_key_retries_only_missing_once(tmp_path):
     root = _brain(tmp_path, ["a", "b"])
 

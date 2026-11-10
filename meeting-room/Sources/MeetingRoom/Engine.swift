@@ -62,10 +62,11 @@ public struct ProcessEngine: Engine {
                 errDone.wait()
                 let errData = errBox.data
                 p.waitUntilExit()
-                if let e = try? JSONDecoder().decode(ErrorReply.self, from: data) {
-                    cont.resume(throwing: EngineError.failed(e.error)); return
-                }
                 if p.terminationStatus != 0 {
+                    // The CLI exits 1 on every real error and prints {"error": ...}.
+                    if let e = try? JSONDecoder().decode(ErrorReply.self, from: data) {
+                        cont.resume(throwing: EngineError.failed(e.error)); return
+                    }
                     let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     cont.resume(throwing: EngineError.failed(msg.isEmpty ? "agentic exited \(p.terminationStatus)" : msg))
                     return

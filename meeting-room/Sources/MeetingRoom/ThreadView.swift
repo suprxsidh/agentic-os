@@ -26,7 +26,7 @@ struct ThreadView: View {
                                 onGreen: { p, w in Task { await vm.green(p, w) } },
                                 isNewestFailure: m.id == vm.newestFailureID,
                                 busy: vm.busy,
-                                onRetry: { t in Task { await vm.retry(t) } })
+                                onRetry: { Task { await vm.retry(m) } })
                                 .id(m.id)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }

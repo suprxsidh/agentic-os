@@ -55,7 +55,9 @@ class ProviderChain:
         for adapter in self._adapters:
             if self._past_deadline(start):
                 log.error("provider chain deadline passed (tier=%s)", tier)
-                raise ProviderError(self._joined(_TOO_LONG))
+                msg = self._joined(_TOO_LONG)
+                self.failures.append(("chain", "took too long"))
+                raise ProviderError(msg)
             name = getattr(getattr(adapter, "_config", None), "name", type(adapter).__name__)
             try:
                 try:
@@ -76,6 +78,8 @@ class ProviderChain:
                 self.failures.append((name, safe_reason(exc)))
                 log.warning("provider failover: %s (tier=%s): %s", name, tier, safe_reason(exc))
         reasons = self._joined(_TOO_LONG if timed_out else "")
+        if timed_out:
+            self.failures.append(("chain", "took too long"))
         log.error("provider chain exhausted (tier=%s): %s", tier, reasons)
         cls = type(last_error) if type(last_error) in _SUBCLASSES and not timed_out else ProviderError
         raise cls(reasons)

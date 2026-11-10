@@ -137,7 +137,7 @@ def _real_answer(line: str) -> bool:
     from . import meeting
 
     return bool(line) and line not in (meeting.FALLBACK_LINE, meeting.NO_ANSWER_LINE) \
-        and "is a work project. I do not discuss it here." not in line
+        and not meeting.is_een_line(line)
 
 
 _MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack",

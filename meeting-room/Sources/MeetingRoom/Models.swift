@@ -149,7 +149,12 @@ public struct ThreadMessage: Identifiable, Equatable, Sendable {
     public let ranked: [String]
     /// Only set for a model-failure `.failure`: the text to send again.
     public let retryText: String?
-    public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = [], retryText: String? = nil) {
+    /// The mode and project the failed message was sent with, so Retry sends it the same way.
+    public let retryMode: InputMode?
+    public let retryProject: String?
+    public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = [], retryText: String? = nil,
+                retryMode: InputMode? = nil, retryProject: String? = nil) {
+        self.retryMode = retryMode; self.retryProject = retryProject
         self.id = id; self.speaker = speaker; self.kind = kind; self.text = text; self.ranked = ranked
         self.retryText = retryText
     }
