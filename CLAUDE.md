@@ -191,3 +191,10 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - The aurora and the build line animate only while the room window is key, visible and Reduce Motion is off (`WindowActivity`). Measured on a release build: 0% CPU inactive, about 12% active, RSS about 130 MB.
 - Demo mode for checks: `KAI_ROOM_DEMO=1` (canned data, never touches the brain), `KAI_ROOM_DEMO_SCRIPT=1` (scripted chat), `KAI_ROOM_DEMO_ACTIVATE=1` (take focus). Launch `.build/debug/KaiMeetingRoom` and capture only its window by CGWindowID.
 - Running `meeting-room/build-app.sh` replaces the installed app. Quit and reopen the room after it.
+
+## Model providers (changed 2026-11-10)
+
+- `PROVIDER_ORDER` in `.env` is now `claude_cli,gemini`. `claude_cli` runs `claude -p` with Suprasidh's Claude login (no API key): no tools, no hooks (`--settings {"disableAllHooks":true}`), no saved session, allowlist env, prompt on stdin, 60 s timeout, $0.10 cap. The Anthropic key in `.env` is invalid and the NVIDIA model is retired; both are skipped.
+- `ProviderChain`: one retry after 1.5 s on `HTTP 429/5xx`, 90 s total deadline, `failures` list of `(provider, safe reason)`. `safe_reason` strips keys, URLs, Bearer tokens. Never log raw provider errors.
+- The CLI `say`/`broadcast`/`kai` JSON carries `error`. The room reads it only on exit 0 (non-zero exit means a CLI error). It shows "Models unavailable. <reason>" with Retry.
+- Known gap: `meeting.candidates` matches whole words, so "world" does not match `worlds-game`.
