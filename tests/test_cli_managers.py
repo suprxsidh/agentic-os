@@ -56,7 +56,7 @@ def test_list_json_shape(room, capsys):
 def test_say_prints_one_json_object(room, capsys):
     _, chain = room
     code, data = _run(capsys, "say", "alpha", "how", "is", "it")
-    assert code == 0 and data == {"project": "alpha", "text": "Fine.", "build": None}
+    assert code == 0 and data == {"project": "alpha", "text": "Fine.", "build": None, "error": ""}
     assert len(chain.calls) == 1
 
 
@@ -213,3 +213,45 @@ def test_ready_and_stopbuild_verbs(room, capsys, monkeypatch):
     monkeypatch.setattr(builds, "stop_job", lambda r, p: f"{p} stopped")
     assert _run(capsys, "ready", "--", "alpha") == (0, {"message": "alpha ready"})
     assert _run(capsys, "stopbuild", "--", "alpha") == (0, {"message": "alpha stopped"})
+
+
+class FailChain:
+    """Records failures like ProviderChain, then raises."""
+    def __init__(self):
+        self.failures = []
+
+    def complete(self, tier, system, messages):
+        self.failures = [("claude_cli", "Not logged in"), ("gemini", "HTTP 503: busy")]
+        raise RuntimeError("all providers failed")
+
+
+_WHY = "Claude login: Not logged in; Gemini: HTTP 503: busy"
+_SECRET = re.compile(r"key=|sk-|AQ\.|\?\w+=")
+
+
+@pytest.mark.parametrize("argv", [["say", "alpha", "hi"], ["broadcast", "ideas?"],
+                                  ["kai", "party tonight"]])
+def test_failed_chain_gives_error_reason(room, capsys, monkeypatch, argv):
+    monkeypatch.setattr(cli, "_build_chain", lambda: FailChain())
+    code, data = _run(capsys, *argv)
+    assert code == 0 and data["error"] == _WHY
+    assert not _SECRET.search(data["error"])
+
+
+@pytest.mark.parametrize("argv", [["say", "alpha", "hi"], ["broadcast", "ideas?"],
+                                  ["kai", "party tonight"]])
+def test_success_gives_empty_error(room, capsys, argv):
+    code, data = _run(capsys, *argv)
+    assert code == 0 and data["error"] == ""
+
+
+def test_een_say_has_empty_error(room, capsys, monkeypatch):
+    root, _ = room
+    (root / "projects" / "eagle-eye-networks.md").write_text("# e\n")
+    monkeypatch.setattr(cli, "_build_chain", lambda: pytest.fail("chain built for EEN"))
+    code, data = _run(capsys, "say", "eagle-eye-networks", "status")
+    assert code == 0 and data["error"] == ""
+
+
+def test_lazy_chain_failures_empty_until_built():
+    assert cli._LazyChain().failures == []

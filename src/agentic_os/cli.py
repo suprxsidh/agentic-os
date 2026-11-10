@@ -115,6 +115,30 @@ class _LazyChain:
             self._chain = _build_chain()
         return self._chain.complete(tier, system, messages)
 
+    @property
+    def failures(self) -> list[tuple[str, str]]:
+        """(provider, reason) for the last call; empty if no chain was ever built."""
+        return list(getattr(self._chain, "failures", []) or [])
+
+
+_PROVIDER_LABELS = {"claude_cli": "Claude login", "gemini": "Gemini",
+                    "openai_compat": "NVIDIA", "anthropic": "Anthropic"}
+
+
+def _failure_text(chain, answered: bool) -> str:
+    """Short reason line when the chain failed and nothing real answered, else ''."""
+    failures = getattr(chain, "failures", None) or []
+    if answered or not failures:
+        return ""
+    return "; ".join(f"{_PROVIDER_LABELS.get(n, n)}: {r}" for n, r in failures)
+
+
+def _real_answer(line: str) -> bool:
+    from . import meeting
+
+    return bool(line) and line not in (meeting.FALLBACK_LINE, meeting.NO_ANSWER_LINE) \
+        and "is a work project. I do not discuss it here." not in line
+
 
 _MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack",
                   "ready", "stopbuild")
@@ -156,8 +180,10 @@ def _meeting_verb(args) -> dict:
     if args.action == "say":
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say -- <project> <text...>")
-        text = meeting.say(root, parts[0], " ".join(parts[1:]), _LazyChain(), today)
-        return {"project": parts[0], "text": text, "build": _build_field(root, parts[0])}
+        chain = _LazyChain()
+        text = meeting.say(root, parts[0], " ".join(parts[1:]), chain, today)
+        return {"project": parts[0], "text": text, "build": _build_field(root, parts[0]),
+                "error": _failure_text(chain, _real_answer(text))}
     if args.action in ("ready", "stopbuild"):
         from . import builds
 
@@ -168,12 +194,19 @@ def _meeting_verb(args) -> dict:
     if args.action == "broadcast":
         if not parts:
             raise ValueError("usage: agentic managers broadcast <text>")
-        return {"answers": meeting.broadcast(root, " ".join(parts), _LazyChain(), today)}
+        chain = _LazyChain()
+        answers = meeting.broadcast(root, " ".join(parts), chain, today)
+        return {"answers": answers,
+                "error": _failure_text(chain, any(_real_answer(a) for a in answers.values()))}
     if args.action == "kai":
         if not parts:
             raise ValueError("usage: agentic managers kai <text>")
-        res = meeting.kai_route(root, " ".join(parts), _LazyChain(), today)
+        chain = _LazyChain()
+        res = meeting.kai_route(root, " ".join(parts), chain, today)
         res.setdefault("actions", [])
+        answered = any(_real_answer(a) for a in res.get("answers", {}).values()) \
+            or bool(res.get("actions"))
+        res["error"] = _failure_text(chain, answered)
         return res
     if args.action == "green":
         if len(parts) != 2:
