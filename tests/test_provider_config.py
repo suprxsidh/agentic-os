@@ -10,8 +10,11 @@ def _clear(monkeypatch):
         "GEMINI_API_KEY", "GEMINI_MODEL_CHEAP", "GEMINI_MODEL_SMART",
         "OPENAI_COMPAT_API_KEY", "OPENAI_COMPAT_BASE_URL",
         "OPENAI_COMPAT_MODEL_CHEAP", "OPENAI_COMPAT_MODEL_SMART",
+        "CLAUDE_CLI_MODEL_CHEAP", "CLAUDE_CLI_MODEL_SMART",
     ]:
         monkeypatch.delenv(key, raising=False)
+    # key-based tests use the key-only order; claude_cli (no key) is covered below
+    monkeypatch.setenv("PROVIDER_ORDER", "anthropic,gemini,openai_compat")
 
 
 def test_no_keys_set_returns_empty_list(monkeypatch):
@@ -64,3 +67,21 @@ def test_openai_compat_defaults_to_nvidia_base_url(monkeypatch):
     monkeypatch.setenv("OPENAI_COMPAT_MODEL_SMART", "some/model")
     configs = provider_chain_config()
     assert configs[0].base_url == "https://integrate.api.nvidia.com/v1"
+
+
+def test_default_order_starts_with_claude_cli_without_any_key(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.delenv("PROVIDER_ORDER")
+    configs = provider_chain_config()
+    assert [c.name for c in configs] == ["claude_cli"]
+    assert configs[0].api_key == ""
+    assert (configs[0].model_cheap, configs[0].model_smart) == ("haiku", "sonnet")
+
+
+def test_claude_cli_model_overrides(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("PROVIDER_ORDER", "claude_cli")
+    monkeypatch.setenv("CLAUDE_CLI_MODEL_CHEAP", "h2")
+    monkeypatch.setenv("CLAUDE_CLI_MODEL_SMART", "s2")
+    configs = provider_chain_config()
+    assert [(c.name, c.model_cheap, c.model_smart) for c in configs] == [("claude_cli", "h2", "s2")]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -28,3 +29,16 @@ class ChatMessage:
 
 class ProviderAdapter(Protocol):
     def complete(self, tier: str, system: str, messages: list[ChatMessage]) -> str: ...
+
+
+_URL_RE = re.compile(r"https?://\S+")
+_KEY_RE = re.compile(r"\bkey=\S+", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"(?:\bsk-|\bAQ\.)\S*")
+
+
+def safe_reason(exc: Exception) -> str:
+    """One line, max 120 chars, with URLs, key=... values and sk-/AQ. tokens removed."""
+    text = _URL_RE.sub("", str(exc))
+    text = _KEY_RE.sub("", text)
+    text = _TOKEN_RE.sub("", text)
+    return " ".join(text.split())[:120]

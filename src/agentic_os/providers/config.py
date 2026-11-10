@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-_DEFAULT_ORDER = "anthropic,gemini,openai_compat"
+_DEFAULT_ORDER = "claude_cli,gemini,openai_compat"
 _DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
@@ -20,6 +20,13 @@ def provider_chain_config() -> list[ProviderConfig]:
     order = [p.strip() for p in os.environ.get("PROVIDER_ORDER", _DEFAULT_ORDER).split(",") if p.strip()]
     available: dict[str, ProviderConfig] = {}
 
+    # login-based: no key needed, only used when named in PROVIDER_ORDER (or the default order)
+    available["claude_cli"] = ProviderConfig(
+        name="claude_cli",
+        api_key="",
+        model_cheap=os.environ.get("CLAUDE_CLI_MODEL_CHEAP", "haiku"),
+        model_smart=os.environ.get("CLAUDE_CLI_MODEL_SMART", "sonnet"),
+    )
     if os.environ.get("ANTHROPIC_API_KEY"):
         available["anthropic"] = ProviderConfig(
             name="anthropic",
