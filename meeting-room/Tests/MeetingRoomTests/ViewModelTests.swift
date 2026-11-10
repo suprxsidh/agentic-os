@@ -7,18 +7,25 @@ final class StubEngine: Engine, @unchecked Sendable {
     var stopDelay: UInt64 = 0
     var kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "")
     var throwing = false
+    /// Non-empty makes say/broadcast/kai reply with this error and the fixed fallback line.
+    var replyError = ""
     var greenDelay: UInt64 = 0
     var onCall: (@Sendable () -> Void)?
     init(_ m: [Manager]) { managers = m }
     func list() async throws -> [Manager] { managers }
     struct Boom: Error, LocalizedError { var errorDescription: String? { "boom" } }
-    func say(_ p: String, _ t: String) async throws -> SayReply { onCall?(); if throwing { throw Boom() }; calls.append("say:\(p):\(t)"); return SayReply(project: p, text: "ok \(p)") }
-    func broadcast(_ t: String) async throws -> [String: String] {
+    func say(_ p: String, _ t: String) async throws -> SayReply { onCall?(); if throwing { throw Boom() }; calls.append("say:\(p):\(t)"); return SayReply(project: p, text: replyError.isEmpty ? "ok \(p)" : "I cannot answer right now.", error: replyError) }
+    func broadcast(_ t: String) async throws -> BroadcastReply {
         onCall?(); if throwing { throw Boom() }
         calls.append("broadcast:\(t)")
-        return Dictionary(uniqueKeysWithValues: managers.prefix(6).map { ($0.project, "hi") })
+        return BroadcastReply(answers: Dictionary(uniqueKeysWithValues: managers.prefix(6).map { ($0.project, replyError.isEmpty ? "hi" : "No answer") }), error: replyError)
     }
-    func kai(_ t: String) async throws -> KaiReply { onCall?(); if throwing { throw Boom() }; calls.append("kai:\(t)"); return kaiReply }
+    func kai(_ t: String) async throws -> KaiReply {
+        onCall?(); if throwing { throw Boom() }; calls.append("kai:\(t)")
+        var r = kaiReply
+        if !replyError.isEmpty { r = KaiReply(picked: [], answers: [:], ranked: [], note: "I could not route that right now.", error: replyError) }
+        return r
+    }
     func green(_ p: String, _ w: String) async throws -> String { if greenDelay > 0 { try await Task.sleep(nanoseconds: greenDelay) }; calls.append("green:\(p):\(w)"); return "done" }
     func ack() async throws { calls.append("ack") }
     func stopBuild(_ p: String) async throws -> String { if stopDelay > 0 { try await Task.sleep(nanoseconds: stopDelay) }; calls.append("stopBuild:\(p)"); return "stopped" }
@@ -305,6 +312,57 @@ final class ViewModelTests: XCTestCase {
         XCTAssertNotEqual(vm.newestGreenLightID, first)
         XCTAssertEqual(vm.thread.filter { $0.kind == .greenLight }.count, 2)
         XCTAssertEqual(vm.newestGreenLightID, vm.thread.last?.id)
+    }
+    // MARK: provider failure reason
+
+    func testFailureReplyAppendsOneFailureWithRetryAndNoFallbackBubble() async {
+        for mode in [InputMode.kai, .everyone, .oneOnOne] {
+            let (vm, e) = make(3); await vm.refresh()
+            e.replyError = "Gemini: HTTP 503: busy"
+            vm.mode = mode; vm.oneOnOneProject = "p1"; vm.input = "hello"
+            await vm.submit()
+            XCTAssertEqual(vm.thread.count, 2, "\(mode)")
+            XCTAssertEqual(vm.thread[0].speaker, .you)
+            XCTAssertEqual(vm.thread[0].text, "hello")
+            XCTAssertEqual(vm.thread[1].kind, .failure)
+            XCTAssertEqual(vm.thread[1].text, "Models unavailable. Gemini: HTTP 503: busy")
+            XCTAssertEqual(vm.thread[1].retryText, "hello")
+            XCTAssertNil(vm.error)
+            XCTAssertEqual(vm.input, "")
+        }
+    }
+
+    func testRetryResubmitsSameTextOnce() async {
+        let (vm, e) = make(3); await vm.refresh()
+        e.replyError = "Gemini: busy"
+        vm.mode = .oneOnOne; vm.oneOnOneProject = "p1"; vm.input = "hello"
+        await vm.submit()
+        e.replyError = ""
+        await vm.retry("hello")
+        XCTAssertEqual(e.calls.filter { $0 == "say:p1:hello" }.count, 2)  // first try plus one retry
+        XCTAssertEqual(vm.thread.last?.text, "ok p1")
+    }
+
+    func testOnlyNewestFailureIsLive() async {
+        let (vm, e) = make(3); await vm.refresh()
+        e.replyError = "x"
+        vm.mode = .oneOnOne; vm.oneOnOneProject = "p1"
+        vm.input = "one"; await vm.submit()
+        vm.input = "two"; await vm.submit()
+        let failures = vm.thread.filter { $0.kind == .failure }
+        XCTAssertEqual(failures.count, 2)
+        XCTAssertEqual(vm.newestFailureID, failures[1].id)
+        XCTAssertNotEqual(vm.newestFailureID, failures[0].id)
+    }
+
+    func testThrownErrorKeepsOldBehaviour() async {
+        let (vm, e) = make(3); await vm.refresh()
+        e.throwing = true
+        vm.mode = .oneOnOne; vm.oneOnOneProject = "p1"; vm.input = "hello"
+        await vm.submit()
+        XCTAssertTrue(vm.thread.isEmpty)
+        XCTAssertEqual(vm.input, "hello")
+        XCTAssertEqual(vm.error, "boom")
     }
 }
 

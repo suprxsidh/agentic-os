@@ -3,7 +3,7 @@ import Foundation
 public protocol Engine: Sendable {
     func list() async throws -> [Manager]
     func say(_ project: String, _ text: String) async throws -> SayReply
-    func broadcast(_ text: String) async throws -> [String: String]
+    func broadcast(_ text: String) async throws -> BroadcastReply
     func kai(_ text: String) async throws -> KaiReply
     func green(_ project: String, _ word: String) async throws -> String
     /// Tell the engine he has seen the asks: it stops repeating notifications.
@@ -81,8 +81,8 @@ public struct ProcessEngine: Engine {
     public func say(_ project: String, _ text: String) async throws -> SayReply {
         try Self.decode(SayReply.self, from: await run(Self.sayArgs(project, text)))
     }
-    public func broadcast(_ text: String) async throws -> [String: String] {
-        try Self.decode(BroadcastReply.self, from: await run(Self.broadcastArgs(text))).answers
+    public func broadcast(_ text: String) async throws -> BroadcastReply {
+        try Self.decode(BroadcastReply.self, from: await run(Self.broadcastArgs(text)))
     }
     public func kai(_ text: String) async throws -> KaiReply {
         try Self.decode(KaiReply.self, from: await run(Self.kaiArgs(text)))

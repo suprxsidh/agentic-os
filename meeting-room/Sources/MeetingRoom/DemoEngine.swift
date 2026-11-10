@@ -31,8 +31,8 @@ public struct DemoEngine: Engine {
         SayReply(project: project, text: project == "nebula" ? Self.longText : "Short answer from \(project): all good.")
     }
 
-    public func broadcast(_ text: String) async throws -> [String: String] {
-        Dictionary(uniqueKeysWithValues: try await list().map { ($0.project, "\($0.project) is on track.") })
+    public func broadcast(_ text: String) async throws -> BroadcastReply {
+        BroadcastReply(answers: Dictionary(uniqueKeysWithValues: try await list().map { ($0.project, "\($0.project) is on track.") }))
     }
 
     public func kai(_ text: String) async throws -> KaiReply {

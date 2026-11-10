@@ -37,9 +37,9 @@ public final class RoomViewModel: ObservableObject {
     private var nextMessageID = 1
 
     @discardableResult
-    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = []) -> Int {
+    private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = [], retryText: String? = nil) -> Int {
         let id = nextMessageID
-        thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked))
+        thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked, retryText: retryText))
         nextMessageID += 1
         if thread.count > Self.threadCap { thread.removeFirst(thread.count - Self.threadCap) }
         return id
@@ -47,6 +47,13 @@ public final class RoomViewModel: ObservableObject {
 
     /// The id of the newest green-light card, the only one whose buttons work.
     public var newestGreenLightID: Int? { thread.last(where: { $0.kind == .greenLight })?.id }
+
+    /// The id of the newest model-failure message, the only one whose Retry works.
+    public var newestFailureID: Int? { Self.newestFailureID(in: thread) }
+
+    static func newestFailureID(in thread: [ThreadMessage]) -> Int? {
+        thread.last(where: { $0.kind == .failure && $0.retryText != nil })?.id
+    }
 
     public init(engine: Engine) { self.engine = engine }
 
@@ -121,13 +128,16 @@ public final class RoomViewModel: ObservableObject {
         do {
             switch mode {
             case .everyone:
-                let answers = try await engine.broadcast(text)
+                let reply = try await engine.broadcast(text)
+                if !reply.error.isEmpty { modelsFailed(reply.error, text); break }
+                let answers = reply.answers
                 kaiNote = ""; kaiActions = []; ranked = []
                 seat(answers.keys.sorted())
                 for (k, v) in answers { bubbles[k] = v.isEmpty ? "…" : v }
                 for k in answers.keys.sorted() { let v = answers[k] ?? ""; append(.manager(k), .say, v.isEmpty ? "…" : v) }
             case .kai:
                 let r = try await engine.kai(text)
+                if !r.error.isEmpty { modelsFailed(r.error, text); break }
                 kaiNote = r.note
                 kaiActions = r.actions
                 ranked = r.ranked
@@ -144,6 +154,7 @@ public final class RoomViewModel: ObservableObject {
             case .oneOnOne:
                 let p = oneOnOneProject!
                 let r = try await engine.say(p, text)
+                if !r.error.isEmpty { modelsFailed(r.error, text); break }
                 kaiActions = []
                 seat([p])
                 bubbles[p] = r.text.isEmpty ? "…" : r.text
@@ -155,6 +166,20 @@ public final class RoomViewModel: ObservableObject {
             input = text
             self.error = error.localizedDescription
         }
+    }
+
+    /// Every model failed. His message stays; one red line says why and offers a retry.
+    /// The engine's fixed fallback lines are not shown as Kai or manager bubbles.
+    private func modelsFailed(_ reason: String, _ sent: String) {
+        kaiNote = ""; kaiActions = []; ranked = []
+        append(.system, .failure, "Models unavailable. \(reason)", retryText: sent)
+    }
+
+    /// Put the text back in the box and send it again.
+    public func retry(_ text: String) async {
+        guard !busy else { return }
+        input = text
+        await submit()
     }
 
     public func green(_ project: String, _ word: String) async {

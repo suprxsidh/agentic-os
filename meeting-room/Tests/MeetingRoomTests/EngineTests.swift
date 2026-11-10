@@ -54,6 +54,22 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(try ProcessEngine.decode(KaiReply.self, from: j2).actions, [])
     }
 
+    func testErrorFieldDecodesWithAndWithout() throws {
+        let kai = #"{"picked":[],"answers":{},"ranked":[],"note":"n","error":"Gemini: busy"}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(KaiReply.self, from: kai).error, "Gemini: busy")
+        let kai0 = #"{"picked":[],"answers":{},"ranked":[],"note":"n"}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(KaiReply.self, from: kai0).error, "")
+        let say = #"{"project":"a","text":"t","build":null,"error":"NVIDIA: HTTP 500"}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(SayReply.self, from: say).error, "NVIDIA: HTTP 500")
+        let say0 = #"{"project":"a","text":"t","build":null}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(SayReply.self, from: say0).error, "")
+        let b = #"{"answers":{"a":"x"},"error":"Gemini: busy"}"#.data(using: .utf8)!
+        let br = try ProcessEngine.decode(BroadcastReply.self, from: b)
+        XCTAssertEqual(br.answers, ["a": "x"]); XCTAssertEqual(br.error, "Gemini: busy")
+        let b0 = #"{"answers":{"a":"x"}}"#.data(using: .utf8)!
+        XCTAssertEqual(try ProcessEngine.decode(BroadcastReply.self, from: b0).error, "")
+    }
+
     func testMissingBinaryThrows() async {
         let e = ProcessEngine(binary: nil)
         do { _ = try await e.list(); XCTFail("should throw") }

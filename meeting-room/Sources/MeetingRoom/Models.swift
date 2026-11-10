@@ -66,9 +66,31 @@ extension Manager {
 }
 
 struct ManagerList: Decodable { let managers: [Manager] }
-public struct SayReply: Decodable, Equatable, Sendable { public let project: String; public let text: String
-    public init(project: String, text: String) { self.project = project; self.text = text } }
-struct BroadcastReply: Decodable { let answers: [String: String] }
+public struct SayReply: Decodable, Equatable, Sendable {
+    public let project: String
+    public let text: String
+    /// Why the models failed ("Gemini: HTTP 503: busy"), or "" when one answered.
+    public let error: String
+    public init(project: String, text: String, error: String = "") { self.project = project; self.text = text; self.error = error }
+    private enum CodingKeys: String, CodingKey { case project, text, error }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        project = try c.decode(String.self, forKey: .project)
+        text = try c.decode(String.self, forKey: .text)
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+}
+public struct BroadcastReply: Decodable, Equatable, Sendable {
+    public let answers: [String: String]
+    public let error: String
+    public init(answers: [String: String], error: String = "") { self.answers = answers; self.error = error }
+    private enum CodingKeys: String, CodingKey { case answers, error }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        answers = try c.decode([String: String].self, forKey: .answers)
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+}
 public struct KaiAction: Decodable, Equatable, Sendable {
     public let project: String
     public let word: String
@@ -84,10 +106,14 @@ public struct KaiReply: Decodable, Equatable, Sendable {
     public let ranked: [String]
     public let note: String
     public let actions: [KaiAction]
-    public init(picked: [String], answers: [String: String], ranked: [String], note: String, actions: [KaiAction] = []) {
-        self.picked = picked; self.answers = answers; self.ranked = ranked; self.note = note; self.actions = actions
+    /// Why the models failed, or "" when one answered.
+    public let error: String
+    public init(picked: [String], answers: [String: String], ranked: [String], note: String,
+                actions: [KaiAction] = [], error: String = "") {
+        self.picked = picked; self.answers = answers; self.ranked = ranked; self.note = note
+        self.actions = actions; self.error = error
     }
-    private enum CodingKeys: String, CodingKey { case picked, answers, ranked, note, actions }
+    private enum CodingKeys: String, CodingKey { case picked, answers, ranked, note, actions, error }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         picked = try c.decode([String].self, forKey: .picked)
@@ -95,6 +121,7 @@ public struct KaiReply: Decodable, Equatable, Sendable {
         ranked = try c.decode([String].self, forKey: .ranked)
         note = try c.decode(String.self, forKey: .note)
         actions = try c.decodeIfPresent([KaiAction].self, forKey: .actions) ?? []
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
     }
 }
 struct MessageReply: Decodable { let message: String }
@@ -120,7 +147,10 @@ public struct ThreadMessage: Identifiable, Equatable, Sendable {
     public let text: String
     /// Only set for `.greenLight`.
     public let ranked: [String]
-    public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = []) {
+    /// Only set for a model-failure `.failure`: the text to send again.
+    public let retryText: String?
+    public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = [], retryText: String? = nil) {
         self.id = id; self.speaker = speaker; self.kind = kind; self.text = text; self.ranked = ranked
+        self.retryText = retryText
     }
 }

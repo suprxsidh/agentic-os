@@ -34,7 +34,7 @@ final class SlowListEngine: Engine, @unchecked Sendable {
         return try await inner.list()
     }
     func say(_ p: String, _ t: String) async throws -> SayReply { try await inner.say(p, t) }
-    func broadcast(_ t: String) async throws -> [String: String] { try await inner.broadcast(t) }
+    func broadcast(_ t: String) async throws -> BroadcastReply { try await inner.broadcast(t) }
     func kai(_ t: String) async throws -> KaiReply { try await inner.kai(t) }
     func green(_ p: String, _ w: String) async throws -> String { try await inner.green(p, w) }
     func ack() async throws { try await inner.ack() }
