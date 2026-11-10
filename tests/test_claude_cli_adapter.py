@@ -33,7 +33,10 @@ def test_good_run_returns_result_and_argv():
     r = _Runner()
     assert _run(r) == "hello"
     a = r.argv
-    assert a[:3] == ["claude", "-p", "hi there"]
+    assert a[:2] == ["claude", "-p"]
+    assert "hi there" not in a
+    assert r.kwargs["input"] == "hi there"
+    assert a[a.index("--settings") + 1] == '{"disableAllHooks":true}'
     for flag in ("--setting-sources", "--disable-slash-commands", "--strict-mcp-config",
                  "--no-session-persistence"):
         assert flag in a
@@ -59,7 +62,7 @@ def test_run_options_and_env(monkeypatch, tmp_path):
     _run(r)
     kw = r.kwargs
     assert kw["timeout"] == 60
-    assert kw["stdin"] == subprocess.DEVNULL
+    assert "stdin" not in kw
     assert kw["cwd"]
     env = kw["env"]
     for bad in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_BASE_URL"):
@@ -79,7 +82,7 @@ def test_cwd_is_fresh_temp_dir_each_call():
 def test_multi_message_joined_as_role_lines():
     r = _Runner()
     _run(r, messages=[ChatMessage("user", "a"), ChatMessage("assistant", "b"), ChatMessage("user", "c")])
-    assert r.argv[2] == "user: a\nassistant: b\nuser: c"
+    assert r.kwargs["input"] == "user: a\nassistant: b\nuser: c"
 
 
 def test_is_error_raises_with_clipped_result():
@@ -108,3 +111,16 @@ def test_timeout_raises():
 def test_missing_binary_raises():
     with pytest.raises(ProviderError, match="not found"):
         _run(_Runner(exc=FileNotFoundError()))
+
+
+def test_dash_leading_message_is_not_in_argv():
+    r = _Runner()
+    _run(r, messages=[ChatMessage("user", "--help me")])
+    assert "--help me" not in r.argv
+    assert r.kwargs["input"] == "--help me"
+
+
+@pytest.mark.parametrize("result", ["", "   "])
+def test_empty_result_raises(result):
+    with pytest.raises(ProviderError, match="no text"):
+        _run(_Runner(stdout=json.dumps({"is_error": False, "result": result})))

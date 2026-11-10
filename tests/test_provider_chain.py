@@ -53,17 +53,15 @@ def test_builds_real_adapters_from_config():
 
 
 def test_failures_recorded_and_reset():
-    from agentic_os.providers.chain import safe_reason  # noqa: F401
-
     a = _StubAdapter(ProviderAuthError("bad key a"))
     b = _StubAdapter("ok")
     chain = ProviderChain.from_adapters([a, b], sleep=lambda s: None)
     chain.complete("smart", "s", [ChatMessage("user", "hi")])
     assert chain.failures == [("_StubAdapter", "bad key a")]
-    chain.from_adapters  # noqa: B018
-    chain._adapters = [b]
-    chain.complete("smart", "s", [ChatMessage("user", "hi")])
-    assert chain.failures == []
+    ok_chain = ProviderChain.from_adapters([b], sleep=lambda s: None)
+    ok_chain.failures = [("old", "stale")]
+    ok_chain.complete("smart", "s", [ChatMessage("user", "hi")])
+    assert ok_chain.failures == []
 
 
 class _FlakyAdapter:
@@ -125,3 +123,68 @@ def test_safe_reason_strips_secrets_and_clips():
 def test_chain_builds_claude_cli_from_config():
     chain = ProviderChain([ProviderConfig(name="claude_cli", api_key="", model_cheap="haiku", model_smart="sonnet")])
     assert type(chain._adapters[0]).__name__ == "ClaudeCliAdapter"
+
+
+_SECRETS = ("abc", "https://", "sk-ant-1234")
+
+
+def test_logs_and_raised_error_leak_no_secrets(caplog):
+    import logging
+
+    err = ProviderError("HTTP 401 key=abc https://x/y?key=abc sk-ant-1234")
+    chain = ProviderChain.from_adapters([_StubAdapter(err), _StubAdapter(err)], sleep=lambda s: None)
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ProviderError) as e:
+            chain.complete("smart", "s", [ChatMessage("user", "hi")])
+    text = str(e.value) + "\n".join(r.getMessage() for r in caplog.records)
+    for secret in _SECRETS:
+        assert secret not in text
+    assert "HTTP 401" in str(e.value)
+
+
+def test_raised_error_keeps_auth_subclass_with_safe_text():
+    err = ProviderAuthError("401 key=abc")
+    chain = ProviderChain.from_adapters([_StubAdapter(err)], sleep=lambda s: None)
+    with pytest.raises(ProviderAuthError) as e:
+        chain.complete("smart", "s", [ChatMessage("user", "hi")])
+    assert "abc" not in str(e.value)
+
+
+def test_deadline_stops_before_next_provider():
+    clock = iter([0.0, 0.0, 100.0, 100.0, 100.0])
+    a = _StubAdapter(ProviderError("first failed"))
+    b = _StubAdapter("never")
+    chain = ProviderChain.from_adapters([a, b], sleep=lambda s: None, deadline_s=90,
+                                        monotonic=lambda: next(clock))
+    with pytest.raises(ProviderError, match="took too long") as e:
+        chain.complete("smart", "s", [ChatMessage("user", "hi")])
+    assert b.calls == 0
+    assert "first failed" in str(e.value)
+    assert chain.failures == [("_StubAdapter", "first failed")]
+
+
+def test_deadline_stops_before_retry():
+    clock = iter([0.0, 0.0, 100.0, 100.0, 100.0])
+    a = _FlakyAdapter(ProviderError("HTTP 503: down"))
+    chain = ProviderChain.from_adapters([a], sleep=lambda s: None, deadline_s=90,
+                                        monotonic=lambda: next(clock))
+    with pytest.raises(ProviderError, match="took too long"):
+        chain.complete("smart", "s", [ChatMessage("user", "hi")])
+    assert a.calls == 1
+
+
+@pytest.mark.parametrize("raw,leak", [
+    ("api_key=sk123abc fail", "sk123abc"),
+    ("apikey=zzz999 fail", "zzz999"),
+    ("x-goog-api-key: hdr777 fail", "hdr777"),
+    ('{"key":"quoted888"} fail', "quoted888"),
+    ('{"api_key": "two words secret"} fail', "secret"),
+    ("Authorization: Bearer tok555 fail", "tok555"),
+    ("KEY=Upper444 fail", "Upper444"),
+])
+def test_safe_reason_redacts_more_secret_shapes(raw, leak):
+    from agentic_os.providers import safe_reason
+
+    out = safe_reason(ProviderError(raw))
+    assert leak not in out
+    assert "fail" in out

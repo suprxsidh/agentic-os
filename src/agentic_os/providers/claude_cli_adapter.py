@@ -37,10 +37,11 @@ class ClaudeCliAdapter:
         else:
             text = "\n".join(f"{m.role}: {m.content}" for m in messages)
         argv = [
-            "claude", "-p", text,
+            "claude", "-p",
             # --bare would skip hooks, but it also stops reading the login ("Not logged in"),
             # so isolate user settings/hooks/plugins/skills/MCP with these instead.
             "--setting-sources", "", "--disable-slash-commands", "--strict-mcp-config",
+            "--settings", '{"disableAllHooks":true}',
             "--no-session-persistence",
             "--output-format", "json",
             "--model", model,
@@ -51,7 +52,7 @@ class ClaudeCliAdapter:
         with tempfile.TemporaryDirectory(prefix="kai-claude-") as cwd:
             try:
                 proc = self._runner(
-                    argv, cwd=cwd, timeout=_TIMEOUT_S, stdin=subprocess.DEVNULL,
+                    argv, input=text, cwd=cwd, timeout=_TIMEOUT_S,
                     env=_env(), capture_output=True, text=True,
                 )
             except subprocess.TimeoutExpired as exc:
@@ -73,4 +74,6 @@ class ClaudeCliAdapter:
         result = str(data.get("result", ""))
         if data.get("is_error") or proc.returncode != 0:
             raise ProviderError(safe_reason(ProviderError(result or f"claude exited {proc.returncode}")))
+        if not result.strip():
+            raise ProviderError("claude returned no text")
         return result
