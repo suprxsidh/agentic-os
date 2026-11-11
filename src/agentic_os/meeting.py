@@ -10,7 +10,7 @@ import re
 import subprocess
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import managers
@@ -702,6 +702,217 @@ def _about_answer(brain_root: Path, project: str, text: str, hist: str, chain,
     return reply or NO_ANSWER_LINE
 
 
+# ---- walk-through: Kai asks the state of each project, one at a time ---------------
+
+WALK_TRIGGER = re.compile(
+    r"\b(go|walk|run)\s+(me\s+)?through\s+(all\s+)?(of\s+)?(my|the)\s+projects?\b"
+    r"|\bask\s+me\s+(about\s+)?the\s+state\s+of\s+(each|every|all)\b"
+    r"|\b(each|every)\s+(one\s+of\s+)?(my\s+)?projects?\b.*\b(state|status)\b", re.I)
+_WALK_RESTART = re.compile(r"\b(start over|restart|from the top|fresh|again)\b", re.I)
+WALK_MAX_AGE_H = 12
+WALK_WORDS = {"active": "active", "stale": "stale", "blocked": "blocked", "done": "done",
+              "closed": "closed", "close": "closed", "kill": "closed", "park": "stale"}
+WALK_CHOICES = ["Active", "Stale", "Blocked", "Done", "Skip"]
+_WALK_LEADS = ("Next up.", "Okay, you.", "Dust check.", "Alright, next one.", "Your turn, boss.",
+               "Do not look away.")
+_WALK_ASK = "Still active, stale, blocked, done, or park/kill?"
+_SKIP = re.compile(r"^(skip|pass|next)$", re.I)
+_STOP = re.compile(r"^(stop|enough|quit|end|cancel)$", re.I)
+_LATER = re.compile(r"^(later|pause|not now)$", re.I)
+_YES = re.compile(r"^(yes|yeah|yep|y|sure|ok|okay|do it)$", re.I)
+_NO = re.compile(r"^(no|nope|n|nah)$", re.I)
+
+
+def _walk_path(brain_root: Path) -> Path:
+    env = os.environ.get("KAI_ROOM_LOG_DIR")
+    return (Path(env) if env else brain_root / "kai") / "walk-state.json"
+
+
+def walk_load(brain_root: Path) -> dict | None:
+    """The open walk, or None. A finished walk or one idle over 12 hours is not open."""
+    try:
+        st = json.loads(_walk_path(brain_root).read_text(encoding="utf-8"))
+        if st.get("finished") or datetime.fromisoformat(st["t"]) < _now() - \
+                timedelta(hours=WALK_MAX_AGE_H):
+            return None
+        return st if isinstance(st.get("queue"), list) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _walk_save(brain_root: Path, st: dict) -> None:
+    st["t"] = _now().isoformat(timespec="seconds")
+    try:
+        f = _walk_path(brain_root)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def walk_queue(brain_root: Path, today: date, band: str, skip: set[str]) -> list[list[str]]:
+    """[[project, last-touch ISO date], ...] for projects in `band`, oldest touch first.
+    Work projects, closed projects and projects with no brain note are left out. No model."""
+    rows = []
+    for m in managers.list_managers(brain_root, today):
+        if m.band != band or m.project in skip or is_een(brain_root, m.project):
+            continue
+        if not (brain_root / "projects" / f"{m.project}.md").is_file():
+            continue
+        d = managers.last_touch(brain_root, m.project)
+        rows.append((d or date.min, m.project))
+    rows.sort()
+    return [[p, d.isoformat() if d != date.min else ""] for d, p in rows]
+
+
+def _first_sentence(text: str) -> str:
+    t = _one_line(text)
+    m = re.match(r"(.+?[.!?])(\s|$)", t)
+    return (m.group(1) if m else t)[:200]
+
+
+def _walk_reply(note: str, project: str = "", choices: list[str] | None = None,
+                actions: list | None = None) -> dict:
+    return {"picked": [project] if project else [], "answers": {}, "ranked": [],
+            "note": note, "actions": actions or [], "choices": choices or []}
+
+
+def _walk_step(brain_root: Path, st: dict, lead: str = "") -> dict:
+    q, i = st["queue"], st["pos"]
+    p, d = q[i]
+    when = ""
+    if d:
+        dd = date.fromisoformat(d)
+        when = f" last touched {dd.strftime('%b')} {dd.day}."
+    line = _first_sentence(managers.about(brain_root, p))
+    head = lead or _WALK_LEADS[i % len(_WALK_LEADS)]
+    text = f"{head} {p}:{when or ''} " + (f"{line} " if line else "") + \
+        f"({i + 1} of {len(q)}) {_WALK_ASK}"
+    return _walk_reply(re.sub(r"\s+", " ", text).strip(), p, WALK_CHOICES)
+
+
+def _walk_stale_done(brain_root: Path, st: dict) -> dict:
+    st["phase"] = "ask_active"
+    _walk_save(brain_root, st)
+    return _walk_reply(f"That was all the stale ones. You marked {st['marked']}. "
+                       "Do the active ones too? yes/no", "", ["Yes", "No"])
+
+
+def _walk_advance(brain_root: Path, st: dict, today: date, prefix: str = "") -> dict:
+    st["pos"] += 1
+    if st["pos"] >= len(st["queue"]):
+        if st["phase"] == "stale":
+            r = _walk_stale_done(brain_root, st)
+        else:
+            st["finished"] = True
+            _walk_save(brain_root, st)
+            r = _walk_reply(f"That is every project. You marked {st['marked']}. Done.")
+        r["note"] = (prefix + " " + r["note"]).strip()
+        return r
+    _walk_save(brain_root, st)
+    r = _walk_step(brain_root, st)
+    r["note"] = (prefix + " " + r["note"]).strip()
+    return r
+
+
+def walk_start(brain_root: Path, today: date, fresh: bool) -> dict:
+    old = walk_load(brain_root)
+    if old and not fresh and old.get("phase") != "ask_active" and old["pos"] < len(old["queue"]):
+        return _walk_step(brain_root, old, "Picking up where we stopped.")
+    if old and not fresh and old.get("phase") == "ask_active":
+        return _walk_reply("Stale ones are done. Do the active ones too? yes/no", "", ["Yes", "No"])
+    q = walk_queue(brain_root, today, "stale", set())
+    st = {"phase": "stale", "queue": q, "pos": 0, "marked": 0, "skipped": 0, "seen": [],
+          "finished": False}
+    if not q:
+        st["phase"] = "ask_active"
+        _walk_save(brain_root, st)
+        return _walk_reply("Nothing is stale. Do the active ones? yes/no", "", ["Yes", "No"])
+    _walk_save(brain_root, st)
+    return _walk_step(brain_root, st, f"{len(q)} stale projects, oldest first. One at a time.")
+
+
+def _walk_word(text: str) -> str:
+    t = re.sub(r"[^a-z/ ]", " ", text.lower())
+    words = t.replace("/", " ").split()
+    if not words or len(words) > 6 or "?" in text:
+        return ""
+    for w in words:
+        if w in WALK_WORDS:
+            return WALK_WORDS[w]
+    return ""
+
+
+def walk_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
+    """None when the text is not for the walk. Else a kai_route-shaped dict plus
+    "choices" (quick-reply words). The queue and the state words are code; only a
+    "what is this one?" question calls the model (the about text)."""
+    t = _one_line(text).strip()
+    if WALK_TRIGGER.search(t):
+        return walk_start(brain_root, today, bool(_WALK_RESTART.search(t)))
+    st = walk_load(brain_root)
+    if not st:
+        return None
+    bare = re.sub(r"[^\w\s/]", "", t).strip()
+    if st["phase"] == "ask_active":
+        if _YES.match(bare):
+            seen = set(st["seen"]) | {p for p, _ in st["queue"]}
+            q = walk_queue(brain_root, today, "active", seen)
+            if not q:
+                st["finished"] = True
+                _walk_save(brain_root, st)
+                return _walk_reply(f"No active ones left. You marked {st['marked']}. Done.")
+            st.update(phase="active", queue=q, pos=0)
+            st["seen"] = sorted(seen)
+            _walk_save(brain_root, st)
+            return _walk_step(brain_root, st, f"{len(q)} active projects.")
+        if _NO.match(bare) or _STOP.match(bare):
+            st["finished"] = True
+            _walk_save(brain_root, st)
+            return _walk_reply(f"Okay, stopping. You marked {st['marked']}.")
+        return None
+    p = st["queue"][st["pos"]][0]
+    if _STOP.match(bare):
+        st["finished"] = True
+        _walk_save(brain_root, st)
+        n = st["marked"]
+        return _walk_reply(f"Stopped. You marked {n} project{'' if n == 1 else 's'}.")
+    if _LATER.match(bare):
+        _walk_save(brain_root, st)
+        n = st["marked"]
+        return _walk_reply(f"Later, then. You marked {n} so far. Say \"go through my projects\" "
+                           "and I pick up here.")
+    if _SKIP.match(bare):
+        st["skipped"] += 1
+        return _walk_advance(brain_root, st, today, f"Skipped {p}.")
+    if bare.lower().rstrip("s") in ("yes", "no"):
+        return _walk_reply(_WALK_ASK, p, WALK_CHOICES)
+    word = _walk_word(t)
+    if word:
+        from . import kai_actions
+
+        res = kai_actions.run_actions(brain_root, [(p, word)], today)
+        if not res[0]["ok"]:
+            return _walk_reply(f"{res[0]['message']} Say skip, or pick another state.", p,
+                               WALK_CHOICES, res)
+        st["marked"] += 1
+        st["seen"] = sorted(set(st["seen"]) | {p})
+        label = "closed" if word == "closed" else word
+        return {**_walk_advance(brain_root, st, today, f"Marked {p} {label}."), "actions": res}
+    if "?" in t or _PRONOUN.search(t) or classify(t) == "about":
+        if "?" in t or classify(t) == "about":
+            seated = seat(brain_root, today, [], [p], include_asking=False)
+            if not seated:
+                return _walk_reply(NO_FIT_NOTE, p, WALK_CHOICES)
+            ans = _about_answer(brain_root, p, t, "", chain, today)
+            return _walk_reply(f"{ans} {_WALK_ASK}", p, WALK_CHOICES)
+    if len(t.split()) <= 2:
+        return _walk_reply(f"Pick one: {_WALK_ASK}", p, WALK_CHOICES)
+    return None
+
+
 @_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the projects, picks those that fit, collects their answers.
@@ -710,6 +921,9 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     "about" asks answer from the about text; "status" asks use the digest."""
     from . import kai_actions
 
+    walked = walk_route(brain_root, text, chain, today)
+    if walked is not None:
+        return walked
     acted = kai_actions.kai_act(brain_root, text, chain, today)  # gates on looks_like_action
     if acted is not None:
         return acted

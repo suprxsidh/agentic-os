@@ -72,6 +72,21 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(vm.bubbles["p7"], "b")
     }
 
+    func testQuickReplySendsSameTextAsTyping() async {
+        let (vm, e) = make(); await vm.refresh()
+        e.kaiReply = KaiReply(picked: [], answers: [:], ranked: [], note: "old: still active?",
+                              choices: ["Active", "Stale", "Skip"])
+        vm.mode = .kai; vm.input = "go through my projects"
+        await vm.submit()
+        XCTAssertEqual(vm.thread.last?.choices, ["Active", "Stale", "Skip"])
+        XCTAssertNotNil(vm.newestChoicesID)
+        vm.mode = .everyone; vm.input = "draft"
+        await vm.quickReply("Stale")
+        XCTAssertEqual(e.calls.last, "kai:Stale")
+        XCTAssertEqual(vm.input, "draft")
+        XCTAssertEqual(vm.mode, .everyone)
+    }
+
     func testKaiActionsSetThenClearedByEveryone() async {
         let (vm, e) = make(); await vm.refresh()
         let a = KaiAction(project: "p1", word: "closed", ok: true, message: "")

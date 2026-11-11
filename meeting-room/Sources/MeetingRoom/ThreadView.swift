@@ -29,6 +29,7 @@ struct ThreadView: View {
                                 onRetry: { Task { await vm.retry(m) } })
                                 .id(m.id)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            if !m.choices.isEmpty { choiceRow(m) }
                         }
                         if vm.busy {
                             Text("…").font(.system(size: 22, weight: .bold)).foregroundStyle(Palette.secondary)
@@ -52,6 +53,20 @@ struct ThreadView: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .glass(radius: 14, tint: 0.28)
+    }
+
+    /// Quick replies under a walk-through question. Only the newest row is live.
+    private func choiceRow(_ m: ThreadMessage) -> some View {
+        let live = m.id == vm.newestChoicesID && !vm.busy
+        return HStack(spacing: 8) {
+            ForEach(m.choices, id: \.self) { word in
+                Button(word) { Task { await vm.quickReply(word) } }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(!live)
+            }
+        }
+        .padding(.leading, 42)
+        .opacity(live ? 1 : 0.4)
     }
 
     private func avatar(for m: ThreadMessage) -> String {

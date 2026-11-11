@@ -106,14 +106,16 @@ public struct KaiReply: Decodable, Equatable, Sendable {
     public let ranked: [String]
     public let note: String
     public let actions: [KaiAction]
+    /// Quick-reply words for a walk-through question, or [] (e.g. "Active", "Stale", "Skip").
+    public let choices: [String]
     /// Why the models failed, or "" when one answered.
     public let error: String
     public init(picked: [String], answers: [String: String], ranked: [String], note: String,
-                actions: [KaiAction] = [], error: String = "") {
+                actions: [KaiAction] = [], error: String = "", choices: [String] = []) {
         self.picked = picked; self.answers = answers; self.ranked = ranked; self.note = note
-        self.actions = actions; self.error = error
+        self.actions = actions; self.error = error; self.choices = choices
     }
-    private enum CodingKeys: String, CodingKey { case picked, answers, ranked, note, actions, error }
+    private enum CodingKeys: String, CodingKey { case picked, answers, ranked, note, actions, error, choices }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         picked = try c.decode([String].self, forKey: .picked)
@@ -121,6 +123,7 @@ public struct KaiReply: Decodable, Equatable, Sendable {
         ranked = try c.decode([String].self, forKey: .ranked)
         note = try c.decode(String.self, forKey: .note)
         actions = try c.decodeIfPresent([KaiAction].self, forKey: .actions) ?? []
+        choices = try c.decodeIfPresent([String].self, forKey: .choices) ?? []
         error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
     }
 }
@@ -152,8 +155,11 @@ public struct ThreadMessage: Identifiable, Equatable, Sendable {
     /// The mode and project the failed message was sent with, so Retry sends it the same way.
     public let retryMode: InputMode?
     public let retryProject: String?
+    /// Quick-reply buttons under a walk-through question. Empty for every other message.
+    public let choices: [String]
     public init(id: Int, speaker: Speaker, kind: Kind, text: String, ranked: [String] = [], retryText: String? = nil,
-                retryMode: InputMode? = nil, retryProject: String? = nil) {
+                retryMode: InputMode? = nil, retryProject: String? = nil, choices: [String] = []) {
+        self.choices = choices
         self.retryMode = retryMode; self.retryProject = retryProject
         self.id = id; self.speaker = speaker; self.kind = kind; self.text = text; self.ranked = ranked
         self.retryText = retryText

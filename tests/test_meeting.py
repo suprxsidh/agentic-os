@@ -821,3 +821,132 @@ def test_other_one_after_about_ask_stays_about(tmp_path, logdir):
     chain = Chain()
     r = meeting.kai_route(root, "and the other one?", chain, T)
     assert r["picked"] == ["alpha"] and "ALPHAABOUT" in chain.calls[0][2][0].content
+
+
+# ---- walk-through ------------------------------------------------------------
+
+def _walk_brain(tmp_path):
+    import os
+    import time
+
+    root = _brain(tmp_path, ["old", "mid", "new", "act1", "eagle-eye-networks"])
+    for n, band, days in [("old", "stale", 300), ("mid", "stale", 100), ("new", "stale", 40),
+                          ("act1", "active", 5), ("eagle-eye-networks", "stale", 500)]:
+        m = managers.load_manager(root, n, T)
+        m.band = band
+        managers.save_manager(root, m)
+        ts = time.time() - days * 86400
+        os.utime(root / "projects" / f"{n}.md", (ts, ts))
+    (root / "kai" / "about").mkdir(parents=True, exist_ok=True)
+    (root / "kai" / "about" / "old.md").write_text("Old is a deck maker. It does slides.\n")
+    return root
+
+
+GO = "go through all my projects and ask me the state of each"
+
+
+def test_walk_queue_order_and_work_excluded(tmp_path):
+    root = _walk_brain(tmp_path)
+    q = meeting.walk_queue(root, T, "stale", set())
+    assert [p for p, _ in q] == ["old", "mid", "new"]  # oldest first, work project out
+    assert "eagle-eye-networks" not in [p for p, _ in meeting.walk_queue(root, T, "stale", set())]
+
+
+def test_walk_first_step_names_one_project_with_date_about_and_buttons(tmp_path):
+    root = _walk_brain(tmp_path)
+    chain = Chain()
+    r = meeting.kai_route(root, GO, chain, T)
+    assert r["choices"] == ["Active", "Stale", "Blocked", "Done", "Skip"]
+    assert "old:" in r["note"] and "last touched" in r["note"] and "Old is a deck maker." in r["note"]
+    assert "It does slides" not in r["note"] and "mid" not in r["note"].replace("mid-", "")
+    assert r["note"].count("?") == 1 and "(1 of 3)" in r["note"]
+    assert chain.calls == []  # no model
+
+
+def test_walk_reply_updates_state_and_moves_on(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    r = meeting.kai_route(root, "blocked", Chain(), T)
+    assert managers.load_manager(root, "old", T).band == "blocked"
+    assert "Marked old blocked" in r["note"] and "mid:" in r["note"]
+    assert r["actions"][0]["ok"]
+    r = meeting.kai_route(root, "Stale", Chain(), T)  # button click = same text
+    assert managers.load_manager(root, "mid", T).band == "stale"
+    assert "new:" in r["note"]
+
+
+def test_walk_persists_across_restart(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    meeting.kai_route(root, "stale", Chain(), T)
+    st = meeting.walk_load(root)  # a fresh process reads the file
+    assert st["pos"] == 1 and st["marked"] == 1
+    r = meeting.kai_route(root, GO, Chain(), T)  # trigger again resumes
+    assert "mid:" in r["note"] and "Picking up" in r["note"]
+
+
+def test_walk_skip_and_stop_count(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    meeting.kai_route(root, "stale", Chain(), T)
+    r = meeting.kai_route(root, "skip", Chain(), T)
+    assert "Skipped mid" in r["note"] and "new:" in r["note"]
+    assert managers.load_manager(root, "mid", T).band == "stale"
+    r = meeting.kai_route(root, "stop", Chain(), T)
+    assert "marked 1 project" in r["note"] and r["choices"] == []
+    assert meeting.walk_load(root) is None
+
+
+def test_walk_later_pauses_and_keeps_place(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    r = meeting.kai_route(root, "later", Chain(), T)
+    assert "marked 0" in r["note"] and meeting.walk_load(root)["pos"] == 0
+
+
+def test_walk_question_stays_on_same_project(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    chain = Chain(answer="It makes decks.")
+    r = meeting.kai_route(root, "what is this one?", chain, T)
+    assert "It makes decks." in r["note"] and r["picked"] == ["old"]
+    assert r["choices"] and meeting.walk_load(root)["pos"] == 0
+
+
+def test_walk_ends_stale_then_offers_active_then_finishes(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    for _ in range(2):
+        meeting.kai_route(root, "skip", Chain(), T)
+    r = meeting.kai_route(root, "skip", Chain(), T)
+    assert "active ones too? yes/no" in r["note"] and r["choices"] == ["Yes", "No"]
+    r = meeting.kai_route(root, "yes", Chain(), T)
+    assert "act1:" in r["note"]
+    r = meeting.kai_route(root, "active", Chain(), T)
+    assert "That is every project" in r["note"]
+    assert meeting.walk_load(root) is None
+
+
+def test_walk_no_after_stale_ends(tmp_path):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    for _ in range(3):
+        meeting.kai_route(root, "skip", Chain(), T)
+    r = meeting.kai_route(root, "no", Chain(), T)
+    assert "stopping" in r["note"] and meeting.walk_load(root) is None
+
+
+def test_walk_done_with_open_build_job_is_refused_and_stays(tmp_path, monkeypatch):
+    root = _walk_brain(tmp_path)
+    meeting.kai_route(root, GO, Chain(), T)
+    from agentic_os import builds
+    class J:
+        request, status = "x", "waiting"
+    monkeypatch.setattr(builds, "open_jobs", lambda *a: [J()])
+    r = meeting.kai_route(root, "done", Chain(), T)
+    assert "build job" in r["note"] and "old" in r["picked"] and meeting.walk_load(root)["pos"] == 0
+
+
+def test_no_walk_means_state_words_are_not_hijacked(tmp_path):
+    root = _walk_brain(tmp_path)
+    assert meeting.walk_route(root, "stale", Chain(), T) is None

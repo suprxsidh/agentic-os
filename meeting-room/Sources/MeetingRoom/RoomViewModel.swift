@@ -38,10 +38,10 @@ public final class RoomViewModel: ObservableObject {
 
     @discardableResult
     private func append(_ speaker: ThreadMessage.Speaker, _ kind: ThreadMessage.Kind, _ text: String, ranked: [String] = [], retryText: String? = nil,
-                        retryMode: InputMode? = nil, retryProject: String? = nil) -> Int {
+                        retryMode: InputMode? = nil, retryProject: String? = nil, choices: [String] = []) -> Int {
         let id = nextMessageID
         thread.append(ThreadMessage(id: id, speaker: speaker, kind: kind, text: text, ranked: ranked, retryText: retryText,
-                                   retryMode: retryMode, retryProject: retryProject))
+                                   retryMode: retryMode, retryProject: retryProject, choices: choices))
         nextMessageID += 1
         if thread.count > Self.threadCap { thread.removeFirst(thread.count - Self.threadCap) }
         return id
@@ -55,6 +55,25 @@ public final class RoomViewModel: ObservableObject {
 
     static func newestFailureID(in thread: [ThreadMessage]) -> Int? {
         thread.last(where: { $0.kind == .failure && $0.retryText != nil })?.id
+    }
+
+    /// The id of the newest message with quick-reply buttons, if nothing came after it
+    /// except manager lines. Older buttons are dead.
+    public var newestChoicesID: Int? {
+        guard let last = thread.last(where: { !$0.choices.isEmpty }) else { return nil }
+        let after = thread.drop(while: { $0.id != last.id }).dropFirst()
+        return after.contains(where: { $0.speaker == .you }) ? nil : last.id
+    }
+
+    /// A quick-reply click sends the same text as typing it, to Kai. His draft stays.
+    public func quickReply(_ word: String) async {
+        guard !busy else { return }
+        let draft = input, savedMode = mode
+        mode = .kai
+        input = word
+        await submit()
+        mode = savedMode
+        if input != word || !draft.isEmpty { input = draft }
     }
 
     public init(engine: Engine) { self.engine = engine }
@@ -145,7 +164,7 @@ public final class RoomViewModel: ObservableObject {
                 ranked = r.ranked
                 seat(r.picked)
                 for (k, v) in r.answers { bubbles[k] = v.isEmpty ? "…" : v }
-                if !r.note.isEmpty { append(.kai, .note, r.note) }
+                if !r.note.isEmpty { append(.kai, .note, r.note, choices: r.choices) }
                 for a in failedKaiActions { append(.kai, .failure, "✗ \(a.project): \(a.message)") }
                 let order = r.ranked + r.answers.keys.filter { !r.ranked.contains($0) }.sorted()
                 for k in order {
