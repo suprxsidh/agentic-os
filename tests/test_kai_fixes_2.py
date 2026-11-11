@@ -129,3 +129,81 @@ def test_about_answer_gets_direction_and_decisions(tmp_path):
                           "", chain, date(2026, 11, 11))
     user = str(chain.calls[-1][2][0].content)
     assert "sell it to people who run AI channels" in user and "monthly sub" in user
+
+
+# ---- 3. radar: most urgent across everything, what is waiting
+T2 = date(2026, 11, 11)
+
+
+def _radar_brain(tmp_path):
+    from test_meeting import _brain
+
+    root = _brain(tmp_path, ["guitar-app", "masters-27", "stride", "worlds-game", "vyoma",
+                             "videosearch", "old-done"])
+    n = root / "projects"
+    (n / "guitar-app.md").write_text("# guitar-app\n**Status:** active\n\n## Deadlines\n"
+                                     "- 2026-11-12 live guitar test of Practice mode\n")
+    (n / "masters-27.md").write_text(
+        "# masters-27\n\n## TOEFL prep, 2026-11-11 (exam 2026-11-13)\n"
+        "Tests 8-10 not built (waiting on his yes; time-limited).\n")
+    (n / "stride.md").write_text("# stride\n")
+    (n / "worlds-game.md").write_text("# worlds-game\nBlocked on: user hand-test (r17 seamless descent).\n")
+    (n / "vyoma.md").write_text("# vyoma\n- 2026-11-12 freelance demo\n## Deadlines\n- 2026-11-12 vyoma demo\n")
+    (n / "videosearch.md").write_text("# EEN videosearch\n**Status:** work\n- 2026-11-12 work thing\n")
+    (n / "old-done.md").write_text("# old-done\n## Deadlines\n- 2026-11-12 x\n")
+    managers.add_deadline(root, "guitar-app", date(2026, 11, 12), "live guitar test of Practice mode")
+    managers.add_deadline(root, "vyoma", date(2026, 11, 12), "vyoma demo")
+    m = managers.load_manager(root, "old-done", T2)
+    m.band = "hard_completed"
+    managers.save_manager(root, m)
+    (root / "tasks").mkdir(exist_ok=True)
+    (root / "tasks" / "personal.md").write_text("- [ ] stride demo !2026-11-16 #stride\n"
+                                                "- [x] old thing !2026-11-14 #stride\n")
+    return root
+
+
+def test_radar_scan_finds_dates_ranks_and_skips_freelance_done_een(tmp_path):
+    from agentic_os import radar
+
+    root = _radar_brain(tmp_path)
+    items = radar.dated_items(root, T2)
+    got = [(i["date"], i["project"]) for i in items]
+    assert got == [("2026-11-12", "guitar-app"), ("2026-11-13", "masters-27"),
+                   ("2026-11-16", "stride")]
+    assert "TOEFL prep" in items[1]["text"] and "2026-11-11" not in items[1]["text"]
+    assert [w["project"] for w in radar.waiting_items(root, T2)].count("worlds-game") == 1
+
+
+def test_most_urgent_across_everything_names_top_three(tmp_path):
+    from test_meeting import Chain as MChain
+
+    root = _radar_brain(tmp_path)
+    chain = MChain(answer="Test the guitar app, then TOEFL.")
+    res = meeting.kai_route(root, "what should i work on tmrw, like whats most urgent across everything",
+                            chain, T2)
+    note = res["note"]
+    assert note.startswith("live guitar test of Practice mode (guitar-app) is tomorrow, 2026-11-12.")
+    assert "2026-11-13" in note and "2026-11-16" in note and "stride" in note
+    assert "vyoma" not in note and "videosearch" not in note and "old-done" not in note
+    assert len(chain.calls) == 1
+
+
+def test_waiting_to_test_lists_all_projects(tmp_path):
+    from test_meeting import Chain as MChain
+
+    root = _radar_brain(tmp_path)
+    chain = MChain(answer="Plenty waits.")
+    res = meeting.kai_route(root, "ALL projects. which ones are waiting for me to test or approve smth",
+                            chain, T2)
+    note = res["note"]
+    assert "masters-27" in note and "worlds-game" in note
+    assert "vyoma" not in note
+
+
+def test_near_deadline_line_comes_first_for_a_pick(tmp_path):
+    from test_meeting import Chain as MChain
+
+    root = _radar_brain(tmp_path)
+    chain = MChain(picks=["stride"], answer="Do the demo.")
+    res = meeting.kai_route(root, "im dead tired. just tell me what to do tonight. ONE thing", chain, T2)
+    assert res["note"].startswith("live guitar test of Practice mode (guitar-app) is tomorrow")

@@ -13,7 +13,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import managers
+from . import managers, radar
 from .managers import _one_line, _plan_head, est_tokens, is_een
 
 LIVE_DAILY_CAP = managers.LIVE_DAILY_CAP  # 100_000 tokens a day
@@ -1364,8 +1364,106 @@ def pick_filter(brain_root: Path, names: list[str], today: date) -> tuple[list[s
     return keep, passed
 
 
+# ---- radar: "what is most urgent", "what is waiting for me to test" ----------------------
+_URGENT = re.compile(
+    r"\b(most urgent|what(?:'s|s| is) urgent|urgent across|across everything|across all|due soon|"
+    r"what(?:'s|s| is) due|deadline radar)\b", re.I)
+_WAITING = re.compile(
+    r"\bwaiting (?:for me|on me|for my|on my)\b|\bwaiting\b[^.?!]{0,40}\b(?:test|approv\w*)\b|"
+    r"\btest or approve\b|\bneeds? (?:my|me)\b[^.?!]{0,20}\b(?:test|approv\w*)\b", re.I)
+_BROAD = re.compile(r"\b(all|every\w*|across)\b", re.I)
+_RADAR_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
+                 "Below are items already ranked by code, soonest first. Word them in 2 to 4 short "
+                 "sentences, in the order given. Keep every date and project name as written. Use "
+                 "only the lines given. Never add an item. Never say what to do about one unless "
+                 "the line says so. Do not start with his name.")
+RADAR_TOP_URGENT = 3
+RADAR_TOP_WAITING = 4
+
+
+def radar_rows(brain_root: Path, today: date, waiting: bool) -> list[dict]:
+    """The ranked rows {"date", "project", "text", "waits"} for one radar ask. Code only."""
+    dated = radar.dated_items(brain_root, today)
+    wait = radar.waiting_items(brain_root, today)
+    first_date: dict[str, dict] = {}
+    for i in dated:
+        first_date.setdefault(i["project"], i)
+    if waiting:
+        rows = [{"date": first_date[w["project"]]["date"] if w["project"] in first_date else "",
+                 "project": w["project"], "text": w["text"], "waits": True,
+                 "also": first_date[w["project"]]["text"] if w["project"] in first_date else ""}
+                for w in wait]
+        rows.sort(key=lambda r: (r["date"] == "", r["date"]))
+        have = {r["project"] for r in rows}
+        rows += [{**i, "waits": False, "also": ""} for i in dated if i["project"] not in have]
+        return rows[:RADAR_TOP_WAITING]
+    rows = [{**i, "waits": False, "also": ""} for i in dated]
+    have = {r["project"] for r in rows}
+    rows += [{"date": "", "project": w["project"], "text": w["text"], "waits": True, "also": ""}
+             for w in wait if w["project"] not in have]
+    return rows[:RADAR_TOP_URGENT]
+
+
+def _row_line(r: dict, today: date) -> str:
+    when = f"{r['date']} ({radar.days_phrase(r['date'], today)})" if r["date"] else "no date"
+    extra = f" Also due: {r['also']}." if r.get("also") else ""
+    tag = " [waits on him]" if r["waits"] else ""
+    return f"- {when} {r['project']}: {r['text']}{tag}{extra}"
+
+
+def radar_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
+    t = _one_line(text)
+    waiting, urgent = bool(_WAITING.search(t)), bool(_URGENT.search(t))
+    if not (waiting or urgent):
+        return None
+    live = list(_live_names(brain_root, today))
+    named, _ = find_named(brain_root, live, t)
+    if named and not _BROAD.search(t):
+        return None
+    rows = radar_rows(brain_root, today, waiting and not urgent)
+    empty = {"picked": [], "answers": {}, "ranked": [], "actions": [], "radar": True}
+    if not rows:
+        return {**empty, "note": "Nothing dated and nothing waiting on you in your live projects."}
+    near = radar.near_items(brain_root, today)
+    first = near[0] if near else None
+    near_text = radar.near_line(brain_root, today)
+    rest = [r for r in rows if not (first and r["date"] == first["date"] and r["project"] == first["project"])]
+    note = ""
+    if rest:
+        user = ("Today: " + today.isoformat() + f" ({today.strftime('%A')})\nItems, ranked:\n"
+                + "\n".join(_row_line(r, today) for r in rest)
+                + f"\nKai's voice: {voice_lines(brain_root)}\nHe says: {t}")
+        reply = _complete(brain_root, chain, _RADAR_SYSTEM, user, today, 400)
+        if reply is None:
+            return {**empty, "note": OUT_OF_BUDGET}
+        note = _cap_reply(scrub(reply), 5, 700) if reply else ""
+        for r in rest:  # code keeps the facts: a date or name the model dropped is added back
+            key = r["date"] or r["project"]
+            if key not in note:
+                note = f"{note} {r['date'] or 'No date'} {r['project']}: {r['text']}.".strip()
+    return {**empty, "note": " ".join(x for x in (near_text, note) if x)}
+
+
+def _near_prefix(brain_root: Path, text: str, today: date) -> str:
+    """One line first for a deadline within 3 days, when he asks what to work on."""
+    if not _PICK.search(text or ""):
+        return ""
+    try:
+        return radar.near_line(brain_root, today)
+    except Exception:
+        return ""
+
+
 @_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
+    res = _route_core(brain_root, text, chain, today)
+    if not res.get("radar") and (near := _near_prefix(brain_root, text, today)) \
+            and not res.get("choices") and not res.get("opened"):
+        res["note"] = f"{near} {res.get('note') or ''}".strip()
+    return res
+
+
+def _route_core(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the projects, picks those that fit, collects their answers.
     Returns picked, answers, ranked, note. Work and closed projects are never sent to
     the model. No fit: nobody is seated. Uses the last 6 turns (under 30 min) of chat.
@@ -1383,7 +1481,8 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     for early in (build_confirm_route(brain_root, text, today),
                   idea_route(brain_root, text, turns, today),
                   open_route(brain_root, text, focus, today),
-                  doit_route(brain_root, text, focus, today)):
+                  doit_route(brain_root, text, focus, today),
+                  radar_route(brain_root, text, chain, today)):
         if early is not None:
             return early
     acted = kai_actions.kai_act(brain_root, text, chain, today, focus=focus)  # gates on looks_like_action
