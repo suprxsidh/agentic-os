@@ -1294,7 +1294,8 @@ def date_passed(brain_root: Path, project: str, today: date) -> str:
     except (ValueError, OSError):
         pass
     try:
-        note = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
+        note = "\n".join((brain_root / "projects" / f"{project}.md").read_text(
+            errors="replace").splitlines()[:15])  # its own head, not later logs
         for mt in _DATE_KEY.finditer(note):
             try:
                 dates.append(date.fromisoformat(mt.group(1)))
