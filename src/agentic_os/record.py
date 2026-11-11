@@ -20,6 +20,7 @@ from . import loops as loops_mod
 from . import kai_actions, managers, meeting
 
 KINDS = ("state", "decision", "idea", "deadline", "preference", "alias", "fact")
+SAVE_KINDS = KINDS + ("scope",)  # "scope" comes from scope_route, never from the model
 STATE_BAND = {"active": "active", "stale": "stale", "blocked": "blocked",
               "done": "hard_completed", "closed": "hard_completed"}
 MAX_UPDATES = 6
@@ -385,7 +386,21 @@ def apply_note(ctx: Ctx, u: dict) -> None:
         _touch(ctx, u["project"])
 
 
-APPLY = {"state": apply_state, "deadline": apply_deadline, "alias": apply_alias, "idea": apply_idea,
+def apply_scope(ctx: Ctx, u: dict) -> None:
+    """Scope steps go under "## Scope" in the project note, or under the idea in ideas.md."""
+    steps = [x for x in u.get("steps", []) if isinstance(x, dict) and x.get("step")]
+    if u.get("project"):
+        for x in steps:
+            section_append(ctx, _p_note(ctx, u["project"]), "Scope",
+                           f"- {ctx.today.isoformat()} [{x['size']}] {managers._one_line(x['step'])}")
+        _touch(ctx, u["project"])
+    else:
+        for x in steps:
+            file_append(ctx, meeting.ideas_path(ctx.root),
+                        f"  - [{x['size']}] {managers._one_line(x['step'])}", "idea")
+
+
+APPLY = {"scope": apply_scope, "state": apply_state, "deadline": apply_deadline, "alias": apply_alias, "idea": apply_idea,
          "decision": apply_decision, "preference": apply_note, "fact": apply_note}
 
 
@@ -434,6 +449,8 @@ def _clause(u: dict) -> str:
         return f"{u['alias']} now means {u['target']}."
     if k == "idea":
         return "Idea saved."
+    if k == "scope":
+        return "Scope saved."
     return f"{k.capitalize()} noted{' for ' + p if p else ''}."
 
 
@@ -973,7 +990,7 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
         return None
     proj = next((u["project"] for u in (now_ups or ask_ups) if u.get("project")), None)
     return {"note": " ".join(parts), "applied": applied, "project": proj,
-            "continue": bool(ask_ups) and not applied and not asks}
+            "continue": (bool(ask_ups) and not applied and not asks) or meeting.is_scope(t)}
 
 
 def _handle_idea(root: Path, t: str, today: date, source: str) -> dict | None:

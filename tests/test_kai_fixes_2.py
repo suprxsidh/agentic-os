@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 from agentic_os import managers, meeting, record
+from test_cli_managers import room  # noqa: F401
 from test_record import TODAY, Chain, brain, state  # noqa: F401
 
 
@@ -379,3 +380,167 @@ def test_correction_without_project_uses_last_entry(brain):
     assert "Last saved" not in (brain / "projects" / "deck.md").read_text()
     assert "deck for deck" not in r["note"]
     assert "He corrects his last saved entry" in chain.last_user
+
+
+# ---- 7. scope it
+SCOPE_REPLY = json.dumps({"steps": [
+    {"size": "S", "step": "List who runs AI channels"}, {"size": "M", "step": "Add a sign-up page"},
+    {"size": "M", "step": "Add Stripe monthly billing"}, {"size": "L", "step": "Per-channel config UI"}],
+    "doubt": "Who is the first buyer"})
+
+
+class ScopeChain:
+    def __init__(self, reply=SCOPE_REPLY):
+        self.reply, self.calls = reply, []
+
+    def complete(self, tier, system, messages):
+        self.calls.append((system, str(messages[0].content)))
+        return self.reply
+
+
+@pytest.mark.parametrize("line", ["scope it", "yt automator, scope it",
+                                  "what would it take to turn yt automator into a 10 dollar monthly sub for ai channel ppl?"])
+def test_scope_gives_steps_and_one_doubt_and_writes_nothing(tmp_path, line):
+    root = _yt(tmp_path)
+    before = (root / "projects" / "yt-automator-2-0.md").read_text()
+    chain = ScopeChain()
+    res = meeting.scope_route(root, line, "yt-automator-2-0", chain, T2)
+    n = res["note"]
+    assert "1. [S] List who runs AI channels." in n and "4. [L]" in n and "One doubt: Who is the first buyer?" in n
+    assert "Nothing is saved yet" in n and len(chain.calls) == 1
+    assert "sell it to people who run AI channels" in chain.calls[0][1]  # direction in the context
+    assert (root / "projects" / "yt-automator-2-0.md").read_text() == before
+    assert record.read_ledger(root) == []
+
+
+def test_scope_yes_saves_no_drops(tmp_path, monkeypatch):
+    root = _yt(tmp_path)
+    monkeypatch.setenv("KAI_LEDGER_DIR", str(tmp_path / "ledger"))
+    meeting.scope_route(root, "scope it", "yt-automator-2-0", ScopeChain(), T2)
+    r = record.handle_turn(root, "yes", ScopeChain(), T2, "room")
+    note = (root / "projects" / "yt-automator-2-0.md").read_text()
+    assert r["applied"] and "## Scope" in note and "[S] List who runs AI channels" in note
+    meeting.scope_route(root, "scope it", "yt-automator-2-0", ScopeChain(), T2)
+    assert record.handle_turn(root, "no", ScopeChain(), T2, "room")["note"] == "Okay, not saved."
+
+
+def test_scope_needs_three_steps_and_a_target(tmp_path):
+    root = _yt(tmp_path)
+    bad = meeting.scope_route(root, "scope it", "yt-automator-2-0",
+                              ScopeChain(json.dumps({"steps": [{"size": "S", "step": "a"}]})), T2)
+    assert bad["note"] == meeting.NO_ANSWER_LINE
+    none = meeting.scope_route(root, "scope it", "", ScopeChain(), T2)
+    assert "Which project or idea" in none["note"]
+
+
+def test_scope_an_idea_from_ideas_file(tmp_path, monkeypatch):
+    root = _yt(tmp_path)
+    monkeypatch.setenv("KAI_IDEAS_FILE", str(tmp_path / "ideas.md"))
+    (tmp_path / "ideas.md").write_text("- 2026-11-11 [S] a gym log roast bot for legs day\n")
+    chain = ScopeChain()
+    res = meeting.scope_route(root, "scope that idea", "", chain, T2)
+    assert "Scope for that idea" in res["note"] and "gym log roast bot" in chain.calls[0][1]
+    assert "ideas.md" in res["note"]
+
+
+# ---- 8. work questions
+@pytest.mark.parametrize("line", ["whats left on een videosearch? the scanner part",
+                                  "status of videosearch", "what is the eagle eye thing"])
+def test_een_questions_get_the_fixed_line_and_no_model(tmp_path, line):
+    from test_meeting import Chain as MChain, _brain
+
+    root = _brain(tmp_path, ["videosearch", "guitar-app"])
+    (root / "projects" / "videosearch.md").write_text("# EEN videosearch\n**Status:** work\nsecret scanner part\n")
+    chain = MChain()
+    res = meeting.kai_route(root, line, chain, T2)
+    assert res["note"] == "That's work, out of scope here." and chain.calls == []
+
+
+# ---- 9. status answers do not contradict
+def test_status_of_named_project_skips_the_router_note(tmp_path):
+    from test_meeting import Chain as MChain, _brain
+
+    root = _brain(tmp_path, ["vyoma", "guitar-app"])
+    chain = MChain(picks=["vyoma"], answer="39 tests green.", route_text=json.dumps(
+        {"picked": ["vyoma"], "note": "The notes have no status for it."}))
+    res = meeting.kai_route(root, "whats the status on vyoma", chain, T2)
+    assert res["picked"] == ["vyoma"] and "no status" not in res["note"]
+    assert not any(c[1] == meeting._ROUTE_SYSTEM for c in chain.calls)  # one context, no router call
+
+
+def test_router_note_not_used_when_managers_answer_a_status_ask(tmp_path):
+    from test_meeting import Chain as MChain, _brain
+
+    root = _brain(tmp_path, ["vyoma", "guitar-app"])
+    chain = MChain(answer="Fine.", route_text=json.dumps(
+        {"picked": ["vyoma"], "note": "I see no current status in the notes."}))
+    res = meeting.kai_route(root, "whats blocked across the board", chain, T2)
+    assert "no current status" not in res["note"]
+
+
+# ---- ledger and room together (cli path)
+def test_scope_after_correction_uses_the_ledger_project(tmp_path):
+    root = _yt(tmp_path)
+    chain = ScopeChain()
+    res = meeting.kai_route(root, "and i said SCOPE it, like what would it take", chain, T2,
+                            focus_hint="yt-automator-2-0")
+    assert "Scope for yt-automator-2-0" in res["note"]
+
+
+# ---- cli: ledger and room on one line
+def test_cli_opinion_line_gets_answer_and_save_ask(room, capsys, monkeypatch):
+    from test_cli_managers import _run
+
+    root, chain = room
+    monkeypatch.setenv("KAI_LEDGER_DIR", str(root / "led"))
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(root / "rl"))
+    orig = chain.complete
+
+    def complete(tier, system, messages):
+        if system.startswith("You read one statement"):
+            return json.dumps({"updates": [{"kind": "fact", "project": "alpha", "text": "alpha is admin"}]})
+        return orig(tier, system, messages)
+
+    chain.complete = complete
+    before = (root / "projects" / "alpha.md").read_text()
+    code, data = _run(capsys, "kai", "nah alpha is like admin stuff. smth fun")
+    assert code == 0 and data["note"].endswith("Save that for alpha? yes/no")
+    assert "Green-light" in data["note"] or data["picked"]  # the room still answered
+    assert (root / "projects" / "alpha.md").read_text() == before
+    code, data = _run(capsys, "kai", "yes")
+    assert "Updated: alpha note" in data["note"] and "alpha is admin" in (root / "projects" / "alpha.md").read_text()
+
+
+def test_cli_ledger_turn_sets_focus_for_next_turn(room, capsys, monkeypatch):
+    from test_cli_managers import _run
+
+    root, chain = room
+    monkeypatch.setenv("KAI_LEDGER_DIR", str(root / "led"))
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(root / "rl"))
+    orig = chain.complete
+    seen = []
+
+    def complete(tier, system, messages):
+        if system.startswith("You read one statement"):
+            seen.append(messages[0].content)
+            if "He says: alpha is done" in messages[0].content:
+                return json.dumps({"updates": [{"kind": "state", "project": "alpha", "status": "done"}]})
+            return json.dumps({"updates": [{"kind": "state", "project": None, "status": "active"}]})
+        return orig(tier, system, messages)
+
+    chain.complete = complete
+    _run(capsys, "kai", "alpha is done")
+    code, data = _run(capsys, "kai", "actually reopen it")
+    assert "alpha is active" in data["note"]
+    assert "Focus project (it, that, this mean it): alpha" in seen[-1]
+
+
+def test_decision_with_scope_word_continues_to_the_room(brain):
+    (brain / "projects" / "yt-automator-2-0.md").write_text("# yt\n")
+    managers.save_manager(brain, managers.Manager(project="yt-automator-2-0"))
+    chain = Chain(_reply({"kind": "decision", "project": "yt automator", "text": "sell to AI-channel owners"}))
+    (brain / "kai" / "aliases.json").write_text('{"yt automator": "yt-automator-2-0"}')
+    r = record.handle_turn(brain, "yt automator, i want to sell it to people with ai channels, scope it",
+                           chain, TODAY, "room")
+    assert r["applied"] and r["continue"] and r["project"] == "yt-automator-2-0"
+    assert "sell to AI-channel owners" in (brain / "projects" / "yt-automator-2-0.md").read_text()

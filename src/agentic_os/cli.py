@@ -259,10 +259,12 @@ def _meeting_verb(args) -> dict:
             _log_ledger_turn(root, said, led)
             return {"picked": [], "answers": {}, "ranked": [], "actions": [], "note": led["note"],
                     "error": _failure_text(chain, True)}
-        res = meeting.kai_route(root, said, chain, today)
+        res = meeting.kai_route(root, said, chain, today,
+                                focus_hint=(led or {}).get("project") or "")
         res.setdefault("actions", [])
-        if led is not None:  # an opinion: answer the line, then ask "Save that?"
-            res["note"] = f"{res.get('note', '')} {led['note']}".strip()
+        if led is not None:  # the ledger spoke first (applied), or asks "Save that?" after the answer
+            res["note"] = (f"{led['note']} {res.get('note', '')}" if led.get("applied")
+                           else f"{res.get('note', '')} {led['note']}").strip()
         if res["actions"]:
             try:
                 from . import record
