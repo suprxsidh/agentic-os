@@ -822,6 +822,7 @@ WALK_TRIGGER = re.compile(
     r"|\bask\s+me\s+(about\s+)?the\s+state\s+of\s+(each|every|all)\b"
     r"|\b(each|every)\s+(one\s+of\s+)?(my\s+)?projects?\b.*\b(state|status)\b", re.I)
 _WALK_RESTART = re.compile(r"\b(start over|restart|from the top|fresh|again)\b", re.I)
+_WALK_RESTART_NOW = re.compile(r"\b(start over|restart|from the top|start again|begin again)\b", re.I)
 WALK_MAX_AGE_H = 12
 WALK_WORDS = {"active": "active", "stale": "stale", "blocked": "blocked", "done": "done",
               "closed": "closed", "close": "closed", "kill": "closed", "park": "stale"}
@@ -971,6 +972,8 @@ def walk_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
     if not st:
         return None
     bare = re.sub(r"[^\w\s/]", "", t).strip()
+    if _WALK_RESTART_NOW.search(t) and "?" not in t:  # "hold on, restart from the top"
+        return walk_start(brain_root, today, True)
     if st["phase"] == "ask_active":
         if _YES.match(bare):
             seen = set(st["seen"]) | {p for p, _ in st["queue"]}

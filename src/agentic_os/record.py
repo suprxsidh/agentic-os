@@ -7,6 +7,7 @@ and outward actions are not applied here: they become an ask. Undo restores old 
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -79,6 +80,7 @@ class Ctx:
     def __init__(self, root: Path, today: date):
         self.root, self.today = root, today
         self.changes: list[dict] = []
+        self.before: dict[Path, str | None] = {}  # file text before our first touch (None: no file)
 
     def rel(self, p: Path) -> str:
         try:
@@ -87,11 +89,16 @@ class Ctx:
             return str(p)
 
     def backup(self, p: Path) -> None:
-        """Copy the file once per day before the first edit."""
+        """Copy the file once per day before the first edit (into the ledger folder when
+        KAI_LEDGER_DIR is set). Also remembers its exact text, for an exact undo."""
+        if p not in self.before:
+            self.before[p] = _read(p)
         try:
             if not p.is_file():
                 return
-            dest = self.root / "_ledger-backup" / self.today.isoformat() / self.rel(p).replace("/", "__")
+            env = os.environ.get("KAI_LEDGER_DIR")
+            base = Path(env) if env else self.root
+            dest = base / "_ledger-backup" / self.today.isoformat() / self.rel(p).replace("/", "__")
             if not dest.exists():
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, dest)
@@ -444,15 +451,81 @@ def record(root: Path, updates: list[dict], quote: str, source: str, today: date
         APPLY[u["kind"]](ctx, u)
         if not ctx.changes and u["kind"] in ("state", "deadline", "alias", "idea"):
             continue  # already true everywhere: nothing to log
-        entries.append({"id": uuid.uuid4().hex[:8], "batch": batch,
+        eid = uuid.uuid4().hex[:8]
+        entries.append({"id": eid, "batch": batch,
                         "t": datetime.now().isoformat(timespec="seconds"), "project": proj,
                         "kind": u["kind"], "quote": quote, "source": source,
-                        "changes": ctx.changes, "undone": False})
+                        "changes": ctx.changes, "snaps": _save_snaps(root, ctx, eid), "undone": False})
         clauses.append(_clause(u))
     if entries:
         _append_entries(root, entries)
     return {"entries": entries, "receipt": receipt(entries) if entries else "",
             "text": " ".join(clauses)}
+
+
+# ---- exact-text snapshots: undo restores the file as it was, byte for byte ------------------
+SNAP_KEEP_DAYS = 14
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def _snap_dir(root: Path) -> Path:
+    return ledger_dir(root) / "snapshots"
+
+
+def _save_snaps(root: Path, ctx: Ctx, eid: str) -> dict:
+    """{rel file: {"before": snapshot name or None, "after": sha1 of the text now}} for every
+    file this update changed. The old text goes to <ledger>/snapshots/<entry id>/."""
+    out: dict = {}
+    for p, before in ctx.before.items():
+        after = _read(p)
+        if after == before:
+            continue
+        rel = ctx.rel(p)
+        name = None
+        if before is not None:
+            name = rel.replace("/", "__")
+            try:
+                d = _snap_dir(root) / eid
+                d.mkdir(parents=True, exist_ok=True)
+                (d / name).write_text(before, encoding="utf-8")
+            except OSError:
+                name = None
+        out[rel] = {"before": name, "after": _sha(after) if after is not None else None}
+    _prune_snaps(root)
+    return out
+
+
+def _prune_snaps(root: Path) -> None:
+    try:
+        cutoff = datetime.now().timestamp() - SNAP_KEEP_DAYS * 86400
+        for d in _snap_dir(root).iterdir():
+            if d.is_dir() and d.stat().st_mtime < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _restore_snaps(ctx: Ctx, r: dict) -> set[str]:
+    """Put back the exact old text of each file this entry changed, if the file still holds
+    what the entry wrote. Returns the files restored."""
+    done: set[str] = set()
+    for rel, s in (r.get("snaps") or {}).items():
+        if not s.get("before") or not s.get("after"):
+            continue
+        p = ctx.root / rel
+        cur = _read(p)
+        if cur is None or _sha(cur) != s["after"]:
+            continue
+        try:
+            old = (_snap_dir(ctx.root) / str(r.get("id")) / s["before"]).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        ctx.write(p, old)
+        done.add(rel)
+    return done
 
 
 # ---- undo ------------------------------------------------------------------------------------
@@ -541,8 +614,23 @@ def _revert(ctx: Ctx, c: dict) -> bool:
     return False
 
 
+def _undo_rows(root: Path, today: date, rows: list[dict]) -> int:
+    """Reverse these ledger rows (newest first). Returns how many changes stayed."""
+    ctx = Ctx(root, today)
+    skipped = 0
+    for r in reversed(rows):
+        done = _restore_snaps(ctx, r)
+        for c in reversed(r.get("changes", [])):
+            if c["file"] in done:
+                continue
+            if not _revert(ctx, c):
+                skipped += 1
+    _mark_undone(root, {r["id"] for r in rows})
+    return skipped
+
+
 def undo(root: Path, today: date, entry_id: str | None = None) -> str:
-    """Reverse the last record (or the record holding entry_id). Restores old values."""
+    """Reverse the last record (or the record holding entry_id). Restores the old file text."""
     rows = [r for r in read_ledger(root) if not r.get("undone")]
     if entry_id:
         hit = next((r for r in rows if r.get("id") == entry_id), None)
@@ -551,13 +639,7 @@ def undo(root: Path, today: date, entry_id: str | None = None) -> str:
     if not hit:
         return "Nothing to undo." if not entry_id else f"No open ledger entry {entry_id}."
     batch = [r for r in rows if r.get("batch") == hit.get("batch")]
-    ctx = Ctx(root, today)
-    skipped = 0
-    for r in reversed(batch):
-        for c in reversed(r.get("changes", [])):
-            if not _revert(ctx, c):
-                skipped += 1
-    _mark_undone(root, {r["id"] for r in batch})
+    skipped = _undo_rows(root, today, batch)
     files = receipt(batch).removeprefix("Updated: ").removesuffix(". Undo?")
     tail = f" {skipped} change(s) had moved on and stayed as they are." if skipped else ""
     return f"Undone: {files}.{tail}"
@@ -630,6 +712,11 @@ _DECIDE_W = re.compile(
     r"\b(decid\w*|decision|going (?:with|to)|go with|gonna|we(?:'ll| will)|i(?:'ll| will)|let'?s|"
     r"switch\w* to|instead|monthly|subscription|sub|sell|pric\w+|charge|use|using|plan is)\b", re.I)
 _IT = re.compile(r"\b(it|that|this|that one|this one|the project)\b", re.I)
+_CORRECTION = re.compile(
+    r"^\W*(?:(?:wait|hold on|hang on)[\s,.]+no\b|no[\s,.]+wait\b|actually\b|i meant\b|i mean\b|"
+    r"correction\b|sorry,? i meant\b)", re.I)
+_REPLACE_KINDS = {"decision": "decision", "fact": "decision", "preference": "decision",
+                  "deadline": "deadline"}  # kind -> the group a correction replaces
 _NULLISH = {"null", "none", "n/a", "na", "unknown", "nil", "undefined"}
 
 _EXTRACT_SYSTEM = (
@@ -772,6 +859,16 @@ def _gate(u: dict, t: str, corrected: bool) -> bool:
     return False  # preference, fact: an opinion, so ask
 
 
+def _last_open(root: Path, project: str | None, group: str | None = None) -> dict | None:
+    """The newest ledger row not undone, for this project and kind group (or any row)."""
+    for r in reversed(read_ledger(root)):
+        if r.get("undone") or (project and r.get("project") != project):
+            continue
+        if group is None or _REPLACE_KINDS.get(r.get("kind")) == group:
+            return r
+    return None
+
+
 def _ask_line(pending: list[dict]) -> str:
     projs = list(dict.fromkeys(u["project"] for u in pending if u.get("project")))
     return f"Save that for {', '.join(projs)}? yes/no" if projs else "Save that? yes/no"
@@ -821,13 +918,19 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
         return None
     if meeting._IDEA_SAVE.search(t):
         return _handle_idea(root, t, today, source)
-    fallback = default_project or (focus if focus and _IT.search(t) else None)
+    corr = bool(_CORRECTION.match(t))
+    last = _last_open(root, None) if corr else None
+    fallback = default_project or (focus if focus and _IT.search(t) else None) \
+        or (last.get("project") if last else None)
     names = [p for p in known_projects(root) if not managers.is_een(root, p)]
     alias_line = ", ".join(f"{a}={p}" for a, p in managers.aliases(root).items() if p in names)
     reply = meeting._complete(root, chain, _EXTRACT_SYSTEM,
                               "Projects: " + ", ".join(names)
                               + (f"\nAliases: {alias_line}" if alias_line else "")
                               + (f"\nFocus project (it, that, this mean it): {fallback}" if fallback else "")
+                              + (f"\nHe corrects his last saved entry: {last.get('kind')} for "
+                                 f"{last.get('project')}: {managers._one_line(str(last.get('quote')))[:120]}"
+                                 if last else "")
                               + f"\nToday: {today.isoformat()} ({today.strftime('%A')})"
                               + f"\nHe says: {t}", today, 300)
     if not reply:
@@ -838,7 +941,15 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
     for u in ups:
         if u["kind"] == "deadline" and rem:
             u["text"] = rem  # his own words: "test fretcoach", not "test it"
-    now_ups = [u for u in ups if _gate(u, t, False)]
+    now_ups = [u for u in ups if _gate(u, t, corr)]
+    replaced: list[str] = []
+    if corr:  # a correction replaces his last entry of that kind; it never stacks
+        for u in now_ups:
+            hit = _last_open(root, u.get("project"), _REPLACE_KINDS.get(u["kind"])) \
+                if u["kind"] in _REPLACE_KINDS and u.get("project") else None
+            if hit:
+                _undo_rows(root, today, [hit])
+                replaced.append(f"{hit['kind']} for {hit['project']}")
     ask_ups = [u for u in ups if u not in now_ups and u.get("project")]
     parts: list[str] = []
     applied = False
@@ -847,6 +958,8 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
             res = record(root, now_ups, t, source, today)
         except Refused as exc:
             return {"note": str(exc), "applied": False}
+        if replaced:
+            parts.append(f"Replaced the last {replaced[0]}.")
         if res["entries"]:
             parts += [res["text"], res["receipt"]]
         else:

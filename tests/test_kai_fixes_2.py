@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from agentic_os import managers, meeting, record
-from test_record import TODAY, Chain, brain  # noqa: F401
+from test_record import TODAY, Chain, brain, state  # noqa: F401
 
 
 def _guitar(brain):
@@ -280,3 +280,102 @@ def test_wezterm_launch_passes_prompt(monkeypatch):
 def test_manager_notes_never_repeat(tmp_path):
     m = managers.Manager(project="g", notes=["alias: fretcoach", "alias: fretcoach", "b"])
     assert managers.render(m).count("alias: fretcoach") == 1
+
+
+# ---- 5. walk restart and park it
+@pytest.mark.parametrize("line", ["hold on i messed up p0, restart from the top", "start over",
+                                  "restart"])
+def test_walk_restart_words_restart_without_a_model(tmp_path, line):
+    from test_kai_fixes import _walk_brain
+    from test_meeting import Chain as MChain
+
+    root = _walk_brain(tmp_path)
+    c = MChain()
+    meeting.kai_route(root, "go through my projects", c, T2)
+    meeting.kai_route(root, "skip", c, T2)
+    meeting.kai_route(root, "skip", c, T2)
+    assert meeting.walk_load(root)["pos"] == 2
+    res = meeting.kai_route(root, line, c, T2)
+    assert meeting.walk_load(root)["pos"] == 0 and "(1 of 4)" in res["note"]
+    assert c.calls == []
+
+
+def test_park_it_hits_the_current_walk_project(tmp_path):
+    from test_kai_fixes import _walk_brain
+    from test_meeting import Chain as MChain
+
+    root = _walk_brain(tmp_path)
+    c = MChain()
+    meeting.kai_route(root, "go through my projects", c, T2)
+    meeting.kai_route(root, "skip", c, T2)
+    meeting.kai_route(root, "skip", c, T2)
+    meeting.kai_route(root, "restart from the top", c, T2)
+    res = meeting.kai_route(root, "park it", c, T2)
+    first = meeting.walk_load(root)["queue"][0][0]
+    assert res["actions"][0]["project"] == first or f"{first}" in res["note"]
+
+
+# ---- 6. ledger hygiene
+def test_undo_restores_exact_old_text(brain):
+    mgr = brain / "kai" / "managers" / "stride.md"
+    mgr.write_text("# Manager: stride\nband: active\nlast_contact: 2026-09-01\n")  # short, hand-written
+    files = [mgr, brain / "projects" / "stride.md", brain / "kai" / "loops.md",
+             brain / "tasks" / "personal.md"]
+    before = {f: f.read_text() for f in files}
+    record.record(brain, [{"kind": "deadline", "project": "stride", "text": "stride demo",
+                           "date": "2026-11-16"}], "q", "room", TODAY)
+    assert "2026-11-16" in mgr.read_text() and "## Deadlines" in (brain / "projects" / "stride.md").read_text()
+    out = record.undo(brain, TODAY)
+    assert out.startswith("Undone") and "stayed" not in out
+    assert {f: f.read_text() for f in files} == before
+
+
+def test_undo_state_leaves_no_blank_fields(brain):
+    mgr = brain / "kai" / "managers" / "binge-butler.md"
+    mgr.write_text("# Manager: binge-butler\nband: active\nlast_contact: 2026-09-01\n")
+    before = mgr.read_text()
+    record.record(brain, [state("binge-butler")], "q", "room", TODAY)
+    record.undo(brain, TODAY)
+    assert mgr.read_text() == before
+    assert "deferred_text" not in mgr.read_text()
+
+
+def test_undo_falls_back_when_file_moved_on(brain):
+    record.record(brain, [state("deck")], "q", "room", TODAY)
+    note = brain / "projects" / "deck.md"
+    note.write_text(note.read_text() + "\nhand edit\n")
+    out = record.undo(brain, TODAY)
+    assert out.startswith("Undone") and "hand edit" in note.read_text()
+    assert "done (2026-11-11)" not in note.read_text()
+
+
+def test_backup_follows_ledger_dir(brain):
+    record.record(brain, [state("deck")], "q", "room", TODAY)
+    assert not (brain / "_ledger-backup").exists()
+    assert (brain / "ledger" / "_ledger-backup" / "2026-11-11" / "projects__deck.md").is_file()
+
+
+def test_correction_replaces_last_decision(brain):
+    chain = Chain(_reply({"kind": "decision", "project": "deck", "text": "sell it one time"}))
+    r = record.handle_turn(brain, "deck, i want to sell it one time", chain, TODAY, "room")
+    assert r["applied"] and "sell it one time" in (brain / "projects" / "deck.md").read_text()
+    chain.reply = _reply({"kind": "decision", "project": "deck", "text": "monthly sub, 10 dollars"})
+    r = record.handle_turn(brain, "wait no not sell one time, monthly sub like 10 bucks", chain, TODAY, "room")
+    note = (brain / "projects" / "deck.md").read_text()
+    assert r["applied"] and r["note"].startswith("Replaced the last decision for deck.")
+    assert "monthly sub, 10 dollars" in note and "sell it one time" not in note
+    rows = record.read_ledger(brain)
+    assert [x["undone"] for x in rows] == [True, False]
+    assert "Last saved" not in note and note.count("## Decisions") == 1
+    assert "Which one do you green-light" not in r["note"]
+
+
+def test_correction_without_project_uses_last_entry(brain):
+    chain = Chain(_reply({"kind": "decision", "project": "deck", "text": "sell it"}))
+    record.handle_turn(brain, "deck, i want to sell it", chain, TODAY, "room")
+    chain.reply = _reply({"kind": "decision", "project": None, "text": "monthly sub"})
+    r = record.handle_turn(brain, "wait no, monthly sub", chain, TODAY, "room")
+    assert r["applied"] and "monthly sub" in (brain / "projects" / "deck.md").read_text()
+    assert "Last saved" not in (brain / "projects" / "deck.md").read_text()
+    assert "deck for deck" not in r["note"]
+    assert "He corrects his last saved entry" in chain.last_user

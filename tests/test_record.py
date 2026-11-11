@@ -64,7 +64,7 @@ def test_state_updates_every_file(brain):
     assert managers.load_manager(brain, "deck", TODAY).band == "hard_completed"
     assert "State: done (2026-11-11)" in (brain / "kai" / "about" / "deck.md").read_text()
     assert "[x] deck untouched" in (brain / "kai" / "loops.md").read_text()
-    assert (brain / "_ledger-backup" / "2026-11-11" / "projects__deck.md").read_text().count("v1 built") == 1
+    assert (brain / "ledger" / "_ledger-backup" / "2026-11-11" / "projects__deck.md").read_text().count("v1 built") == 1
 
 
 def test_state_active_sets_last_contact_and_text(brain):
