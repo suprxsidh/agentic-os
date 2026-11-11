@@ -401,6 +401,19 @@ def reserve_live(brain_root: Path, today: date, need: int, cap: int) -> bool:
 
 _WORK_NAMES = {"blue-ocean", "emergein-ainvcf-app"}
 _WORK_MARKERS = ("intern projects", "eagle eye", "emergein")
+# Phrases that mark a work project when they sit in the note's own header or Path line.
+_WORK_HEADER = re.compile(
+    r"work project|work repo|\bEEN\b|eagle eye|intern projects|emergein", re.I)
+
+
+def _note_header(note: str) -> str:
+    """Title, Path and Status lines only (not long update paragraphs)."""
+    out: list[str] = []
+    for ln in note.splitlines()[:30]:
+        t = ln.strip().replace("*", "")
+        if t.startswith("# ") or re.match(r"(path|status)\s*:", t, re.I):
+            out.append(t[:200])
+    return "\n".join(out)
 
 
 def is_een(brain_root: Path, project: str) -> bool:
@@ -415,10 +428,11 @@ def is_een(brain_root: Path, project: str) -> bool:
     if "eagle eye" in path or "intern projects" in path:
         return True
     try:
-        note = (brain_root / "projects" / f"{project}.md").read_text(errors="replace").lower()
+        raw = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
     except (OSError, ValueError):
         return False
-    return any(k in note for k in _WORK_MARKERS)
+    note = raw.lower()
+    return any(k in note for k in _WORK_MARKERS) or bool(_WORK_HEADER.search(_note_header(raw)))
 
 
 ABOUT_CHARS = 1500
