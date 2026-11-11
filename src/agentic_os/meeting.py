@@ -3,10 +3,14 @@
 Live chat has its own daily token cap, apart from the reminder cap."""
 from __future__ import annotations
 
+import functools
 import json
+import os
 import re
 import subprocess
-from datetime import date
+import threading
+import time
+from datetime import date, datetime
 from pathlib import Path
 
 from . import managers
@@ -47,6 +51,79 @@ _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit the owner's request. "
                  'If none fit, reply {"picked": [], "note": "..."}.')
 
 
+# ---- per-turn chat log: one JSON line per turn in ~/brain/kai/room-chats/YYYY-MM-DD.jsonl
+_LOG = threading.local()
+
+
+def _log_dir() -> Path:
+    env = os.environ.get("KAI_ROOM_LOG_DIR")
+    return Path(env) if env else Path.home() / "brain" / "kai" / "room-chats"
+
+
+def _write_turn(rec: dict) -> None:
+    try:
+        d = _log_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / f"{date.today().isoformat()}.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # a log failure must never break the chat
+        pass
+
+
+def _logged(kind: str):
+    """Log each outermost chat turn (say, say_many, kai_route). Never alters the result."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrap(brain_root, *args, **kw):
+            if getattr(_LOG, "depth", 0):
+                return fn(brain_root, *args, **kw)
+            _LOG.depth, _LOG.ctx = 1, 0
+            t0, err, result = time.monotonic(), None, None
+            try:
+                result = fn(brain_root, *args, **kw)
+                return result
+            except Exception as exc:
+                err = f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                try:
+                    a = list(args)
+                    if kind == "say":
+                        project, text = a[0], a[1]
+                    else:
+                        project, text = None, a[1] if kind == "many" else a[0]
+                    chain = a[2] if kind == "say" else a[2] if kind == "many" else a[1]
+                    if kind == "many":
+                        project = list(a[0])
+                    matched = None
+                    if kind == "route":
+                        matched = candidates(brain_root, text, a[2])
+                    if isinstance(result, dict):
+                        reply = json.dumps(result.get("answers") or result.get("note"),
+                                           ensure_ascii=False) if kind == "many" else \
+                            json.dumps({k: result.get(k) for k in ("picked", "answers", "note")},
+                                       ensure_ascii=False)
+                    else:
+                        reply = result
+                    fails = getattr(chain, "failures", None)
+                    if not err and fails:
+                        err = "; ".join(f"{n}: {r}" for n, r in fails)
+                    _write_turn({
+                        "t": datetime.now().isoformat(timespec="seconds"),
+                        "project": project, "user": text, "reply": reply, "error": err,
+                        "ms": round((time.monotonic() - t0) * 1000),
+                        "provider": getattr(chain, "last_provider", None),
+                        "model": getattr(chain, "last_model", None),
+                        "context_chars": getattr(_LOG, "ctx", 0),
+                        "matched_project": matched,
+                    })
+                except Exception:
+                    pass
+                _LOG.depth = 0
+        return wrap
+    return deco
+
+
 def norm_key(key: str) -> str:
     """Match model JSON keys to project names: strip spaces and leading emoji, lowercase."""
     k = str(key).strip()
@@ -85,6 +162,7 @@ def _complete(brain_root: Path, chain, system: str, user: str, today: date,
     if not managers.reserve_live(brain_root, today, need, LIVE_DAILY_CAP):
         return None
     text = ""
+    _LOG.ctx = getattr(_LOG, "ctx", 0) + len(system) + len(user)
     try:
         try:
             reply = chain.complete("cheap", system, [ChatMessage("user", user)])
@@ -134,6 +212,7 @@ def _honest(owner_text: str, reply: str) -> str:
     return reply
 
 
+@_logged("say")
 def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     """One manager answers. Raises ValueError for an unknown project. Never returns blank."""
     _known(brain_root, project)
@@ -168,8 +247,6 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     reply = _complete(brain_root, chain, system, user, today)
     if reply is None:
         return OUT_OF_BUDGET
-    from datetime import datetime
-
     from . import builds
 
     if parsed := builds.parse_build(reply):
@@ -209,6 +286,7 @@ def _parse_many(reply: str, live: list[str]) -> dict[str, str]:
     return out
 
 
+@_logged("many")
 def say_many(brain_root: Path, projects: list[str], text: str, chain,
              today: date) -> dict[str, str]:
     """Several managers answer in ONE provider call. EEN projects get their fixed text
@@ -313,6 +391,7 @@ def candidates(brain_root: Path, text: str, today: date, limit: int = 10) -> lis
     return [m.project for m in recent[:limit]]
 
 
+@_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the managers, picks those that fit, collects their answers.
     Returns picked, answers, ranked, note. EEN and closed projects are never sent to

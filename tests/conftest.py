@@ -46,3 +46,9 @@ def _always_present(monkeypatch, request):
     if request.module.__name__.endswith("test_presence"):
         return
     monkeypatch.setattr(presence, "is_present", lambda run=None: True)
+
+
+@pytest.fixture(autouse=True)
+def _room_log_dir(tmp_path_factory, monkeypatch):
+    """Keep the chat log of tests out of the real ~/brain."""
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(tmp_path_factory.mktemp("roomlog")))

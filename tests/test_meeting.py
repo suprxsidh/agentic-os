@@ -586,3 +586,20 @@ def test_candidates_match_plural_and_singular(tmp_path):
     got = meeting.candidates(root, "do u remember the world game project?", T)
     assert got[0] == "worlds-game"
     assert meeting.candidates(root, "any guitars?", T)[0] == "guitar-app"
+
+
+def test_turns_are_logged_and_log_failure_is_ignored(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(logs))
+    brain = _brain(tmp_path / "b", ["alpha"])
+    assert meeting.say(brain, "alpha", "how is it", Chain(answer="Fine."), T) == "Fine."
+    meeting.kai_route(brain, "alpha status", Chain(picks=["alpha"]), T)
+    rows = [json.loads(x) for f in logs.glob("*.jsonl") for x in f.read_text().splitlines()]
+    assert len(rows) == 2
+    assert rows[0]["project"] == "alpha" and rows[0]["user"] == "how is it"
+    assert rows[0]["reply"] == "Fine." and rows[0]["context_chars"] > 0
+    assert rows[1]["matched_project"] == ["alpha"]
+    bad = tmp_path / "file"
+    bad.write_text("x")
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(bad / "sub"))  # cannot be created
+    assert meeting.say(brain, "alpha", "again", Chain(answer="Ok."), T) == "Ok."
