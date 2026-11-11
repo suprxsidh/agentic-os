@@ -207,3 +207,76 @@ def test_near_deadline_line_comes_first_for_a_pick(tmp_path):
     chain = MChain(picks=["stride"], answer="Do the demo.")
     res = meeting.kai_route(root, "im dead tired. just tell me what to do tonight. ONE thing", chain, T2)
     assert res["note"].startswith("live guitar test of Practice mode (guitar-app) is tomorrow")
+
+
+# ---- 4. names, aliases, open
+@pytest.mark.parametrize("line", ["open yt automator", "whats the plan for yt-automator", "turn yt automator into a sub?",
+                                  "yt automator, i want to sell it", "YT-Automator 2.0 status"])
+def test_yt_automator_name_forms_resolve(tmp_path, line):
+    from test_meeting import _brain
+
+    root = _brain(tmp_path, ["yt-automator-2-0", "guitar-app", "anilist-continue", "masters-27"])
+    live = list(meeting._live_names(root, T2))
+    named, _ = meeting.find_named(root, live, line)
+    assert named == ["yt-automator-2-0"]
+
+
+def test_alias_names_resolve(tmp_path):
+    from test_meeting import _brain
+
+    root = _brain(tmp_path, ["yt-automator-2-0", "guitar-app", "anilist-continue"])
+    (root / "kai").mkdir(exist_ok=True)
+    (root / "kai" / "aliases.json").write_text(json.dumps({"fretcoach": "guitar-app",
+        "the anime one": "anilist-continue", "yt automator": "yt-automator-2-0"}))
+    live = list(meeting._live_names(root, T2))
+    assert meeting.find_named(root, live, "i was supposed to test fretcoach")[0] == ["guitar-app"]
+    assert meeting.find_named(root, live, "status of the anime one")[0] == ["anilist-continue"]
+
+
+def test_open_hobby_uses_hub_and_tells_session_the_path(tmp_path, monkeypatch):
+    from test_meeting import Chain as MChain, _brain
+
+    hub, folder = tmp_path / "stuff", tmp_path / "yt"
+    hub.mkdir()
+    folder.mkdir()
+    root = _brain(tmp_path / "b", ["yt-automator-2-0"])
+    (root / "projects" / "yt-automator-2-0.md").write_text(f"# yt\n**Path:** {folder}\n")
+    monkeypatch.setenv("KAI_HUB_DIR", str(hub))
+    seen = []
+    monkeypatch.setattr(meeting, "LAUNCHER", lambda cwd, prompt="": (seen.append((cwd, prompt)), (True, ""))[1])
+    res = meeting.kai_route(root, "open yt automator", MChain(), T2)
+    assert seen[0][0] == str(hub) and str(folder) in seen[0][1] and "yt-automator-2-0" in seen[0][1]
+    assert res["opened"] and str(hub) in res["note"] and str(folder) in res["note"]
+
+
+def test_open_freelance_uses_own_folder(tmp_path, monkeypatch):
+    from test_meeting import Chain as MChain, _brain
+
+    hub, folder = tmp_path / "stuff", tmp_path / "vy"
+    hub.mkdir()
+    folder.mkdir()
+    root = _brain(tmp_path / "b", ["vyoma"])
+    (root / "projects" / "vyoma.md").write_text(f"# vyoma\n**Path:** {folder}\n")
+    monkeypatch.setenv("KAI_HUB_DIR", str(hub))
+    seen = []
+    monkeypatch.setattr(meeting, "LAUNCHER", lambda cwd, prompt="": (seen.append((cwd, prompt)), (True, ""))[1])
+    meeting.kai_route(root, "open vyoma", MChain(), T2)
+    assert seen == [(str(folder), "")]
+
+
+def test_wezterm_launch_passes_prompt(monkeypatch):
+    import subprocess
+
+    cmds = []
+
+    class P:
+        def wait(self, timeout=None): return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (cmds.append(cmd), P())[1])
+    meeting.wezterm_launch("/x", "Work on y")
+    assert cmds[0][-1] == "Work on y" and "--cwd" in cmds[0]
+
+
+def test_manager_notes_never_repeat(tmp_path):
+    m = managers.Manager(project="g", notes=["alias: fretcoach", "alias: fretcoach", "b"])
+    assert managers.render(m).count("alias: fretcoach") == 1

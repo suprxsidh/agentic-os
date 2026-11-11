@@ -14,6 +14,7 @@ T = date(2026, 11, 5)
 def logdir(tmp_path_factory, monkeypatch):
     d = tmp_path_factory.mktemp("roomlog")
     monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(d))
+    monkeypatch.setenv("KAI_HUB_DIR", "")  # no hub: open uses the project folder
     return d
 
 

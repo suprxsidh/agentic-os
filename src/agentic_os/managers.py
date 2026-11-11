@@ -108,7 +108,7 @@ def render(m: Manager) -> str:
            "", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
     out += ["", "## Notes"]
-    out += [f"- {_one_line(n)}" for n in m.notes[-_MAX_LIST * 4:]]
+    out += [f"- {n}" for n in list(dict.fromkeys(_one_line(n) for n in m.notes))[-_MAX_LIST * 4:]]
     out += ["", "## Deadlines"]
     out += [f"- {_one_line(x)}" for x in m.deadlines]
     return "\n".join(out) + "\n"

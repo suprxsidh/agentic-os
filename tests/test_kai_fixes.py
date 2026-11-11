@@ -200,7 +200,7 @@ def test_open_it_uses_focus_path_and_stub_launcher(tmp_path, monkeypatch):
     (root / "projects" / "guitar-app.md").write_text(f"# g\n**Path:** {folder}\n")
     _seed_turn(root, "guitar-app")
     seen = []
-    monkeypatch.setattr(meeting, "LAUNCHER", lambda p: (seen.append(p), (True, ""))[1])
+    monkeypatch.setattr(meeting, "LAUNCHER", lambda p, prompt="": (seen.append(p), (True, ""))[1])
     res = meeting.kai_route(root, "k open it", Chain(), T)
     assert seen == [str(folder)] and res["opened"] and "Opened guitar-app" in res["note"]
     assert res["path"] == str(folder)
@@ -211,7 +211,7 @@ def test_open_failure_never_claims_success(tmp_path, monkeypatch):
     folder.mkdir()
     root = _brain(tmp_path / "b", ["guitar-app"])
     (root / "projects" / "guitar-app.md").write_text(f"# g\n**Path:** {folder}\n")
-    monkeypatch.setattr(meeting, "LAUNCHER", lambda p: (False, "wezterm exited with code 1"))
+    monkeypatch.setattr(meeting, "LAUNCHER", lambda p, prompt="": (False, "wezterm exited with code 1"))
     res = meeting.kai_route(root, "open guitar-app", Chain(), T)
     assert res["opened"] is False and "Opened" not in res["note"] and "claude" in res["note"]
 

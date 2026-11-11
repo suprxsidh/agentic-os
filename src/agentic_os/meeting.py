@@ -415,7 +415,12 @@ def classify(text: str) -> str:
 
 
 def _name_tokens(name: str) -> list[str]:
-    return [_stem(w) for w in re.findall(r"[a-z0-9]+", name.lower())]
+    """Stemmed words of a project name. Trailing version numbers are dropped, so "yt automator"
+    names yt-automator-2-0 and "masters" names masters-27."""
+    toks = [_stem(w) for w in re.findall(r"[a-z0-9]+", name.lower())]
+    while len(toks) > 1 and toks[-1].isdigit():
+        toks.pop()
+    return toks
 
 
 def name_in_text(live: list[str], text: str) -> str:
@@ -1122,16 +1127,23 @@ _WHERE = re.compile(r"\bwhere\b[^?]{0,30}\b(it|folder|repo|directory|path|projec
 OPEN_WAIT_S = 3
 
 
-def wezterm_launch(path: str) -> tuple[bool, str]:
-    """Open a WezTerm window in `path` running claude. (True, "") only if the command ran:
-    exit 0, or still running after 3 s (that process is then the window itself)."""
+def hub_dir() -> str:
+    """Where hobby projects open: the hub folder (env KAI_HUB_DIR, "" = none). "" if missing."""
+    d = os.path.expanduser(os.environ.get("KAI_HUB_DIR", "~/opencode-projects/stuff"))
+    return d if d and os.path.isdir(d) else ""
+
+
+def wezterm_launch(path: str, prompt: str = "") -> tuple[bool, str]:
+    """Open a WezTerm window in `path` running claude (with `prompt` as its first message).
+    (True, "") only if the command ran: exit 0, or still running after 3 s (that process is
+    then the window itself)."""
     import shutil
 
     from . import builds
 
     exe = shutil.which("wezterm") or "/opt/homebrew/bin/wezterm"
     try:
-        proc = subprocess.Popen([exe, "start", "--cwd", path, "--", builds._claude_binary()],
+        proc = subprocess.Popen([exe, "start", "--cwd", path, "--", builds._claude_binary()] + ([prompt] if prompt else []),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as exc:
@@ -1179,9 +1191,14 @@ def open_route(brain_root: Path, text: str, focus: str, today: date) -> dict | N
     if not os.path.isdir(path):
         return _plain(f"The folder {path} is not there. Check the Path line in the {project} note.",
                       project, path=path)
-    ok, why = LAUNCHER(path)
+    hub = "" if managers.freelance_state(project) else hub_dir()
+    prompt = (f"Work on {project}. Its folder is {path}. Its brain note is "
+              f"~/brain/projects/{project}.md: read it first, then wait for my instructions.") if hub else ""
+    ok, why = LAUNCHER(hub or path, prompt)
     if ok:
-        return _plain(f"Opened {project} in a WezTerm window at {path}, running claude.", project,
+        where = f"at {hub}, running claude. I told the session the folder is {path}" if hub \
+            else f"at {path}, running claude"
+        return _plain(f"Opened {project} in a WezTerm window {where}.", project,
                       path=path, opened=True)
     return _plain(f"I could not open it ({why}). Run this yourself: cd \"{path}\" && claude",
                   project, path=path, opened=False)
