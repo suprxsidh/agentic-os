@@ -719,3 +719,39 @@ def test_reply_other_words_ignore_open_build_job(tmp_path, monkeypatch):
     root = _brain(tmp_path, {"a": None})
     monkeypatch.setattr(builds, "open_jobs", lambda r, p: [_fake_job()])
     assert "blocked" in managers.reply(root, "a", "blocked", T)
+
+
+def _note(tmp_path, name, text):
+    d = tmp_path / "projects"
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.md").write_text(text)
+
+
+def test_about_order_and_cap(tmp_path):
+    _note(tmp_path, "p", "# P\n\nFirst para here.\n\n## What it is\nSection text.\n\n## Current state\nStatus line\n")
+    assert managers.about(tmp_path, "p") == "Section text."
+    (tmp_path / "kai" / "managers").mkdir(parents=True)
+    (tmp_path / "kai" / "managers" / "q.md").write_text("# Manager: q\nband: active\nwhat: A thing.\n")
+    _note(tmp_path, "q", "# Q\n\nProse para.\n")
+    assert managers.about(tmp_path, "q") == "A thing."
+    _note(tmp_path, "r", "# R\n\nProse para one.\nstill one.\n\n- Status: x\n")
+    assert managers.about(tmp_path, "r") == "Prose para one. still one."
+    (tmp_path / "kai" / "about").mkdir(parents=True)
+    (tmp_path / "kai" / "about" / "p.md").write_text("---\nx: 1\n---\n# P\n\n" + "a" * 2000)
+    assert managers.about(tmp_path, "p") == "a" * 1500
+
+
+def test_about_blank_for_work_projects(tmp_path):
+    _note(tmp_path, "w", "# W\n\n**Path:** ~/Intern Projects/w\n\nSecret work text.\n")
+    assert managers.about(tmp_path, "w") == ""
+    _note(tmp_path, "blue-ocean", "# BO\n\nText.\n")
+    assert managers.about(tmp_path, "blue-ocean") == ""
+
+
+def test_is_een_work_names_and_note_text(tmp_path):
+    assert managers.is_een(tmp_path, "blue-ocean")
+    assert managers.is_een(tmp_path, "emergein-ainvcf-app")
+    _note(tmp_path, "z", "# Z\n\nBuilt at Eagle Eye Networks.\n")
+    assert managers.is_een(tmp_path, "z")
+    _note(tmp_path, "ok", "# OK\n\nPersonal toy.\n")
+    assert not managers.is_een(tmp_path, "ok")

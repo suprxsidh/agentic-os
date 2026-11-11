@@ -399,14 +399,92 @@ def reserve_live(brain_root: Path, today: date, need: int, cap: int) -> bool:
         return True
 
 
+_WORK_NAMES = {"blue-ocean", "emergein-ainvcf-app"}
+_WORK_MARKERS = ("intern projects", "eagle eye", "emergein")
+
+
 def is_een(brain_root: Path, project: str) -> bool:
     """EEN or other work project: by name (spheres.py rule) or by folder."""
     from .spheres import sphere_for_text
 
     if sphere_for_text(project.replace("-", " ").replace("_", " ")) == "work":
         return True
+    if project in _WORK_NAMES:
+        return True
     path = project_paths(brain_root).get(project, "").lower()
-    return "eagle eye" in path or "intern projects" in path
+    if "eagle eye" in path or "intern projects" in path:
+        return True
+    try:
+        note = (brain_root / "projects" / f"{project}.md").read_text(errors="replace").lower()
+    except (OSError, ValueError):
+        return False
+    return any(k in note for k in _WORK_MARKERS)
+
+
+ABOUT_CHARS = 1500
+
+
+def _section(lines: list[str], title: str) -> str:
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("#") and ln.lstrip("# ").strip().lower() == title:
+            out: list[str] = []
+            for nxt in lines[i + 1:]:
+                if nxt.lstrip().startswith("#"):
+                    break
+                out.append(nxt)
+            return "\n".join(out).strip()
+    return ""
+
+
+def _strip_front(text: str) -> str:
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                lines = lines[i + 1:]
+                break
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("# ")):
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
+def about(brain_root: Path, project: str) -> str:
+    """What a project IS, never its status. Order: kai/about/<project>.md, the brain
+    note's "What it is" section, a `what:` field, the first prose paragraph.
+    At most 1,500 chars. "" for work projects or when nothing is found."""
+    try:
+        _check_name(project)
+        if is_een(brain_root, project):
+            return ""
+        f = brain_root / "kai" / "about" / f"{project}.md"
+        if f.is_file():
+            body = _strip_front(f.read_text(errors="replace"))
+            if body:
+                return body[:ABOUT_CHARS]
+        note_f = brain_root / "projects" / f"{project}.md"
+        note = note_f.read_text(errors="replace") if note_f.is_file() else ""
+        sec = _section(note.splitlines(), "what it is")
+        if sec:
+            return sec[:ABOUT_CHARS]
+        for src in (managers_dir(brain_root) / f"{project}.md", note_f):
+            if not src.is_file():
+                continue
+            for ln in src.read_text(errors="replace").splitlines():
+                m = re.match(r"\s*what\s*:\s*(.+)", ln, re.I)
+                if m:
+                    return m.group(1).strip()[:ABOUT_CHARS]
+        para: list[str] = []
+        for ln in note.splitlines():
+            t = ln.strip()
+            if not t or t.startswith(("#", "-", "*", ">", "|", "---")) or \
+                    re.match(r"\**(path|status|blocked on|next 3)\b", t, re.I):
+                if para:
+                    break
+                continue
+            para.append(t)
+        return " ".join(para)[:ABOUT_CHARS]
+    except (OSError, ValueError):
+        return ""
 
 
 def _plan_head(brain_root: Path, project: str, lines: int = PLAN_HEAD_LINES,
