@@ -153,6 +153,34 @@ def _build_field(root, project: str) -> dict | None:
     return {"id": jobs[0].id, "status": jobs[0].status, "request": jobs[0].request}
 
 
+def _ledger_turn(root, project: str, text: str, chain, today, source: str, default_project):
+    """Record what he stated in every relevant file. None: not a statement, route as usual.
+    A ledger failure never blocks the chat."""
+    try:
+        from . import managers, record
+
+        if project and managers.is_een(root, project):
+            return None
+        return record.handle_turn(root, text, chain, today, source, default_project)
+    except Exception:
+        return None
+
+
+def _ledger_cmd(args) -> int:
+    from . import record
+
+    root, today = brain_root(), date.today()
+    if args.action == "list":
+        rows = record.read_ledger(root)[-20:]
+        print("\n".join(record.format_entry(r) for r in rows) or "ledger is empty")
+    elif args.action == "undo":
+        print(record.undo(root, today, args.id))
+    else:
+        lines = record.check(root, today)
+        print("\n".join(lines) or "no drift found")
+    return 0
+
+
 def _meeting_verb(args) -> dict:
     """Run one meeting-room verb. Raises ValueError with a plain message."""
     from datetime import date as _date
@@ -181,7 +209,12 @@ def _meeting_verb(args) -> dict:
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say -- <project> <text...>")
         chain = _LazyChain()
-        text = meeting.say(root, parts[0], " ".join(parts[1:]), chain, today)
+        said = " ".join(parts[1:])
+        led = _ledger_turn(root, parts[0], said, chain, today, f"manager:{parts[0]}", parts[0])
+        if led is not None:
+            return {"project": parts[0], "text": led["note"], "build": _build_field(root, parts[0]),
+                    "error": _failure_text(chain, True)}
+        text = meeting.say(root, parts[0], said, chain, today)
         return {"project": parts[0], "text": text, "build": _build_field(root, parts[0]),
                 "error": _failure_text(chain, _real_answer(text))}
     if args.action in ("ready", "stopbuild"):
@@ -202,8 +235,22 @@ def _meeting_verb(args) -> dict:
         if not parts:
             raise ValueError("usage: agentic managers kai <text>")
         chain = _LazyChain()
-        res = meeting.kai_route(root, " ".join(parts), chain, today)
+        said = " ".join(parts)
+        led = _ledger_turn(root, "", said, chain, today, "room", None)
+        if led is not None:
+            return {"picked": [], "answers": {}, "ranked": [], "actions": [], "note": led["note"],
+                    "error": _failure_text(chain, True)}
+        res = meeting.kai_route(root, said, chain, today)
         res.setdefault("actions", [])
+        if res["actions"]:
+            try:
+                from . import record
+
+                line = record.after_actions(root, said, res["actions"], today, "room")
+                if line:
+                    res["note"] = f"{res.get('note', '')} {line}".strip()
+            except Exception:
+                pass
         answered = any(_real_answer(a) for a in res.get("answers", {}).values()) \
             or bool(res.get("actions"))
         res["error"] = _failure_text(chain, answered)
@@ -354,7 +401,13 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("word", nargs="*")
     p_mgr.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
 
+    p_led = sub.add_parser("ledger", help="Kai ledger: list, undo <id>, check")
+    p_led.add_argument("action", choices=["list", "undo", "check"])
+    p_led.add_argument("id", nargs="?")
+
     args = ap.parse_args(argv)
+    if args.cmd == "ledger":
+        return _ledger_cmd(args)
     if args.cmd == "managers":
         if args.action == "reply" and args.word and args.word[0] not in (
                 "active", "stale", "blocked", "done", "closed", "home"):

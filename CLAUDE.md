@@ -198,3 +198,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - `ProviderChain`: one retry after 1.5 s on `HTTP 429/5xx`, 90 s total deadline, `failures` list of `(provider, safe reason)`. `safe_reason` strips keys, URLs, Bearer tokens. Never log raw provider errors.
 - The CLI `say`/`broadcast`/`kai` JSON carries `error`. The room reads it only on exit 0 (non-zero exit means a CLI error). It shows "Models unavailable. <reason>" with Retry.
 - Known gap: `meeting.candidates` matches whole words, so "world" does not match `worlds-game`.
+
+## Ledger: record everywhere (built 2026-11-11)
+
+- `src/agentic_os/record.py`: `record()` applies validated updates (state, deadline, alias, idea, decision, preference, fact) to every affected file, field by field. Log: `~/brain/kai/ledger.jsonl` (env `KAI_LEDGER_DIR`). Backups: `~/brain/_ledger-backup/<date>/`.
+- Hook: `cli._ledger_turn` runs before `say` and `kai`. One cheap-model extraction per statement; questions skip it. Unclear project or status gives one question, no write. Receipt ends "Updated: ... Undo?"; "undo" reverses the last record.
+- EEN is refused. Deletes and outward actions become an ask. Done projects use `hard_completed`.
+- CLI: `agentic ledger list|undo <id>|check` (check = drift report, read-only).
+- Not built: weekly drift call from the heartbeat.

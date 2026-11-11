@@ -444,8 +444,8 @@ def reserve_live(brain_root: Path, today: date, need: int, cap: int) -> bool:
 _WORK_NAMES = {"videosearch", "eagle-eye-networks"}
 _WORK_HEADER = re.compile(r"\bEEN\b|eagle eye", re.I)
 # Freelance label (no behaviour change yet): project -> state.
-FREELANCE = {"vyoma": "active", "blue-ocean": "done", "emergein-ainvcf-app": "done",
-             "yt-automator-2-0": "done"}
+# yt-automator-2-0 left this list 2026-11-11: repurposed as an active personal hobby project.
+FREELANCE = {"vyoma": "active", "blue-ocean": "done", "emergein-ainvcf-app": "done"}
 
 
 def freelance_state(project: str) -> str:
