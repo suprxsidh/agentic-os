@@ -237,8 +237,9 @@ def test_reminder_een_never_calls_provider(tmp_path):
 
 
 def test_een_detected_by_folder(tmp_path):
-    root = _brain(tmp_path, {"blue-ocean": "~/Intern Projects/Blue Ocean", "kai": "~/agentic-os"})
-    assert managers.is_een(root, "blue-ocean") and not managers.is_een(root, "kai")
+    root = _brain(tmp_path, {"videosearch2": "~/Eagle Eye Networks/videosearch", "blue-ocean": "~/Intern Projects/Blue Ocean", "kai": "~/agentic-os"})
+    assert managers.is_een(root, "videosearch2") and not managers.is_een(root, "kai")
+    assert not managers.is_een(root, "blue-ocean")  # freelance, not work
 
 
 def test_reminder_provider_failure_falls_back_to_template(tmp_path):
@@ -742,16 +743,17 @@ def test_about_order_and_cap(tmp_path):
 
 
 def test_about_blank_for_work_projects(tmp_path):
-    _note(tmp_path, "w", "# W\n\n**Path:** ~/Intern Projects/w\n\nSecret work text.\n")
+    _note(tmp_path, "w", "# W\n\n**Path:** ~/Eagle Eye Networks/w\n\nSecret work text.\n")
     assert managers.about(tmp_path, "w") == ""
-    _note(tmp_path, "blue-ocean", "# BO\n\nText.\n")
-    assert managers.about(tmp_path, "blue-ocean") == ""
+    _note(tmp_path, "videosearch", "# VS\n\nText.\n")
+    assert managers.about(tmp_path, "videosearch") == ""
 
 
 def test_is_een_work_names_and_note_text(tmp_path):
-    assert managers.is_een(tmp_path, "blue-ocean")
-    assert managers.is_een(tmp_path, "emergein-ainvcf-app")
-    _note(tmp_path, "z", "# Z\n\nBuilt at Eagle Eye Networks.\n")
+    assert managers.is_een(tmp_path, "videosearch")
+    assert managers.is_een(tmp_path, "eagle-eye-networks")
+    assert not managers.is_een(tmp_path, "blue-ocean")
+    _note(tmp_path, "z", "# Z\n\n**Status:** active, built at Eagle Eye Networks.\n")
     assert managers.is_een(tmp_path, "z")
     _note(tmp_path, "ok", "# OK\n\nPersonal toy.\n")
     assert not managers.is_een(tmp_path, "ok")

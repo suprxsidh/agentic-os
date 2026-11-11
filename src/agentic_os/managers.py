@@ -264,9 +264,50 @@ def project_paths(brain_root: Path) -> dict[str, str]:
             raw = read_project_path(brain_root, note.stem)
         except (OSError, ValueError):
             continue
+        if not raw:
+            raw = _backtick_path(note)
         if raw:
             out[note.stem] = os.path.normpath(os.path.expanduser(raw))
     return out
+
+
+_BACKTICK_PATH = re.compile(r"^\s*Path:\s*`([^`\n]+)`", re.M)
+
+
+def _backtick_path(note: Path) -> str | None:
+    """Notes that write a backticked Path line instead of the bold form."""
+    try:
+        m = _BACKTICK_PATH.search("\n".join(note.read_text(errors="replace").splitlines()[:12]))
+    except OSError:
+        return None
+    return m.group(1).strip() if m else None
+
+
+DEFAULT_FOLDER_NOTES = ("opencode-projects", "coding-projects", "claudecode-projects")
+
+
+def _alias_file(brain_root: Path) -> dict:
+    import json
+
+    try:
+        data = json.loads((brain_root / "kai" / "aliases.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def aliases(brain_root: Path) -> dict[str, str]:
+    """lowercase nickname -> project, from ~/brain/kai/aliases.json. Keys that start
+    with "_" are settings, not aliases."""
+    return {str(k).strip().lower(): str(v) for k, v in _alias_file(brain_root).items()
+            if not str(k).startswith("_") and isinstance(v, str) and str(k).strip()}
+
+
+def folder_notes(brain_root: Path) -> set[str]:
+    """Notes that stand for a folder of projects, never a project to work on."""
+    extra = _alias_file(brain_root).get("_folders")
+    return set(DEFAULT_FOLDER_NOTES) | {x for x in (extra if isinstance(extra, list) else [])
+                                         if isinstance(x, str)}
 
 
 def _project_for_cwd(paths: dict[str, str], cwd: str) -> str | None:
@@ -399,11 +440,17 @@ def reserve_live(brain_root: Path, today: date, need: int, cap: int) -> bool:
         return True
 
 
-_WORK_NAMES = {"blue-ocean", "emergein-ainvcf-app"}
-_WORK_MARKERS = ("intern projects", "eagle eye", "emergein")
-# Phrases that mark a work project when they sit in the note's own header or Path line.
-_WORK_HEADER = re.compile(
-    r"work project|work repo|\bEEN\b|eagle eye|intern projects|emergein", re.I)
+# The only work project is EEN (Eagle Eye Networks). Freelance projects are not work.
+_WORK_NAMES = {"videosearch", "eagle-eye-networks"}
+_WORK_HEADER = re.compile(r"\bEEN\b|eagle eye", re.I)
+# Freelance label (no behaviour change yet): project -> state.
+FREELANCE = {"vyoma": "active", "blue-ocean": "done", "emergein-ainvcf-app": "done",
+             "yt-automator-2-0": "done"}
+
+
+def freelance_state(project: str) -> str:
+    """"active", "done" or "" (not a freelance project)."""
+    return FREELANCE.get(project, "")
 
 
 def _note_header(note: str) -> str:
@@ -417,22 +464,18 @@ def _note_header(note: str) -> str:
 
 
 def is_een(brain_root: Path, project: str) -> bool:
-    """EEN or other work project: by name (spheres.py rule) or by folder."""
-    from .spheres import sphere_for_text
-
-    if sphere_for_text(project.replace("-", " ").replace("_", " ")) == "work":
-        return True
+    """EEN work project: by name, by folder under Eagle Eye Networks, or a note that
+    says EEN or Eagle Eye in its own title, Path or Status line."""
     if project in _WORK_NAMES:
         return True
     path = project_paths(brain_root).get(project, "").lower()
-    if "eagle eye" in path or "intern projects" in path:
+    if "eagle eye" in path:
         return True
     try:
         raw = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
     except (OSError, ValueError):
         return False
-    note = raw.lower()
-    return any(k in note for k in _WORK_MARKERS) or bool(_WORK_HEADER.search(_note_header(raw)))
+    return bool(_WORK_HEADER.search(_note_header(raw)))
 
 
 ABOUT_CHARS = 1500

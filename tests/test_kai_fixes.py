@@ -14,18 +14,34 @@ def _note(root, name, body):
     managers.save_manager(root, managers.Manager(name, last_contact=T))
 
 
-# ---- 1. privacy: work markers in the note header or Path
+# ---- 1. privacy: only EEN is work (header, Path or name)
 @pytest.mark.parametrize("header", [
-    "# YT\n\n**Path:** ~/YT Automator 2.0\n**Status:** active - work project (PDFs)\n",
-    "# X\n**Status:** active, work repo\n",
-    "# X\n**Status:** EEN side task\n",
+    "# X\n**Status:** active, EEN side task\n",
     "# X\n**Path:** ~/Eagle Eye Networks/x\n",
-    "# X\n**Path:** ~/Intern Projects/y\n",
-    "# X\n**Status:** emergein clone\n",
+    "# Eagle Eye thing\n",
 ])
-def test_work_marker_in_header_is_work(tmp_path, header):
+def test_een_marker_in_header_is_work(tmp_path, header):
     _note(tmp_path, "proj-w", header + "\n## State\nfine\n")
     assert managers.is_een(tmp_path, "proj-w")
+
+
+@pytest.mark.parametrize("name,header", [
+    ("yt-automator-2-0", "# YT\n**Path:** ~/YT Automator 2.0\n**Status:** active, work project\n"),
+    ("blue-ocean", "# Blue Ocean\n**Path:** ~/Intern Projects/Blue Ocean\n"),
+    ("emergein-ainvcf-app", "# emergein\n**Status:** intern task\n"),
+    ("vyoma", "# Vyoma\n**Path:** /Users/x/Vyoma\n"),
+])
+def test_freelance_is_not_work(tmp_path, name, header):
+    _note(tmp_path, name, header)
+    assert not managers.is_een(tmp_path, name)
+
+
+def test_work_names_and_freelance_label(tmp_path):
+    _note(tmp_path, "videosearch", "# v\n")
+    assert managers.is_een(tmp_path, "videosearch")
+    assert managers.freelance_state("vyoma") == "active"
+    assert managers.freelance_state("blue-ocean") == "done"
+    assert managers.freelance_state("kai") == ""
 
 
 def test_personal_note_with_long_update_line_is_not_work(tmp_path):
@@ -34,12 +50,11 @@ def test_personal_note_with_long_update_line_is_not_work(tmp_path):
     assert not managers.is_een(tmp_path, "agentic-os")
 
 
-def test_real_yt_automator_line_never_reaches_router(tmp_path):
+def test_een_line_never_reaches_router(tmp_path):
     root = _brain(tmp_path, ["guitar-app"])
-    _note(root, "yt-automator-2-0",
-          "# YT Automator 2.0\n\n**Path:** ~/YT Automator 2.0\n"
-          "**Status:** active — work project (manager deliverables)\n")
+    _note(root, "eagle-eye-networks",
+          "# EEN\n**Path:** ~/Eagle Eye Networks/videosearch\n**Status:** active\n")
     chain = Chain(picks=["guitar-app"])
     meeting.kai_route(root, "what should i work on", chain, T)
     for c in chain.calls:
-        assert "yt-automator" not in c[2][0].content.lower()
+        assert "eagle" not in c[2][0].content.lower()
