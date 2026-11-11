@@ -35,12 +35,17 @@ NO_ANSWER_LINE = "No answer came back from the model. Ask again."
 NO_FIT_NOTE = "No project fits that. Nobody sits down."
 ROUTE_FAIL_NOTE = "I could not route that right now."
 
-_VOICE_RULES = ("Speak to him in the second person (you). Be a little sassy, warm and short, "
+_VOICE_RULES = ("Speak to him in the second person (you). He is Suprasidh. You are Kai: never "
+                "call him Kai. Be a little sassy, warm and short, "
                 "no emoji. Never invent facts. Never use the words digest, owner, "
                 '"the project text" or "my notes say". Never explain how you picked a project. ')
+_PROOF_RULE = ("If the text does not prove it, say you do not know and ask him one short "
+               "question. Passing unit tests do not prove a live test, a real run or a "
+               "release happened. Never answer yes to \"did I test or try X live\" unless "
+               "the text says he did it live. ")
 _CHAT_SYSTEM = ("You are the manager of one project, speaking to him. " + _VOICE_RULES +
                 "Answer in 1 to 3 plain sentences. "
-                "Use only the project text you are given. If it does not say, say you do not know. "
+                "Use only the project text you are given. If it does not say, say you do not know. " + _PROOF_RULE +
                 "You cannot change, close, build or schedule anything in this chat, except that a "
                 "BUILD reply below starts a build. Never say you did any of these things. "
                 "When he asks to build, fix or change something in the project, reply with "
@@ -50,7 +55,7 @@ _CHAT_SYSTEM = ("You are the manager of one project, speaking to him. " + _VOICE
                 "something, ask one short question instead of starting a build.")
 _MANY_SYSTEM = ("You voice several project managers to him. " + _VOICE_RULES +
                 "Each speaks in 1 to 2 plain sentences, using only its own text. If it does "
-                "not say, the manager says it does not know. You cannot change, close, build or "
+                "not say, the manager says it does not know. " + _PROOF_RULE + "You cannot change, close, build or "
                 "schedule anything. Never say you did. Reply with one JSON object "
                 'only: {"project": "line", ...} with one key per project.')
 _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit his request. Each line is: name [band] "
@@ -58,14 +63,17 @@ _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit his request. Each line is
                  "means the focus project; \"the other one\" means a different project from the "
                  "chat. Reply with one JSON object only: "
                  '{"picked": ["project", ...], "note": "one short sentence"}. '
-                 "The note speaks to him as Kai (second person) and never talks about picking or "
-                 "matching. List the best fit first, at most 6. Use only the project names given. "
+                 "The note speaks to him as Suprasidh (second person, never call him Kai) and never "
+                 "talks about picking or matching. If he says a project is not the one, never pick "
+                 "it. Never pick a folder note or a project whose date has passed. "
+                 "If the notes cannot prove what he asks, say so in the note. "
+                 "List the best fit first, at most 6. Use only the project names given. "
                  'If none fit, reply {"picked": [], "note": "..."}.')
 _ABOUT_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
                  "He asks what a project IS. Answer from the About text only, in 2 to 4 sentences; "
                  "if he asks for detail or an explanation, up to 8 sentences. "
                  'If the text says "Not in my notes: X", say you do not know X and ask him. '
-                 "Never state its status or what to do next unless he asked. "
+                 "Never state its status or what to do next unless he asked. " + _PROOF_RULE +
                  "Do not start with his name.")
 _VOICE_FALLBACK = ("Warm first, witty second. Dry humor, light teasing. Brief: one to four "
                    "sentences. No filler, no corporate voice. Say his name now and then.")
@@ -244,7 +252,23 @@ def scrub(text: str) -> str:
         (r"\bmy notes say(?: that)?\b", "as far as I know,"),
     ):
         t = re.sub(pat, lambda m, n=new: keep(m, n), t, flags=re.I)
+    t = re.sub(r"(?<=[,;:!?.] )Kai(?=,)|^\s*Kai(?=,)", "Suprasidh", t)  # "Kai, you ..."
+    t = re.sub(r",\s*Kai(?=\s*[.!?:;,]|\s*$)", ", Suprasidh", t)  # "right, Kai:"
     return t
+
+
+GREEN_LINE = "Which one do you green-light?"
+GREEN_EVERY = 10
+
+
+def _green_line(brain_root: Path) -> str:
+    """The green-light question, but at most once in 10 turns (else "")."""
+    try:
+        rows = (_log_dir() / f"{date.today().isoformat()}.jsonl").read_text(
+            encoding="utf-8").splitlines()[-(GREEN_EVERY - 1):]
+    except OSError:
+        return GREEN_LINE
+    return "" if any(GREEN_LINE in ln for ln in rows) else GREEN_LINE
 
 
 def _clean_note(note: str, default: str) -> str:
@@ -398,28 +422,76 @@ def name_in_text(live: list[str], text: str) -> str:
     return best
 
 
+_NOT_WORD = re.compile(r"\bnot\s+(?:the\s+|even\s+|that\s+|a\s+)*([a-z0-9][a-z0-9-]*)", re.I)
+_GENERIC = {"app", "apps", "game", "games", "project", "projects", "tool", "thing", "stuff",
+            "work", "test", "that", "this", "with", "from", "kai"}
+_CORRECTION = re.compile(r"^\W*(no|nope|nah|not|wait|i meant|ok switch|switch)\b", re.I)
+
+
+def _alias_hits(brain_root: Path, live: list[str], low: str) -> list[str]:
+    out: list[str] = []
+    for a, proj in managers.aliases(brain_root).items():
+        if proj in live and proj not in out and \
+                re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", low):
+            out.append(proj)
+    return out
+
+
+def _hits(brain_root: Path, live: list[str], text: str) -> list[str]:
+    """Projects the text names: an alias, the whole name, else its first word
+    ("guitar" finds guitar-app). Best tier only."""
+    low = text.lower()
+    out = _alias_hits(brain_root, live, low)
+    exact = name_in_text(live, text)
+    if exact and exact not in out:
+        out.append(exact)
+    if out:
+        return out
+    have = {_stem(w) for w in re.findall(r"[a-z0-9]+", low)}
+    for p in sorted(live):
+        toks = _name_tokens(p)
+        if p.lower() != "kai" and toks and len(toks[0]) >= 4 and toks[0] not in _GENERIC \
+                and toks[0] in have:
+            out.append(p)
+    return out
+
+
+def find_named(brain_root: Path, live: list[str], text: str) -> tuple[list[str], list[str]]:
+    """(named, rejected). A name after "not" ("no not binge") is rejected, not named."""
+    rejected_words = " ".join(m.group(1) for m in _NOT_WORD.finditer(text))
+    cleaned = _NOT_WORD.sub(" ", text)
+    named = _hits(brain_root, live, cleaned)
+    rejected = [p for p in _hits(brain_root, live, rejected_words) if p not in named] \
+        if rejected_words else []
+    return named, rejected
+
+
 def _resolve(brain_root: Path, text: str, turns: list[dict], focus: str, today: date,
              intent: str) -> tuple[str, str]:
     """(project, follow_up). A code-side pick before any router call. ("", "") = ask the router."""
     live = list(_live_names(brain_root, today))
     seen = _seen(brain_root, turns, today)
+    named_all, rejected = find_named(brain_root, live, text)
+    if focus in rejected:
+        focus = ""
     if _OTHER.search(text):
-        others = [p for p in seen if p != focus]
+        others = [p for p in seen if p != focus and p not in rejected]
         if others:
             return others[0], ""
-        named = name_in_text(live, text)
-        if named and named != focus:
+        named = next((n for n in named_all if n != focus), "")
+        if named:
             return named, ""
         if focus:
             return "", f"We were on {focus}. Which other one, Suprasidh?"
         return "", "Which one do you mean, Suprasidh? Give me a name."
     if intent == "about":
-        named = name_in_text(live, text)
-        if named:
-            return named, ""
+        if named_all:
+            return named_all[0], ""
         if focus and _PRONOUN.search(text):
             return focus, ""
-    elif focus and _PRONOUN.search(text) and not name_in_text(live, text):
+    elif len(named_all) == 1 and (_CORRECTION.search(text) or _PRONOUN.search(text)):
+        return named_all[0], ""
+    elif focus and _PRONOUN.search(text) and not named_all:
         return focus, ""
     return "", ""
 
@@ -433,6 +505,25 @@ def _cap_reply(text: str, sentences: int, chars: int) -> str:
         end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         text = cut[:end + 1] if end > 0 else cut.rstrip()
     return text
+
+
+_LIVE_Q = re.compile(
+    r"\b(did|have|has|had)\s+(i|we|it|you)\b.*\b(test|tested|try|tried|run|ran|play|played|"
+    r"check|checked|use|used|ship|shipped|deploy|deployed|release|released)\b", re.I)
+
+
+def _proof_hint(text: str) -> str:
+    """A reminder line for "did I test X" asks: unit tests are not a live test."""
+    if _LIVE_Q.search(text or ""):
+        return ("\nCheck: he asks if something really happened. Unit tests or a build are not "
+                "a live test. If the text does not say he did it live, say you do not know "
+                "and ask him one question.")
+    return ""
+
+
+def _path_line(brain_root: Path, project: str) -> str:
+    p = managers.project_paths(brain_root).get(project)
+    return f"\nPath: {p}" if p else ""
 
 
 def _next_deadline(m: managers.Manager, today: date) -> str:
@@ -518,6 +609,7 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     note = managers.digest(brain_root, project)
     if note:
         user += f"\nBrain note digest:\n{note}"
+    user += _path_line(brain_root, project)
     plan = _plan_head(brain_root, project, PLAN_LINES, PLAN_CHARS)
     if plan:
         user += f"\nBUILD_PLAN.md (first {PLAN_LINES} lines):\n{plan}"
@@ -525,7 +617,7 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     if hb := history_block(turns, project):
         user += f"\n{hb}"
     user += f"\nKai's voice: {voice_lines(brain_root)}"
-    user += f"\nHe says: {_one_line(text)}"
+    user += f"\nHe says: {_one_line(text)}{_proof_hint(text)}"
     reply = _complete(brain_root, chain, system, user, today)
     if reply is None:
         return OUT_OF_BUDGET
@@ -586,11 +678,11 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
         live.append(p)
         head = f"## {p}\npersonality: {_one_line(m.personality) or 'plain'}"
         note = managers.digest(brain_root, p)
-        blocks[p] = head + (f"\n{note}" if note else "")
+        blocks[p] = head + (f"\n{note}" if note else "") + _path_line(brain_root, p)
     if live:
         owner = ((f"\n\n{history}" if history else "") +
                  f"\n\nKai's voice: {voice_lines(brain_root)}" +
-                 f"\n\nHe says: {_one_line(text)}")
+                 f"\n\nHe says: {_one_line(text)}{_proof_hint(text)}")
         reply = _complete(brain_root, chain, _MANY_SYSTEM, "\n\n".join(blocks[p] for p in live) + owner,
                           today, many_reserve(len(live)))
         if reply is None:
@@ -694,7 +786,7 @@ def _about_answer(brain_root: Path, project: str, text: str, hist: str, chain,
         user += f"Next deadline: {nxt}\n"
     if hist:
         user += f"\n{hist}\n"
-    user += f"\nKai's voice: {voice_lines(brain_root)}\nHe says: {_one_line(text)}"
+    user += f"\nKai's voice: {voice_lines(brain_root)}\nHe says: {_one_line(text)}{_proof_hint(text)}"
     reply = _complete(brain_root, chain, _ABOUT_SYSTEM, user, today, ABOUT_OUTPUT_RESERVE)
     if reply is None:
         return OUT_OF_BUDGET
@@ -715,6 +807,7 @@ WALK_WORDS = {"active": "active", "stale": "stale", "blocked": "blocked", "done"
 WALK_CHOICES = ["Active", "Stale", "Blocked", "Done", "Skip"]
 _WALK_LEADS = ("Next up.", "Okay, you.", "Dust check.", "Alright, next one.", "Your turn, boss.",
                "Do not look away.")
+_HOW_MANY_LEFT = re.compile(r"\bhow many\b.*\b(left|more|remain\w*|to go)\b", re.I)
 _WALK_ASK = "Still active, stale, blocked, done, or park/kill?"
 _SKIP = re.compile(r"^(skip|pass|next)$", re.I)
 _STOP = re.compile(r"^(stop|enough|quit|end|cancel)$", re.I)
@@ -824,7 +917,8 @@ def walk_start(brain_root: Path, today: date, fresh: bool) -> dict:
     if old and not fresh and old.get("phase") == "ask_active":
         return _walk_reply("Stale ones are done. Do the active ones too? yes/no", "", ["Yes", "No"])
     q = walk_queue(brain_root, today, "stale", set())
-    st = {"phase": "stale", "queue": q, "pos": 0, "marked": 0, "skipped": 0, "seen": [],
+    carried = int(old.get("marked", 0)) if old and not old.get("finished") else 0
+    st = {"phase": "stale", "queue": q, "pos": 0, "marked": carried, "skipped": 0, "seen": [],
           "finished": False}
     if not q:
         st["phase"] = "ask_active"
@@ -889,6 +983,11 @@ def walk_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
         return _walk_advance(brain_root, st, today, f"Skipped {p}.")
     if bare.lower().rstrip("s") in ("yes", "no"):
         return _walk_reply(_WALK_ASK, p, WALK_CHOICES)
+    if _HOW_MANY_LEFT.search(t):
+        left = len(st["queue"]) - st["pos"] - 1
+        n = st["marked"]
+        return _walk_reply(f"{left} more after this one ({st['pos'] + 1} of {len(st['queue'])}). "
+                           f"You marked {n} so far. {p}: {_WALK_ASK}", p, WALK_CHOICES)
     word = _walk_word(t)
     if word:
         from . import kai_actions
@@ -913,6 +1012,315 @@ def walk_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
     return None
 
 
+# ---- idea capture ------------------------------------------------------------------
+_IDEA_SAVE = re.compile(
+    r"\b(remember|save|note|log|store|keep)\b[^.?!]{0,40}\b(idea|ideas|both|these|this|that|"
+    r"for later|them|it for later)\b|\bnote (this|that|these|it) (down|for later)\b|"
+    r"\bfor later\b[^?]*$|\bidea:", re.I)
+_IDEA_READ = re.compile(
+    r"\b(what|which|list|show|read|give)\b[^?]{0,40}\bideas?\b", re.I)
+_IDEA_TAIL = re.compile(
+    r"(?:[.,;!]\s+|\s+and\s+|\s+ok\s+)(?:ok\s+|and\s+|pls\s+|please\s+)?(?:remember|save|note|log|store|keep)\b"
+    r"[^.?!]*(?:for later|both|these|this|that|them|idea)s?[^.?!]*[.!]?\s*$", re.I)
+_IDEA_LEAD = re.compile(
+    r"^\W*(?:ok\s+|so\s+|kai[, ]+)?(?:remember|save|note|log)\s+(?:this|that|these)?\s*"
+    r"(?:idea|ideas)?\s*(?:for later)?\s*[:,-]?\s*", re.I)
+_IDEA_QUESTION = re.compile(
+    r"^\W*(?:(?:ok|so|ugh|kai|bruh|hey)[\s,.]+)*(?:did|do|does|have|has|is|was|were|are|can|"
+    r"could|will)\b", re.I)
+_BIG = re.compile(r"\b(app|platform|system|engine|pipeline|agent|dashboard|game|backend|"
+                  r"full|multi|service)\b", re.I)
+
+
+def ideas_path(brain_root: Path) -> Path:
+    env = os.environ.get("KAI_IDEAS_FILE")
+    return Path(env) if env else brain_root / "ideas.md"
+
+
+def idea_size(text: str) -> str:
+    """S, M or L, by code, from length and big words. A guess, not a promise."""
+    n = len(text.split())
+    if _BIG.search(text) and n > 12:
+        return "L"
+    return "S" if n <= 14 and not _BIG.search(text) else "M"
+
+
+def _split_ideas(body: str) -> list[str]:
+    body = re.sub(r"^.*?\bideas?\b[^:]{0,40}:\s*", "", body, count=1, flags=re.I) \
+        if re.match(r"^.{0,40}\bideas?\b[^:]{0,40}:", body, re.I) else body
+    parts = re.split(r"\s*(?:;|,\s*and\s+|\.\s+(?=[A-Za-z])|\s+and\s+(?=something\b))\s*", body)
+    return [p.strip(" .,") for p in parts if len(p.strip(" .,").split()) >= 3]
+
+
+def idea_route(brain_root: Path, text: str, turns: list[dict], today: date) -> dict | None:
+    t = _one_line(text)
+    live = list(_live_names(brain_root, today))
+    question = bool(_IDEA_QUESTION.match(t)) and re.search(r"\bideas?\b", t, re.I)
+    if (_IDEA_READ.search(t) and not _IDEA_SAVE.search(t)) or question:
+        try:
+            rows = [ln[2:].strip() for ln in ideas_path(brain_root).read_text(
+                encoding="utf-8").splitlines() if ln.startswith("- ")]
+        except OSError:
+            rows = []
+        if not rows:
+            return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+                    "note": "No ideas saved yet. Say \"remember this idea\" and I keep it."}
+        shown = rows[-10:]
+        body = " ".join(f"{i}. {r}" for i, r in enumerate(shown, 1))
+        return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+                "note": f"You have {len(rows)} idea{'' if len(rows) == 1 else 's'}. {body}"}
+    if not _IDEA_SAVE.search(t):
+        return None
+    body = _IDEA_TAIL.sub("", t).strip()
+    body = _IDEA_LEAD.sub("", body).strip()
+    if len(body.split()) < 3 and turns:  # "remember this idea" alone: the line before it
+        body = turns[-1]["user"] if not turns[-1]["user"].lower().startswith("remember") else ""
+    if len(body.split()) < 3:
+        return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+                "note": "What is the idea? Tell me in one line and I save it."}
+    named, _ = find_named(brain_root, live, body)
+    items = _split_ideas(body) or [body]
+    out = []
+    for it in items[:5]:
+        n, _ = find_named(brain_root, live, it)
+        proj = n[0] if len(n) == 1 else (named[0] if len(items) == 1 and len(named) == 1 else "")
+        out.append((idea_size(it), proj, it))
+    try:
+        f = ideas_path(brain_root)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "a", encoding="utf-8") as fh:
+            for size, proj, it in out:
+                fh.write(f"- {today.isoformat()} [{size}]{f' ({proj})' if proj else ''} {it}\n")
+    except OSError as exc:
+        return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+                "note": f"I could not save that: {exc.strerror or 'write failed'}. Copy it somewhere safe."}
+    sizes = ", ".join(sz for sz, _, _ in out)
+    return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+            "note": f"Saved {len(out)} idea{'' if len(out) == 1 else 's'} ({sizes}) to ideas.md."}
+
+
+# ---- open a project in WezTerm ---------------------------------------------------------
+_OPEN = re.compile(r"^\W*(?:(?:k|ok|okay|alright|so|then|pls|please|kai)[\s,.]+)*"
+                   r"(?:can (?:u|you)\s+)?(?:open|launch)\s+(?:up\s+)?(?P<rest>.*)$", re.I)
+_WHERE = re.compile(r"\bwhere\b[^?]{0,30}\b(it|folder|repo|directory|path|project)\b", re.I)
+OPEN_WAIT_S = 3
+
+
+def wezterm_launch(path: str) -> tuple[bool, str]:
+    """Open a WezTerm window in `path` running claude. (True, "") only if the command ran:
+    exit 0, or still running after 3 s (that process is then the window itself)."""
+    import shutil
+
+    from . import builds
+
+    exe = shutil.which("wezterm") or "/opt/homebrew/bin/wezterm"
+    try:
+        proc = subprocess.Popen([exe, "start", "--cwd", path, "--", builds._claude_binary()],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        return False, exc.strerror or "could not run wezterm"
+    try:
+        rc = proc.wait(timeout=OPEN_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return True, ""
+    return (True, "") if rc == 0 else (False, f"wezterm exited with code {rc}")
+
+
+LAUNCHER = wezterm_launch  # tests replace this: no real window in tests
+
+
+def _plain(note: str, project: str = "", **kw) -> dict:
+    return {"picked": [project] if project else [], "answers": {}, "ranked": [], "actions": [],
+            "note": note, **kw}
+
+
+def open_route(brain_root: Path, text: str, focus: str, today: date) -> dict | None:
+    t = _one_line(text)
+    live = list(_live_names(brain_root, today))
+    m = _OPEN.match(t)
+    where = bool(_WHERE.search(t)) and not re.search(r"\b(how|run|and)\b", t, re.I)
+    if not m and not where:
+        return None
+    rest = m.group("rest") if m else t
+    named, rej = find_named(brain_root, live, rest)
+    if len(named) == 1:
+        project = named[0]
+    elif not named and focus and focus not in rej and (
+            where or re.match(r"\s*(it|that|this|that one|this one|the project|the folder)?\W*$",
+                              rest, re.I)):
+        project = focus
+    else:
+        if m and re.match(r"\s*(it|that|this|the project)\b", rest, re.I) or where:
+            return _plain("Which project do you mean? Give me a name.")
+        return None  # "open a file ..." is not for the room
+    path = managers.project_paths(brain_root).get(project, "")
+    if not path:
+        return _plain(f"I have no folder for {project} in its note. Add a Path line to the note.",
+                      project)
+    if where:
+        return _plain(f"{project} lives at {path}.", project, path=path)
+    if not os.path.isdir(path):
+        return _plain(f"The folder {path} is not there. Check the Path line in the {project} note.",
+                      project, path=path)
+    ok, why = LAUNCHER(path)
+    if ok:
+        return _plain(f"Opened {project} in a WezTerm window at {path}, running claude.", project,
+                      path=path, opened=True)
+    return _plain(f"I could not open it ({why}). Run this yourself: cd \"{path}\" && claude",
+                  project, path=path, opened=False)
+
+
+# ---- "just do it": propose a build, start only after one yes -------------------------------
+_DOIT = re.compile(
+    r"\bjust\s+do\s+it\b|\bdo\s+it\s+(?:ur|your)\s*self\b|\b(?:can|could)\s+(?:u|you)\s+just\s+"
+    r"(?:do|commit|fix|build|finish|ship)\b|\bjust\s+(?:commit|fix|build|finish|ship)\b|"
+    r"\b(?:u|you)\s+do\s+it\b|\bhandle\s+it\b", re.I)
+_DOIT_FILLER = re.compile(
+    r"\b(can|could)?\s*(u|you)?\s*just\s+do\s+it\s*(ur|your)?\s*self\b|\bjust\s+do\s+it\b|"
+    r"\bwhat\s*ev(er)?s?\s+(is\s+)?left\b|\bfor\s+me\b|\bplease\b|\bpls\b|\blol\b|\bwhatever\b|"
+    r"\bdo\s+it\s+(ur|your)\s*self\b|\b(u|you)\s+do\s+it\b|\bhandle\s+it\b", re.I)
+_OPUS_WORDS = re.compile(r"\b(redesign|rewrite|refactor|architecture|migrate|overhaul)\b", re.I)
+PENDING_MAX_MIN = 30
+
+
+def _state_path(brain_root: Path, name: str) -> Path:
+    env = os.environ.get("KAI_ROOM_LOG_DIR")
+    return (Path(env) if env else brain_root / "kai") / name
+
+
+def _pending_load(brain_root: Path) -> dict | None:
+    try:
+        d = json.loads(_state_path(brain_root, "pending-build.json").read_text(encoding="utf-8"))
+        if datetime.fromisoformat(d["t"]) < _now() - timedelta(minutes=PENDING_MAX_MIN):
+            return None
+        return d if d.get("project") and d.get("brief") else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _pending_set(brain_root: Path, d: dict | None) -> None:
+    f = _state_path(brain_root, "pending-build.json")
+    try:
+        if d is None:
+            f.unlink(missing_ok=True)
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**d, "t": _now().isoformat(timespec="seconds")}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _next_step_text(brain_root: Path, project: str) -> str:
+    mn = re.search(r"Next 3\b[^:\n]*:\s*([^\n]+)", managers.digest(brain_root, project))
+    return _one_line(mn.group(1)) if mn else ""
+
+
+def build_confirm_route(brain_root: Path, text: str, today: date) -> dict | None:
+    """The turn after a build proposal: yes starts it, anything else drops it."""
+    pend = _pending_load(brain_root)
+    if not pend:
+        return None
+    _pending_set(brain_root, None)
+    bare = re.sub(r"[^\w\s]", "", _one_line(text)).strip()
+    if _NO.match(bare):
+        return _plain("Okay, no build.", pend["project"])
+    if not _YES.match(bare):
+        return None
+    from . import builds
+
+    try:
+        job = builds.start_job(brain_root, pend["project"], pend["brief"], pend["model"],
+                               datetime.now().isoformat(timespec="seconds"))
+    except (PermissionError, RuntimeError, ValueError) as exc:
+        return _plain(f"The build did not start: {exc}.", pend["project"])
+    except subprocess.CalledProcessError as exc:
+        lines = str(exc.stderr or "").strip().splitlines()
+        return _plain("The build did not start: " + (_one_line(lines[0]) if lines
+                                                      else "no build branch."), pend["project"])
+    except OSError as exc:
+        return _plain("The build did not start: " + (_one_line(str(exc)) or "OS error."),
+                      pend["project"])
+    return _plain(f"Build started: {pend['brief']} ({job.model}, cap ${job.cap_usd:g}).",
+                  pend["project"])
+
+
+def doit_route(brain_root: Path, text: str, focus: str, today: date) -> dict | None:
+    t = _one_line(text)
+    if not _DOIT.search(t):
+        return None
+    live = list(_live_names(brain_root, today))
+    named, rej = find_named(brain_root, live, t)
+    project = named[0] if len(named) == 1 else (focus if focus and focus not in rej else "")
+    if not project:
+        return _plain("Which project should I build in? Give me a name and I propose it.")
+    sent = next((x for x in re.split(r"(?<=[.!?])\s+", t) if _DOIT.search(x)), t)
+    core = _one_line(_DOIT_FILLER.sub(" ", sent)).strip(" .,!?")
+    core = re.sub(r"^(ok|k|so|then|and|also|bruh)\b[\s,.]*", "", core, flags=re.I).strip(" .,!?")
+    if re.search(r"\bcommit\b", core, re.I):
+        brief = "Commit the uncommitted changes with a clear message. Do not push."
+    elif len(core.split()) >= 3:
+        brief = core[0].upper() + core[1:] + "."
+    else:
+        nxt = _next_step_text(brain_root, project)
+        if not nxt or nxt.lower().startswith(("none", "not set", "tbd")):
+            return _plain(f"I can build in {project}, but I need one line: what should I build? "
+                          "Tell me, then say yes.", project)
+        brief = f"Do the next steps: {nxt[:200]}"
+    model = "opus" if _OPUS_WORDS.search(brief) else "sonnet"
+    cost = "about $1 on sonnet" if model == "sonnet" else "about $4 on opus"
+    _pending_set(brain_root, {"project": project, "brief": brief, "model": model})
+    return _plain(f"I can do that. Project: {project}. Job: {brief} Cost: {cost}. "
+                  "Say yes and I start it.", project, choices=["Yes", "No"])
+
+
+# ---- picks: no past dates, no folder notes ------------------------------------------------
+_PICK = re.compile(
+    r"\bwhat\s+(?:should|do|can|to)\s+(?:i|we)?\s*(?:work\s+on|do|focus|build|tackle|pick)\b|"
+    r"\bwhat(?:'s|s| is)\s+next\b|\bwhat\s+to\s+(?:work\s+on|do)\b|\bone\s+thing\b|"
+    r"\b(tell|give)\s+me\s+(?:what|something|one)\b.*\b(do|work)\b|\bwork\s+on\s+(?:tonight|next)\b",
+    re.I)
+_DATE_KEY = re.compile(
+    r"(?:due|birthday|deadline)\b[^.\n]{0,40}?(\d{4}-\d{2}-\d{2})", re.I)
+
+
+def date_passed(brain_root: Path, project: str, today: date) -> str:
+    """The latest past date when every date for the project is behind us, else ""."""
+    dates: list[date] = []
+    try:
+        m = managers.load_manager(brain_root, project, today)
+        for d in m.deadlines:
+            dates.append(date.fromisoformat(d[:10]))
+    except (ValueError, OSError):
+        pass
+    try:
+        note = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
+        for mt in _DATE_KEY.finditer(note):
+            try:
+                dates.append(date.fromisoformat(mt.group(1)))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    if dates and all(d < today for d in dates):
+        return max(dates).isoformat()
+    return ""
+
+
+def pick_filter(brain_root: Path, names: list[str], today: date) -> tuple[list[str], list[str]]:
+    """(names that may be picked, projects whose date passed). Folder notes are dropped."""
+    folders = managers.folder_notes(brain_root)
+    keep, passed = [], []
+    for n in names:
+        if n in folders:
+            continue
+        if date_passed(brain_root, n, today):
+            passed.append(n)
+            continue
+        keep.append(n)
+    return keep, passed
+
+
 @_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     """Kai reads the projects, picks those that fit, collects their answers.
@@ -924,12 +1332,21 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     walked = walk_route(brain_root, text, chain, today)
     if walked is not None:
         return walked
-    acted = kai_actions.kai_act(brain_root, text, chain, today)  # gates on looks_like_action
+    turns = recent_turns(brain_root)
+    focus = focus_project(brain_root, turns, today)
+    _, rejected = find_named(brain_root, list(_live_names(brain_root, today)), text)
+    if focus in rejected:
+        focus = ""
+    for early in (build_confirm_route(brain_root, text, today),
+                  idea_route(brain_root, text, turns, today),
+                  open_route(brain_root, text, focus, today),
+                  doit_route(brain_root, text, focus, today)):
+        if early is not None:
+            return early
+    acted = kai_actions.kai_act(brain_root, text, chain, today, focus=focus)  # gates on looks_like_action
     if acted is not None:
         return acted
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
-    turns = recent_turns(brain_root)
-    focus = focus_project(brain_root, turns, today)
     hist = history_block(turns, focus)
     intent = classify(text)
     if intent == "status" and turns and (_OTHER.search(text) or re.match(r"\s*and\b", text, re.I)) \
@@ -941,8 +1358,13 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
     note = ""
     if not target:
         names = _router_names(brain_root, text, today)
+        picking = bool(_PICK.search(text))
+        passed: list[str] = []
+        if picking:
+            names, passed = pick_filter(brain_root, names, today)
         if not names:
-            return {**empty, "note": NO_FIT_NOTE}
+            offer = " ".join(f"{p} date passed: close it?" for p in passed[:2])
+            return {**empty, "note": offer or NO_FIT_NOTE}
         lines = []
         for n in names:
             m = managers.load_manager(brain_root, n, today)
@@ -950,25 +1372,27 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
             lines.append(f"- {n} [{m.band}] {_what_line(brain_root, n)}"
                          + (f" | next: {nxt}" if nxt else ""))
         user = "Projects:\n" + "\n".join(lines) + (f"\n{hist}" if hist else "") + \
-            f"\nHe says: {_one_line(text)}"
+            (f"\nHe said these are NOT the one: {', '.join(rejected)}" if rejected else "") + \
+            f"\nHe says: {_one_line(text)}{_proof_hint(text)}"
         reply = _complete(brain_root, chain, _ROUTE_SYSTEM, user, today)
         if reply is None:
             return {**empty, "note": OUT_OF_BUDGET}
         if not reply:
             return {**empty, "note": ROUTE_FAIL_NOTE}
         picked, note = _parse_picks(reply, names)
-        picked = [p for p in dict.fromkeys(picked) if p in names]
+        picked = [p for p in dict.fromkeys(picked) if p in names and p not in rejected]
         if not picked and focus and intent == "about" and _PRONOUN.search(text):
             picked = [focus]
         if intent == "about" and picked:
             target = picked[0]
         else:
+            offer = " ".join(f"{p} date passed: close it?" for p in passed[:2])
             seated = seat(brain_root, today, [], picked, include_asking=False)
             if not seated:
-                return {**empty, "note": _clean_note(note, NO_FIT_NOTE)}
+                return {**empty, "note": (_clean_note(note, NO_FIT_NOTE) + " " + offer).strip()}
             answers = say_many(brain_root, seated, text, chain, today, history=hist)
             return {"picked": seated, "answers": answers, "ranked": list(seated),
-                    "note": _clean_note(note, "Which one do you green-light?")}
+                    "note": (_clean_note(note, _green_line(brain_root)) + " " + offer).strip()}
     if intent == "about":
         seated = seat(brain_root, today, [], [target], include_asking=False)
         if not seated:
@@ -980,4 +1404,4 @@ def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
         return {**empty, "note": NO_FIT_NOTE}
     answers = say_many(brain_root, seated, text, chain, today, history=hist)
     return {"picked": seated, "answers": answers, "ranked": list(seated),
-            "note": "Which one do you green-light?"}
+            "note": _green_line(brain_root)}

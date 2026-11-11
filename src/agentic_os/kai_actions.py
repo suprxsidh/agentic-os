@@ -141,12 +141,22 @@ def _candidate_list(brain_root: Path, names: list[str]) -> str:
     return "Which ones? " + "; ".join(items) + "."
 
 
-def kai_act(brain_root: Path, text: str, chain, today: date) -> dict | None:
+_IT = re.compile(r"\b(it|that|this|that one|this one|the project)\b", re.I)
+
+
+def kai_act(brain_root: Path, text: str, chain, today: date, focus: str = "") -> dict | None:
     """None when the text is not an action or the model names nothing to say or do.
     Else a kai_route-shaped dict plus "actions"."""
     if not looks_like_action(text):
         return None
-    names = meeting.candidates(brain_root, text, today)
+    live = list(meeting._live_names(brain_root, today))
+    named, rejected = meeting.find_named(brain_root, live, text)
+    if len(named) == 1:
+        names = named
+    elif not named and focus and focus not in rejected and _IT.search(text):
+        names = [focus]  # "then unblock it": it is the project we were on
+    else:
+        names = [n for n in meeting.candidates(brain_root, text, today) if n not in rejected]
     if not names:
         return None
     lines = []
