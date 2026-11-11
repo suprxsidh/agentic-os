@@ -14,6 +14,7 @@ class Chain:
 
     def complete(self, tier, system, messages):
         self.calls += 1
+        self.last_user = messages[-1].content
         return self.reply
 
 
@@ -196,7 +197,7 @@ def test_handle_turn_applies_and_skips_questions(brain):
 def test_handle_turn_ambiguous_asks(brain):
     chain = Chain(json.dumps({"updates": [{"kind": "state", "project": None, "status": "done"}]}))
     r = record.handle_turn(brain, "its done", chain, TODAY, "room")
-    assert r == {"note": "Which project is done?", "applied": False}
+    assert (r["note"], r["applied"]) == ("Which project is done?", False)
     assert record.read_ledger(brain) == []
     assert (brain / "projects" / "deck.md").read_text().count("v1 built") == 1
 

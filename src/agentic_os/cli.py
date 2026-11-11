@@ -153,7 +153,8 @@ def _build_field(root, project: str) -> dict | None:
     return {"id": jobs[0].id, "status": jobs[0].status, "request": jobs[0].request}
 
 
-def _ledger_turn(root, project: str, text: str, chain, today, source: str, default_project):
+def _ledger_turn(root, project: str, text: str, chain, today, source: str, default_project,
+                 focus: str | None = None):
     """Record what he stated in every relevant file. None: not a statement, route as usual.
     A ledger failure never blocks the chat."""
     try:
@@ -161,9 +162,24 @@ def _ledger_turn(root, project: str, text: str, chain, today, source: str, defau
 
         if project and managers.is_een(root, project):
             return None
-        return record.handle_turn(root, text, chain, today, source, default_project)
+        return record.handle_turn(root, text, chain, today, source, default_project, focus)
     except Exception:
         return None
+
+
+def _log_ledger_turn(root, text: str, led: dict) -> None:
+    """The ledger answers some turns by itself. Log them, so "it" still has a project next turn."""
+    try:
+        from datetime import datetime
+
+        from . import meeting
+
+        meeting._write_turn({"t": datetime.now().isoformat(timespec="seconds"),
+                             "project": led.get("project"), "user": text, "reply": led.get("note"),
+                             "error": None, "ms": 0, "provider": None, "model": None,
+                             "context_chars": 0, "matched_project": None})
+    except Exception:
+        pass
 
 
 def _ledger_cmd(args) -> int:
@@ -211,10 +227,12 @@ def _meeting_verb(args) -> dict:
         chain = _LazyChain()
         said = " ".join(parts[1:])
         led = _ledger_turn(root, parts[0], said, chain, today, f"manager:{parts[0]}", parts[0])
-        if led is not None:
+        if led is not None and not led.get("continue"):
             return {"project": parts[0], "text": led["note"], "build": _build_field(root, parts[0]),
                     "error": _failure_text(chain, True)}
         text = meeting.say(root, parts[0], said, chain, today)
+        if led is not None:
+            text = f"{text} {led['note']}".strip()
         return {"project": parts[0], "text": text, "build": _build_field(root, parts[0]),
                 "error": _failure_text(chain, _real_answer(text))}
     if args.action in ("ready", "stopbuild"):
@@ -236,12 +254,15 @@ def _meeting_verb(args) -> dict:
             raise ValueError("usage: agentic managers kai <text>")
         chain = _LazyChain()
         said = " ".join(parts)
-        led = _ledger_turn(root, "", said, chain, today, "room", None)
-        if led is not None:
+        led = _ledger_turn(root, "", said, chain, today, "room", None, meeting.last_project(root))
+        if led is not None and not led.get("continue"):
+            _log_ledger_turn(root, said, led)
             return {"picked": [], "answers": {}, "ranked": [], "actions": [], "note": led["note"],
                     "error": _failure_text(chain, True)}
         res = meeting.kai_route(root, said, chain, today)
         res.setdefault("actions", [])
+        if led is not None:  # an opinion: answer the line, then ask "Save that?"
+            res["note"] = f"{res.get('note', '')} {led['note']}".strip()
         if res["actions"]:
             try:
                 from . import record

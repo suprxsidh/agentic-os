@@ -354,6 +354,19 @@ def focus_project(brain_root: Path, turns: list[dict], today: date) -> str:
     return ""
 
 
+def last_project(brain_root: Path) -> str | None:
+    """The project the last recent turn was about, even if it is done now. None if none."""
+    try:
+        names = {m.project for m in managers.list_managers(brain_root, date.today())}
+        for t in reversed(recent_turns(brain_root)):
+            for p in t["picked"]:
+                if p in names and not is_een(brain_root, p):
+                    return p
+    except Exception:
+        pass
+    return None
+
+
 def _seen(brain_root: Path, turns: list[dict], today: date) -> list[str]:
     live = _live_names(brain_root, today)
     out: list[str] = []
@@ -1201,6 +1214,32 @@ def _pending_load(brain_root: Path) -> dict | None:
 
 def _pending_set(brain_root: Path, d: dict | None) -> None:
     f = _state_path(brain_root, "pending-build.json")
+    try:
+        if d is None:
+            f.unlink(missing_ok=True)
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**d, "t": _now().isoformat(timespec="seconds")}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+SAVE_MAX_MIN = 30
+
+
+def save_pending_load(brain_root: Path) -> dict | None:
+    """The open "Save that? yes/no" ask: {"updates": [...], "quote", "source"}, or None."""
+    try:
+        d = json.loads(_state_path(brain_root, "pending-save.json").read_text(encoding="utf-8"))
+        if datetime.fromisoformat(d["t"]) < _now() - timedelta(minutes=SAVE_MAX_MIN):
+            return None
+        return d if isinstance(d.get("updates"), list) and d["updates"] else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_pending_set(brain_root: Path, d: dict | None) -> None:
+    f = _state_path(brain_root, "pending-save.json")
     try:
         if d is None:
             f.unlink(missing_ok=True)
