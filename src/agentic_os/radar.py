@@ -16,7 +16,7 @@ _DEADLINE_WORD = re.compile(r"(?:exam|due|deadline|demo|by|before|until|submit\w
 _WAIT = re.compile(
     r"waiting on (?:his|my|the user|user|you)\b|awaiting (?:his|your)\b|hand-?tests?\b|"
     r"\buser (?:test|hand-?test)|smoke test pending|live (?:guitar |mic )?test|"
-    r"needs? (?:his|your) (?:yes|ok|approval|test)|blocked on:?[^\n]{0,30}\b(?:user|his)\b", re.I)
+    r"needs? (?:his|your) (?:yes|ok|approval|test)", re.I)
 MAX_TEXT = 90
 
 
@@ -125,7 +125,8 @@ def waiting_items(root: Path, today: date) -> list[dict]:
             continue
         hit = next((ln for ln in reversed(lines) if _WAIT.search(ln)), "")
         if hit:
-            out.append((mtime, {"project": p, "text": managers._clip(hit, 170)}))
+            hit = next((x for x in re.split(r"(?<!incl)(?<!e\.g)(?<!i\.e)(?<=[.;])\s+", hit) if _WAIT.search(x)), hit)
+            out.append((mtime, {"project": p, "text": managers._clip(hit, 150)}))
     out.sort(key=lambda r: -r[0])
     return [r for _, r in out]
 

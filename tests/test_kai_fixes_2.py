@@ -544,3 +544,32 @@ def test_decision_with_scope_word_continues_to_the_room(brain):
                            chain, TODAY, "room")
     assert r["applied"] and r["continue"] and r["project"] == "yt-automator-2-0"
     assert "sell to AI-channel owners" in (brain / "projects" / "yt-automator-2-0.md").read_text()
+
+
+def test_router_sees_dated_headings_as_next_deadline(tmp_path):
+    from test_meeting import Chain as MChain
+
+    root = _radar_brain(tmp_path)
+    chain = MChain(picks=["masters-27"], answer="Do it.")
+    meeting.kai_route(root, "hmm what should i do tonight", chain, T2)
+    route_user = next(str(c[2][0].content) for c in chain.calls if c[1] == meeting._ROUTE_SYSTEM)
+    assert "masters-27" in route_user and "next: 2026-11-13 TOEFL prep" in route_user
+
+
+def test_scope_steps_are_cut_at_a_word_edge():
+    out = meeting._clip_words("word " * 60, 190)
+    assert out.endswith("word...") and len(out) < 200
+
+
+def test_waiting_text_is_the_waiting_sentence_and_dropped_items_return(tmp_path):
+    from agentic_os import radar
+    from test_meeting import Chain as MChain
+
+    root = _radar_brain(tmp_path)
+    (root / "projects" / "worlds-game.md").write_text(
+        "# worlds-game\nUpdate: big long summary of other things. Next 3: 1) User hand-test r17. 2) more.\n")
+    w = {x["project"]: x["text"] for x in radar.waiting_items(root, T2)}
+    assert w["worlds-game"] == "Next 3: 1) User hand-test r17."
+    chain = MChain(answer="Only masters waits.")
+    note = meeting.kai_route(root, "which projects are waiting for me to test", chain, T2)["note"]
+    assert "worlds-game: Next 3: 1) User hand-test r17." in note  # the model dropped it, code adds it

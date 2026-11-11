@@ -1398,6 +1398,13 @@ _SCOPE_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
 SCOPE_MIN, SCOPE_MAX = 3, 5
 
 
+def _clip_words(text: str, n: int) -> str:
+    """Cut at a word edge, never mid-word."""
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+
+
 def is_scope(text: str) -> bool:
     return bool(_SCOPE.search(text or ""))
 
@@ -1440,7 +1447,7 @@ def scope_route(brain_root: Path, text: str, focus: str, chain, today: date) -> 
                 if isinstance(it, dict) and isinstance(it.get("step"), str) and _one_line(it["step"]):
                     size = str(it.get("size") or "M").strip().upper()[:1]
                     steps.append({"size": size if size in "SML" else "M",
-                                  "step": _one_line(it["step"])[:140]})
+                                  "step": _clip_words(_one_line(it["step"]), 190)})
             doubt = _one_line(str(data.get("doubt") or "")) if isinstance(data, dict) else ""
         except (ValueError, TypeError, AttributeError):
             steps = []
@@ -1481,12 +1488,13 @@ _WAITING = re.compile(
     r"\btest or approve\b|\bneeds? (?:my|me)\b[^.?!]{0,20}\b(?:test|approv\w*)\b", re.I)
 _BROAD = re.compile(r"\b(all|every\w*|across)\b", re.I)
 _RADAR_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
-                 "Below are items already ranked by code, soonest first. Word them in 2 to 4 short "
-                 "sentences, in the order given. Keep every date and project name as written. Use "
+                 "Below are items already ranked by code, soonest first. Word them in short "
+                 "sentences, one per item, in the order given. For an item that waits on him, say "
+                 "what he must test or decide. Keep every date and project name as written. Use "
                  "only the lines given. Never add an item. Never say what to do about one unless "
                  "the line says so. Do not start with his name.")
 RADAR_TOP_URGENT = 3
-RADAR_TOP_WAITING = 4
+RADAR_TOP_WAITING = 6
 
 
 def radar_rows(brain_root: Path, today: date, waiting: bool) -> list[dict]:
@@ -1544,11 +1552,11 @@ def radar_route(brain_root: Path, text: str, chain, today: date) -> dict | None:
         reply = _complete(brain_root, chain, _RADAR_SYSTEM, user, today, 400)
         if reply is None:
             return {**empty, "note": OUT_OF_BUDGET}
-        note = _cap_reply(scrub(reply), 5, 700) if reply else ""
+        note = _cap_reply(scrub(reply), 8, 900) if reply else ""
         for r in rest:  # code keeps the facts: a date or name the model dropped is added back
-            key = r["date"] or r["project"]
-            if key not in note:
-                note = f"{note} {r['date'] or 'No date'} {r['project']}: {r['text']}.".strip()
+            low = note.lower()
+            if r["project"].lower() not in low or (r["date"] and r["date"] not in note):
+                note = f"{note} {r['date'] + ' ' if r['date'] else ''}{r['project']}: {r['text'].rstrip('.')}.".strip()
     return {**empty, "note": " ".join(x for x in (near_text, note) if x)}
 
 
@@ -1622,9 +1630,13 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
             offer = " ".join(f"{p} date passed: close it?" for p in passed[:2])
             return {**empty, "note": offer or NO_FIT_NOTE}
         lines = []
+        dated: dict[str, dict] = {}
+        for i in radar.dated_items(brain_root, today):
+            dated.setdefault(i["project"], i)
         for n in names:
             m = managers.load_manager(brain_root, n, today)
-            nxt = _next_deadline(m, today)
+            nxt = _next_deadline(m, today) or (
+                f"{dated[n]['date']} {dated[n]['text']}"[:60] if n in dated else "")
             lines.append(f"- {n} [{m.band}] {_what_line(brain_root, n)}"
                          + (f" | next: {nxt}" if nxt else ""))
         user = "Projects:\n" + "\n".join(lines) + (f"\n{hist}" if hist else "") + \
