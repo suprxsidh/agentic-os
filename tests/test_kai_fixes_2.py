@@ -94,3 +94,38 @@ def test_reminder_keeps_his_words_and_alias_resolves(brain):
     assert r["applied"]
     assert "- 2026-11-12 test fretcoach" in (brain / "projects" / "guitar-app.md").read_text()
     assert "Aliases: fretcoach=guitar-app" in chain.last_user
+
+
+# ---- 2. digest and about carry Direction and Decisions
+YT_NOTE = ("# YT Automator 2.0\n\n**Direction (2026-11-11, Suprasidh):** sell it to people who run "
+           "AI channels.\n**Status:** active\n\n## Current state\nPipeline built.\n\n"
+           "## Blocked on\n- nothing\n\n" + "filler line\n" * 200 +
+           "\n## Decisions\n- 2026-11-11: sell to AI-channel owners\n"
+           "- 2026-11-11: later 10 dollar monthly sub\n")
+
+
+def _yt(tmp_path):
+    from test_meeting import _brain
+
+    root = _brain(tmp_path, ["yt-automator-2-0"])
+    (root / "projects" / "yt-automator-2-0.md").write_text(YT_NOTE)
+    return root
+
+
+def test_digest_has_direction_and_end_decisions(tmp_path):
+    root = _yt(tmp_path)
+    d = managers.digest(root, "yt-automator-2-0")
+    assert "Direction: sell it to people who run AI channels" in d
+    assert "10 dollar monthly sub" in d and d.index("Direction") < d.index("Decisions")
+    assert len(d) < 1500
+
+
+def test_about_answer_gets_direction_and_decisions(tmp_path):
+    from test_meeting import Chain as MChain
+
+    root = _yt(tmp_path)
+    chain = MChain(answer="Sell it to AI channel owners.")
+    meeting._about_answer(root, "yt-automator-2-0", "whats the plan for yt-automator-2-0",
+                          "", chain, date(2026, 11, 11))
+    user = str(chain.calls[-1][2][0].content)
+    assert "sell it to people who run AI channels" in user and "monthly sub" in user

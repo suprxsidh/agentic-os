@@ -70,7 +70,8 @@ _ROUTE_SYSTEM = ("You are Kai. Pick which projects fit his request. Each line is
                  "List the best fit first, at most 6. Use only the project names given. "
                  'If none fit, reply {"picked": [], "note": "..."}.')
 _ABOUT_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
-                 "He asks what a project IS. Answer from the About text only, in 2 to 4 sentences; "
+                 "He asks what a project IS. Answer from the About text and the Direction and Decisions lines "
+                 "only, in 2 to 4 sentences; "
                  "if he asks for detail or an explanation, up to 8 sentences. "
                  'If the text says "Not in my notes: X", say you do not know X and ask him. '
                  "Never state its status or what to do next unless he asked. " + _PROOF_RULE +
@@ -791,10 +792,12 @@ def _router_names(brain_root: Path, text: str, today: date) -> list[str]:
 def _about_answer(brain_root: Path, project: str, text: str, hist: str, chain,
                   today: date) -> str:
     about = managers.about(brain_root, project)
-    if not about:
+    if not about and not managers.direction_lines(brain_root, project):
         return f"I have nothing on what {project} is yet, Suprasidh. What is it?"
     m = managers.load_manager(brain_root, project, today)
     user = f"Project: {project}\nAbout:\n{about}\n"
+    if dirs := managers.direction_lines(brain_root, project):
+        user += "\n".join(dirs) + "\n"
     if nxt := _next_deadline(m, today):
         user += f"Next deadline: {nxt}\n"
     if hist:

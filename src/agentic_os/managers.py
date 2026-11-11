@@ -570,9 +570,34 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
+_DIRECTION = re.compile(r"^\**Direction[^:\n]*:\**\s*(.+)$", re.M | re.I)
+DIRECTION_CHARS = 250
+DECISION_CHARS = 300
+
+
+def direction_lines(brain_root: Path, project: str) -> list[str]:
+    """["Direction: ...", "Decisions: ..."] from the project note: the Direction header line
+    and the last lines of the end-of-file "## Decisions" section. Each only if it exists."""
+    try:
+        text = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
+    except (OSError, ValueError):
+        return []
+    out: list[str] = []
+    m = _DIRECTION.search(text)
+    if m:
+        out.append("Direction: " + _clip(m.group(0).split(":", 1)[1].replace("**", ""), DIRECTION_CHARS))
+    body = _section(text.splitlines(), "decisions")
+    rows = [ln.strip(" -*\t") for ln in body.splitlines() if ln.strip()]
+    if rows:
+        keep = " | ".join(_clip(r, 140) for r in rows[-4:])
+        out.append("Decisions: " + (keep if len(keep) <= DECISION_CHARS else keep[-DECISION_CHARS:]))
+    return out
+
+
 def digest(brain_root: Path, project: str) -> str:
-    """Short no-model summary of a brain note, at most 800 chars: "What:" (the H1 title),
-    first lines under "Current state", the "Blocked on:" line, the "Next 3:" line.
+    """Short no-model summary of a brain note: "What:" (the H1 title), first lines under
+    "Current state", the "Blocked on:" line, the "Next 3:" line, cut at 800 chars. The
+    Direction header line and the end-of-file Decisions come after, each its own budget.
     Never raises."""
     try:
         text = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
@@ -599,9 +624,17 @@ def digest(brain_root: Path, project: str) -> str:
         if mn:
             parts.append(_clip(mn.group(0), 250))
         if parts:
-            return "\n".join(([what] if what else []) + parts)[:DIGEST_CHARS]
-        body = "\n".join(lines[1:] if lines and lines[0].startswith("#") else lines).strip()
-        return "\n".join(([what] if what else []) + ([body] if body else []))[:DIGEST_CHARS]
+            core = "\n".join(([what] if what else []) + parts)[:DIGEST_CHARS]
+        else:
+            body = "\n".join(lines[1:] if lines and lines[0].startswith("#") else lines).strip()
+            core = "\n".join(([what] if what else []) + ([body] if body else []))[:DIGEST_CHARS]
+        extra = direction_lines(brain_root, project)
+        if not extra:
+            return core
+        head, _, rest = core.partition("\n") if core.startswith("What:") else ("", "", core)
+        direction = [x for x in extra if x.startswith("Direction:")]
+        decisions = [x for x in extra if x.startswith("Decisions:")]
+        return "\n".join(filter(None, [head] + direction + [rest] + decisions))
     except (OSError, ValueError):
         return ""
 
