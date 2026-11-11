@@ -10,6 +10,13 @@ from agentic_os import managers, meeting
 T = date(2026, 11, 5)
 
 
+@pytest.fixture(autouse=True)
+def logdir(tmp_path_factory, monkeypatch):
+    d = tmp_path_factory.mktemp("roomlog")
+    monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(d))
+    return d
+
+
 class Chain:
     """Fake provider chain. Routing calls get `picks`; chat calls get `answer`."""
 
@@ -446,14 +453,13 @@ def test_candidates_no_overlap_falls_back_to_most_recent_ten(tmp_path):
     assert len(got) == 10 and got[0] == "p14" and "p04" not in got and "p05" in got
 
 
-def test_kai_route_sends_only_candidates_one_line_each(tmp_path):
+def test_kai_route_sends_every_live_project_one_line_each(tmp_path):
     root = _brain(tmp_path, [f"proj{i:02d}" for i in range(30)] + ["guitar-app"])
     chain = Chain(picks=["guitar-app"])
     r = meeting.kai_route(root, "guitar tonight", chain, T)
     assert r["picked"] == ["guitar-app"]
     route = [c for c in chain.calls if c[1] == meeting._ROUTE_SYSTEM][0][2][0].content
-    assert "guitar-app [active]" in route and route.count("\n- ") <= 10
-    assert "proj05" not in route
+    assert "guitar-app [active]" in route and route.count("\n- ") == 31  # all live, under 80
 
 
 # --- measurement ----------------------------------------------------------------
@@ -603,3 +609,215 @@ def test_turns_are_logged_and_log_failure_is_ignored(tmp_path, monkeypatch):
     bad.write_text("x")
     monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(bad / "sub"))  # cannot be created
     assert meeting.say(brain, "alpha", "again", Chain(answer="Ok."), T) == "Ok."
+
+
+# ---- slice 1: chat memory, intent split, router, voice -------------------------
+def _turn(logdir, user, picked, reply="ok", minutes_ago=1, project=None):
+    from datetime import datetime, timedelta
+    t = (datetime.now() - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+    rec = {"t": t, "project": project, "user": user, "error": None,
+           "reply": json.dumps({"picked": picked, "answers": {p: reply for p in picked}, "note": ""})}
+    with open(logdir / f"{date.today().isoformat()}.jsonl", "a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def _about(root, name, text):
+    d = root / "kai" / "about"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.md").write_text(f"# {name}\n{text}\n")
+
+
+def _last_user(chain, system):
+    return [c for c in chain.calls if c[1] == system][-1][2][0].content
+
+
+def test_memory_correction_uses_focus_project_and_about_text(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck", "alpha"])
+    _about(root, "deck", "Deck is a slide maker for talks.")
+    _turn(logdir, "status of deck", ["deck"])
+    chain = Chain(answer="It makes slides for your talks.")
+    r = meeting.kai_route(root, "no, what it IS", chain, T)
+    assert r["picked"] == ["deck"] and r["answers"]["deck"].startswith("It makes slides")
+    assert len(chain.calls) == 1 and chain.calls[0][0] == "cheap"
+    assert "slide maker" in chain.calls[0][2][0].content
+    assert "status of deck" in chain.calls[0][2][0].content  # history is in the prompt
+
+
+def test_memory_pronoun_status_ask_uses_focus_without_router(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck", "alpha"])
+    _turn(logdir, "deck?", ["deck"])
+    chain = Chain()
+    r = meeting.kai_route(root, "what is its status", chain, T)
+    assert r["picked"] == ["deck"]
+    assert all(c[1] != meeting._ROUTE_SYSTEM for c in chain.calls)
+    assert "Recent chat" in chain.calls[0][2][0].content
+
+
+def test_memory_other_one_names_second_project_or_asks(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck", "alpha"])
+    _turn(logdir, "alpha", ["alpha"], minutes_ago=3)
+    _turn(logdir, "deck", ["deck"], minutes_ago=2)
+    _about(root, "alpha", "Alpha is a game.")
+    r = meeting.kai_route(root, "and the other one?", Chain(), T)
+    assert r["picked"] == ["alpha"]
+    # nothing else seen: a real follow-up, no model call
+    root2 = _brain(tmp_path / "b2", ["deck", "alpha"])
+    for f in logdir.glob("*.jsonl"):
+        f.unlink()
+    _turn(logdir, "deck", ["deck"])
+    chain = Chain()
+    r = meeting.kai_route(root2, "and the other one?", chain, T)
+    assert r["picked"] == [] and "deck" in r["note"] and r["note"].endswith("?") and not chain.calls
+
+
+def test_memory_only_recent_turns_max_six_and_old_ones_dropped(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck"])
+    _turn(logdir, "ancient question", ["deck"], minutes_ago=45)
+    for i in range(8):
+        _turn(logdir, f"q{i}", ["deck"], minutes_ago=10 - i)
+    turns = meeting.recent_turns(root)
+    assert [t["user"] for t in turns] == [f"q{i}" for i in range(2, 8)]
+
+
+def test_memory_never_carries_work_project_turns(tmp_path, logdir):
+    root = _brain(tmp_path, ["eagle-eye-networks", "deck"])
+    _turn(logdir, "tell me about eagle-eye-networks", ["eagle-eye-networks"], reply="secret work text")
+    _turn(logdir, "hello", ["deck"], reply="eagle-eye-networks is a work project. I do not discuss it here.")
+    _turn(logdir, "fine one", ["deck"])
+    assert [t["user"] for t in meeting.recent_turns(root)] == ["fine one"]
+    chain = Chain()
+    meeting.kai_route(root, "what is deck", chain, T)
+    assert "secret work text" not in str([c[2][0].content for c in chain.calls])
+
+
+def test_memory_stale_focus_is_ignored_after_30_minutes(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck", "alpha"])
+    _turn(logdir, "deck", ["deck"], minutes_ago=40)
+    assert meeting.recent_turns(root) == []
+
+
+@pytest.mark.parametrize("text,intent", [
+    ("what is air drums", "about"), ("explain the deck project in detail", "about"),
+    ("tell me about fintrack", "about"), ("what's stride for", "about"),
+    ("no, what it IS", "about"), ("what it is?", "about"),
+    ("don't give me info of the project status. tell me what the project is about", "about"),
+    ("what is blocked right now", "status"), ("what's the status of deck", "status"),
+    ("how is deck doing", "status"), ("what should i work on tonight", "status"),
+])
+def test_intent_split(text, intent):
+    assert meeting.classify(text) == intent
+
+
+def test_about_ask_uses_about_not_digest_cheap_tier_and_big_reserve(tmp_path):
+    root = _brain(tmp_path, ["air-drums", "deck"])
+    _about(root, "air-drums", "Air-Drums is a webcam drum kit. Not in my notes: any state after 2026-09-13.")
+    (root / "projects" / "air-drums.md").write_text(
+        "# air-drums\n## Current state\n- DIGESTONLY marker line\n")
+    long = " ".join(f"Sentence number {i} is here." for i in range(12))
+    chain = Chain(answer=long)
+    seen = {}
+    real = meeting._complete
+
+    def spy(brain_root, chain_, system, user, today, reserve=meeting.CHAT_OUTPUT_RESERVE):
+        seen["reserve"] = reserve
+        return real(brain_root, chain_, system, user, today, reserve)
+    meeting._complete = spy
+    try:
+        r = meeting.kai_route(root, "explain air drums in detail", chain, T)
+    finally:
+        meeting._complete = real
+    ans = r["answers"]["air-drums"]
+    assert seen["reserve"] > meeting.CHAT_OUTPUT_RESERVE
+    assert chain.calls[0][0] == "cheap" and len(chain.calls) == 1
+    body = chain.calls[0][2][0].content
+    assert "webcam drum kit" in body and "DIGESTONLY" not in body
+    assert "Not in my notes" in body and "Not in my notes" in chain.calls[0][1]
+    assert ans.count("Sentence") == 8 and len(ans) <= 2000
+
+
+def test_about_reply_cap_is_2000_chars(tmp_path):
+    root = _brain(tmp_path, ["deck"])
+    _about(root, "deck", "Deck makes slides.")
+    r = meeting.kai_route(root, "what is deck", Chain(answer="Long words here. " * 300), T)
+    assert len(r["answers"]["deck"]) <= 2000
+
+
+def test_about_with_no_about_text_asks_him_and_makes_no_call(tmp_path):
+    root = tmp_path
+    (root / "projects").mkdir()
+    managers.save_manager(root, managers.Manager("ghost-town", last_contact=T))
+    chain = Chain()
+    (root / "projects" / "ghost-town.md").write_text("")
+    r = meeting.kai_route(root, "what is ghost town", chain, T)
+    assert not chain.calls and "ghost-town" in r["answers"]["ghost-town"] and "?" in r["answers"]["ghost-town"]
+
+
+def test_status_ask_uses_digest_and_router(tmp_path):
+    root = _brain(tmp_path, ["deck"])
+    _about(root, "deck", "ABOUTONLY marker.")
+    (root / "projects" / "deck.md").write_text("# deck\n## Current state\n- DIGESTLINE here\nBlocked on: x\n")
+    chain = Chain(picks=["deck"])
+    meeting.kai_route(root, "how is deck doing", chain, T)
+    many = _last_user(chain, meeting._MANY_SYSTEM)
+    assert "DIGESTLINE" in many and "ABOUTONLY" not in many
+
+
+def test_router_sees_all_live_projects_with_what_and_deadline_and_no_work(tmp_path):
+    root = _brain(tmp_path, [f"p{i:02d}" for i in range(50)] + ["eagle-eye-networks"])
+    _about(root, "p07", "P07 is an android widget app. More text.")
+    managers.add_deadline(root, "p07", date(2026, 12, 1), "ship")
+    chain = Chain(picks=["p07"])
+    meeting.kai_route(root, "which of my projects are android apps", chain, T)
+    route = _last_user(chain, meeting._ROUTE_SYSTEM)
+    assert route.count("\n- ") == 50 and "eagle" not in route.lower()
+    line = [l for l in route.splitlines() if l.startswith("- p07")][0]
+    assert "[active] P07 is an android widget app." in line and "next: 2026-12-01 ship" in line
+    assert "More text" not in line
+
+
+def test_router_prefilter_only_returns_at_80_projects(tmp_path):
+    root = _brain(tmp_path, [f"p{i:02d}" for i in range(85)])
+    chain = Chain(picks=["p03"])
+    meeting.kai_route(root, "p03 please", chain, T)
+    assert _last_user(chain, meeting._ROUTE_SYSTEM).count("\n- ") <= 40
+
+
+def test_voice_lines_come_from_persona_and_reach_prompt(tmp_path):
+    root = _brain(tmp_path, ["deck"])
+    (root / "kai").mkdir(exist_ok=True)
+    (root / "kai" / "persona.md").write_text("# Kai\n## Voice\n- Dry as toast, always.\n## Spine\n- no\n")
+    _about(root, "deck", "Deck makes slides.")
+    chain = Chain()
+    meeting.kai_route(root, "what is deck", chain, T)
+    assert "Dry as toast" in chain.calls[0][2][0].content and "no" not in meeting.voice_lines(root).split()
+    sysm = chain.calls[0][1]
+    assert "second person" in sysm and "sassy" in sysm
+
+
+def test_banned_words_are_rewritten_by_code(tmp_path):
+    assert not meeting.has_banned(meeting.scrub("My digest says the owner's plan; the project text; my notes say hi"))
+    assert meeting.scrub("The owner's request") == "Your request"
+    root = _brain(tmp_path, ["deck"])
+    _about(root, "deck", "Deck makes slides.")
+    r = meeting.kai_route(root, "what is deck", Chain(answer="My digest says the owner wants slides."), T)
+    assert not meeting.has_banned(r["answers"]["deck"])
+    r = meeting.kai_route(root, "how is deck doing", Chain(
+        picks=["deck"], answer="My digest is thin."), T)
+    assert not meeting.has_banned(r["answers"]["deck"])
+
+
+def test_router_note_that_narrates_is_replaced(tmp_path):
+    root = _brain(tmp_path, ["deck"])
+    chain = Chain(route_text=json.dumps({"picked": ["deck"], "note": "The owner's request matches deck"}))
+    r = meeting.kai_route(root, "how is deck doing", chain, T)
+    assert r["note"] == "Which one do you green-light?"
+
+
+def test_other_one_after_about_ask_stays_about(tmp_path, logdir):
+    root = _brain(tmp_path, ["deck", "alpha"])
+    _about(root, "alpha", "ALPHAABOUT is a game.")
+    _turn(logdir, "alpha", ["alpha"], minutes_ago=3)
+    _turn(logdir, "what is deck", ["deck"], minutes_ago=2)
+    chain = Chain()
+    r = meeting.kai_route(root, "and the other one?", chain, T)
+    assert r["picked"] == ["alpha"] and "ALPHAABOUT" in chain.calls[0][2][0].content

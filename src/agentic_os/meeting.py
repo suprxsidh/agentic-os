@@ -19,7 +19,13 @@ from .managers import _one_line, _plan_head, est_tokens, is_een
 LIVE_DAILY_CAP = managers.LIVE_DAILY_CAP  # 100_000 tokens a day
 MAX_SEATS = 6
 CHAT_OUTPUT_RESERVE = 300
+ABOUT_OUTPUT_RESERVE = 700  # about and detail asks need room: up to 8 sentences
 MAX_REPLY_CHARS = 600
+ABOUT_REPLY_CHARS = 2000
+ABOUT_SENTENCES = 8
+HISTORY_TURNS = 6
+HISTORY_MINUTES = 30
+ROUTER_ALL_BELOW = 80  # below this many live projects the router sees every one
 PLAN_LINES = 15
 PLAN_CHARS = 1500
 
@@ -29,26 +35,41 @@ NO_ANSWER_LINE = "No answer came back from the model. Ask again."
 NO_FIT_NOTE = "No project fits that. Nobody sits down."
 ROUTE_FAIL_NOTE = "I could not route that right now."
 
-_CHAT_SYSTEM = ("You are the manager of one project, speaking to its owner. "
-                "Answer in 1 to 3 plain sentences, no emoji. "
+_VOICE_RULES = ("Speak to him in the second person (you). Be a little sassy, warm and short, "
+                "no emoji. Never invent facts. Never use the words digest, owner, "
+                '"the project text" or "my notes say". Never explain how you picked a project. ')
+_CHAT_SYSTEM = ("You are the manager of one project, speaking to him. " + _VOICE_RULES +
+                "Answer in 1 to 3 plain sentences. "
                 "Use only the project text you are given. If it does not say, say you do not know. "
                 "You cannot change, close, build or schedule anything in this chat, except that a "
                 "BUILD reply below starts a build. Never say you did any of these things. "
-                "When the owner asks to build, fix or change something in the project, reply with "
+                "When he asks to build, fix or change something in the project, reply with "
                 "only `BUILD: <one-line brief>`, or `BUILD opus: <one-line brief>` for a redesign, "
                 "many files or multi-day work. "
-                "If you are unsure whether the owner asks a question or asks you to build "
+                "If you are unsure whether he asks a question or asks you to build "
                 "something, ask one short question instead of starting a build.")
-_MANY_SYSTEM = ("You voice several project managers for their owner. Each speaks in "
-                "1 to 2 plain sentences, no emoji, using only its own digest. If it does "
+_MANY_SYSTEM = ("You voice several project managers to him. " + _VOICE_RULES +
+                "Each speaks in 1 to 2 plain sentences, using only its own text. If it does "
                 "not say, the manager says it does not know. You cannot change, close, build or "
                 "schedule anything. Never say you did. Reply with one JSON object "
                 'only: {"project": "line", ...} with one key per project.')
-_ROUTE_SYSTEM = ("You are Kai. Pick which projects fit the owner's request. "
-                 "Reply with one JSON object only: "
+_ROUTE_SYSTEM = ("You are Kai. Pick which projects fit his request. Each line is: name [band] "
+                 "what it is | next deadline. Use the recent chat: if he names no project, he "
+                 "means the focus project; \"the other one\" means a different project from the "
+                 "chat. Reply with one JSON object only: "
                  '{"picked": ["project", ...], "note": "one short sentence"}. '
-                 "List the best fit first, at most 6. Use only the project names given. "
+                 "The note speaks to him as Kai (second person) and never talks about picking or "
+                 "matching. List the best fit first, at most 6. Use only the project names given. "
                  'If none fit, reply {"picked": [], "note": "..."}.')
+_ABOUT_SYSTEM = ("You are Kai, his companion. " + _VOICE_RULES +
+                 "He asks what a project IS. Answer from the About text only, in 2 to 4 sentences; "
+                 "if he asks for detail or an explanation, up to 8 sentences. "
+                 'If the text says "Not in my notes: X", say you do not know X and ask him. '
+                 "Never state its status or what to do next unless he asked. "
+                 "Do not start with his name.")
+_VOICE_FALLBACK = ("Warm first, witty second. Dry humor, light teasing. Brief: one to four "
+                   "sentences. No filler, no corporate voice. Say his name now and then.")
+_VOICE_CHARS = 700
 
 
 # ---- per-turn chat log: one JSON line per turn in ~/brain/kai/room-chats/YYYY-MM-DD.jsonl
@@ -175,6 +196,263 @@ def _complete(brain_root: Path, chain, system: str, user: str, today: date,
         managers.add_usage(brain_root, today, 0, 0, live=actual - need)
 
 
+
+# ---- voice: persona.md lines, banned words, chat memory, intent ----------------
+def voice_lines(brain_root: Path) -> str:
+    """The "## Voice" bullets of ~/brain/kai/persona.md, capped. A fixed line if missing."""
+    try:
+        text = (brain_root / "kai" / "persona.md").read_text(errors="replace")
+        out: list[str] = []
+        on = False
+        for ln in text.splitlines():
+            if ln.startswith("## "):
+                on = ln[3:].strip().lower() == "voice"
+                continue
+            if on and ln.strip():
+                out.append(ln.strip())
+        got = _one_line(" ".join(out))
+        if got:
+            return got[:_VOICE_CHARS]
+    except OSError:
+        pass
+    return _VOICE_FALLBACK
+
+
+_BANNED = re.compile(r"\b(digest|owner|the project text|my notes say)", re.I)
+_NARRATION = re.compile(r"\b(request matches|matches|routing|routed|i picked|picked|"
+                        r"best fit|no project fits)\b", re.I)
+
+
+def has_banned(text: str) -> bool:
+    return bool(_BANNED.search(text or ""))
+
+
+def scrub(text: str) -> str:
+    """Rewrite banned words by code, so a reply never says digest, owner, the project text
+    or my notes say. Keeps the first letter's case."""
+    def keep(m: re.Match, new: str) -> str:
+        return new[:1].upper() + new[1:] if m.group(0)[:1].isupper() else new
+
+    t = str(text or "")
+    for pat, new in (
+        (r"\b(?:the )?owner's\b", "your"),
+        (r"\bthe owner\b", "you"),
+        (r"\bowners?\b", "you"),
+        (r"\b(?:my|the) digest\b", "what I have"),
+        (r"\bdigests?\b", "notes"),
+        (r"\bthe project text\b", "what I have"),
+        (r"\bmy notes say(?: that)?\b", "as far as I know,"),
+    ):
+        t = re.sub(pat, lambda m, n=new: keep(m, n), t, flags=re.I)
+    return t
+
+
+def _clean_note(note: str, default: str) -> str:
+    """A routing note must speak to him, not narrate the routing."""
+    note = scrub(_one_line(note))
+    return default if not note or _NARRATION.search(note) else note
+
+
+def _now() -> datetime:
+    return datetime.now()
+
+
+def _een_names(brain_root: Path) -> set[str]:
+    try:
+        return {p for p in (m.project for m in managers.list_managers(brain_root, date.today()))
+                if is_een(brain_root, p)}
+    except Exception:
+        return set()
+
+
+def recent_turns(brain_root: Path) -> list[dict]:
+    """Last 6 turns of today's room log, under 30 minutes old, oldest first. Each is
+    {user, kai, picked}. A turn that touches a work project is dropped whole."""
+    try:
+        f = _log_dir() / f"{date.today().isoformat()}.jsonl"
+        rows = []
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                continue
+    except OSError:
+        return []
+    cutoff = _now().timestamp() - HISTORY_MINUTES * 60
+    een = _een_names(brain_root)
+    out: list[dict] = []
+    for r in rows:
+        try:
+            if datetime.fromisoformat(r["t"]).timestamp() < cutoff:
+                continue
+            user, reply, proj = str(r.get("user") or ""), r.get("reply"), r.get("project")
+            picked: list[str] = []
+            kai = ""
+            if isinstance(reply, str) and reply.lstrip().startswith("{"):
+                try:
+                    d = json.loads(reply)
+                    ans = d.get("answers")
+                    kai = " ".join(filter(None, [str(d.get("note") or "")] +
+                                          ([str(v) for v in ans.values()] if isinstance(ans, dict) else [])))
+                    picked = [p for p in (d.get("picked") or []) if isinstance(p, str)]
+                except (ValueError, AttributeError):
+                    kai = str(reply)
+            elif isinstance(reply, str):
+                kai = reply
+                if isinstance(proj, str):
+                    picked = [proj]
+            elif reply is not None:
+                kai = json.dumps(reply, ensure_ascii=False)
+            if isinstance(proj, list):
+                picked = [p for p in proj if isinstance(p, str)]
+            low = (user + " " + kai).lower()
+            if EEN_MARK in kai or any(p in picked for p in een) or \
+                    any(p.lower() in low for p in een):
+                continue
+            out.append({"user": _one_line(user)[:200], "kai": _one_line(kai)[:240], "picked": picked})
+        except (KeyError, ValueError, TypeError):
+            continue
+    return out[-HISTORY_TURNS:]
+
+
+def _live_names(brain_root: Path, today: date) -> dict[str, managers.Manager]:
+    return {m.project: m for m in managers.list_managers(brain_root, today)
+            if m.band != "hard_completed" and not is_een(brain_root, m.project)}
+
+
+def focus_project(brain_root: Path, turns: list[dict], today: date) -> str:
+    """The project last seated in the recent chat. "" if none, or it is gone or closed."""
+    live = _live_names(brain_root, today)
+    for t in reversed(turns):
+        for p in t["picked"]:
+            if p in live:
+                return p
+    return ""
+
+
+def _seen(brain_root: Path, turns: list[dict], today: date) -> list[str]:
+    live = _live_names(brain_root, today)
+    out: list[str] = []
+    for t in reversed(turns):
+        for p in t["picked"]:
+            if p in live and p not in out:
+                out.append(p)
+    return out
+
+
+def history_block(turns: list[dict], focus: str) -> str:
+    if not turns:
+        return ""
+    lines = ["Recent chat, oldest first:"]
+    for t in turns:
+        lines.append(f"He: {t['user']}")
+        if t["kai"]:
+            lines.append(f"Kai: {t['kai']}")
+    if focus:
+        lines.append(f"Focus project (the last one discussed): {focus}")
+    return "\n".join(lines)
+
+
+_ABOUT_STRONG = re.compile(
+    r"\b(explain|describe|tell me about|what (?:it|the project|this|that|they|\S+) (?:is|does|are)\b"
+    r"|(?:is|are) about|what does \S+(?: \S+)? do)", re.I)
+_ABOUT_WEAK = re.compile(
+    r"\bwhat(?:'s|s| is| are)\s+(?!blocked|stale|next|left|due|going|happening|active|waiting|"
+    r"the status|the state|my\b|on\b|up\b|still)", re.I)
+_STATUS_WORD = re.compile(r"\b(blocked|status|state|stale|progress|deadlines?|due|next)\b", re.I)
+_DETAIL = re.compile(r"\b(detail|in depth|thorough|everything|explain|full)\b", re.I)
+_PRONOUN = re.compile(r"\b(it|its|that|this|the project|that one|this one|the same)\b|^\s*(no|nope|and)\b", re.I)
+_OTHER = re.compile(r"\b(the other|another|next|second) one\b|\bthe other\b", re.I)
+
+
+def classify(text: str) -> str:
+    """"about" (what a project IS) or "status". A correction such as "no, what it IS" or
+    "don't give me status, tell me what it is about" is about."""
+    t = text or ""
+    if _ABOUT_STRONG.search(t):
+        return "about"
+    if _ABOUT_WEAK.search(t) and not _STATUS_WORD.search(t):
+        return "about"
+    return "status"
+
+
+def _name_tokens(name: str) -> list[str]:
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", name.lower())]
+
+
+def name_in_text(live: list[str], text: str) -> str:
+    """The live project whose whole name appears in the text (longest wins). "" if none."""
+    low = text.lower()
+    have = {_stem(w) for w in re.findall(r"[a-z0-9]+", low)}
+    squashed = re.sub(r"[^a-z0-9]", "", low)
+    best, score = "", 0
+    for p in sorted(live):
+        if p.lower() == "kai":
+            continue
+        toks = _name_tokens(p)
+        if not toks:
+            continue
+        hit = all(t in have for t in toks) or (len(toks) > 1 and "".join(toks) in squashed)
+        if hit and len("".join(toks)) > score:
+            best, score = p, len("".join(toks))
+    return best
+
+
+def _resolve(brain_root: Path, text: str, turns: list[dict], focus: str, today: date,
+             intent: str) -> tuple[str, str]:
+    """(project, follow_up). A code-side pick before any router call. ("", "") = ask the router."""
+    live = list(_live_names(brain_root, today))
+    seen = _seen(brain_root, turns, today)
+    if _OTHER.search(text):
+        others = [p for p in seen if p != focus]
+        if others:
+            return others[0], ""
+        named = name_in_text(live, text)
+        if named and named != focus:
+            return named, ""
+        if focus:
+            return "", f"We were on {focus}. Which other one, Suprasidh?"
+        return "", "Which one do you mean, Suprasidh? Give me a name."
+    if intent == "about":
+        named = name_in_text(live, text)
+        if named:
+            return named, ""
+        if focus and _PRONOUN.search(text):
+            return focus, ""
+    elif focus and _PRONOUN.search(text) and not name_in_text(live, text):
+        return focus, ""
+    return "", ""
+
+
+def _cap_reply(text: str, sentences: int, chars: int) -> str:
+    text = _one_line(text)
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    text = " ".join(parts[:sentences])
+    if len(text) > chars:
+        cut = text[:chars]
+        end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        text = cut[:end + 1] if end > 0 else cut.rstrip()
+    return text
+
+
+def _next_deadline(m: managers.Manager, today: date) -> str:
+    for d in sorted(m.deadlines):
+        try:
+            if date.fromisoformat(d[:10]) >= today:
+                return d[:60]
+        except ValueError:
+            continue
+    return ""
+
+
+def _what_line(brain_root: Path, project: str) -> str:
+    a = managers.about(brain_root, project)
+    if a:
+        first = re.split(r"(?<=[.!?])\s+", _one_line(a), maxsplit=1)[0]
+        return first[:120]
+    return _one_line(managers.digest(brain_root, project))[:100]
+
+
 def _known(brain_root: Path, project: str) -> None:
     managers._check_name(project)
     if not (brain_root / "projects" / f"{project}.md").exists() and \
@@ -243,7 +521,11 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
     plan = _plan_head(brain_root, project, PLAN_LINES, PLAN_CHARS)
     if plan:
         user += f"\nBUILD_PLAN.md (first {PLAN_LINES} lines):\n{plan}"
-    user += f"\nOwner says: {_one_line(text)}"
+    turns = recent_turns(brain_root)
+    if hb := history_block(turns, project):
+        user += f"\n{hb}"
+    user += f"\nKai's voice: {voice_lines(brain_root)}"
+    user += f"\nHe says: {_one_line(text)}"
     reply = _complete(brain_root, chain, system, user, today)
     if reply is None:
         return OUT_OF_BUDGET
@@ -262,7 +544,7 @@ def say(brain_root: Path, project: str, text: str, chain, today: date) -> str:
         except OSError as exc:
             return _one_line(str(exc)) or "could not start the build"
         return f"Build started: {brief} ({job.model}, cap ${job.cap_usd:g})."
-    return _honest(text, _one_line(reply)[:MAX_REPLY_CHARS] or FALLBACK_LINE)
+    return _honest(text, scrub(_one_line(reply))[:MAX_REPLY_CHARS] or FALLBACK_LINE)
 
 
 def _parse_many(reply: str, live: list[str]) -> dict[str, str]:
@@ -288,7 +570,7 @@ def _parse_many(reply: str, live: list[str]) -> dict[str, str]:
 
 @_logged("many")
 def say_many(brain_root: Path, projects: list[str], text: str, chain,
-             today: date) -> dict[str, str]:
+             today: date, history: str = "") -> dict[str, str]:
     """Several managers answer in ONE provider call. EEN projects get their fixed text
     and never appear in the prompt. Over the cap: OUT_OF_BUDGET for the rest. A reply
     that lacks a project triggers one retry for those projects; still missing gives NO_ANSWER_LINE."""
@@ -306,7 +588,9 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
         note = managers.digest(brain_root, p)
         blocks[p] = head + (f"\n{note}" if note else "")
     if live:
-        owner = f"\n\nOwner says: {_one_line(text)}"
+        owner = ((f"\n\n{history}" if history else "") +
+                 f"\n\nKai's voice: {voice_lines(brain_root)}" +
+                 f"\n\nHe says: {_one_line(text)}")
         reply = _complete(brain_root, chain, _MANY_SYSTEM, "\n\n".join(blocks[p] for p in live) + owner,
                           today, many_reserve(len(live)))
         if reply is None:
@@ -326,7 +610,7 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
                 else:
                     found.update(_parse_many(retry, missing))
             for p in live:
-                out.setdefault(p, _honest(text, found[p]) if p in found else NO_ANSWER_LINE)
+                out.setdefault(p, _honest(text, scrub(found[p])) if p in found else NO_ANSWER_LINE)
     return {p: out[p] for p in dict.fromkeys(projects)}
 
 
@@ -391,35 +675,95 @@ def candidates(brain_root: Path, text: str, today: date, limit: int = 10) -> lis
     return [m.project for m in recent[:limit]]
 
 
+def _router_names(brain_root: Path, text: str, today: date) -> list[str]:
+    """Every live project below 80 of them; the word-overlap pre-filter only above that."""
+    live = list(_live_names(brain_root, today))
+    if len(live) < ROUTER_ALL_BELOW:
+        return sorted(live)
+    return candidates(brain_root, text, today, limit=40)
+
+
+def _about_answer(brain_root: Path, project: str, text: str, hist: str, chain,
+                  today: date) -> str:
+    about = managers.about(brain_root, project)
+    if not about:
+        return f"I have nothing on what {project} is yet, Suprasidh. What is it?"
+    m = managers.load_manager(brain_root, project, today)
+    user = f"Project: {project}\nAbout:\n{about}\n"
+    if nxt := _next_deadline(m, today):
+        user += f"Next deadline: {nxt}\n"
+    if hist:
+        user += f"\n{hist}\n"
+    user += f"\nKai's voice: {voice_lines(brain_root)}\nHe says: {_one_line(text)}"
+    reply = _complete(brain_root, chain, _ABOUT_SYSTEM, user, today, ABOUT_OUTPUT_RESERVE)
+    if reply is None:
+        return OUT_OF_BUDGET
+    reply = _cap_reply(scrub(reply), ABOUT_SENTENCES, ABOUT_REPLY_CHARS)
+    return reply or NO_ANSWER_LINE
+
+
 @_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date) -> dict:
-    """Kai reads the managers, picks those that fit, collects their answers.
-    Returns picked, answers, ranked, note. EEN and closed projects are never sent to
-    the model. No fit: nobody is seated."""
+    """Kai reads the projects, picks those that fit, collects their answers.
+    Returns picked, answers, ranked, note. Work and closed projects are never sent to
+    the model. No fit: nobody is seated. Uses the last 6 turns (under 30 min) of chat.
+    "about" asks answer from the about text; "status" asks use the digest."""
     from . import kai_actions
 
     acted = kai_actions.kai_act(brain_root, text, chain, today)  # gates on looks_like_action
     if acted is not None:
         return acted
-    names = candidates(brain_root, text, today)
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
-    if not names:
-        return {**empty, "note": NO_FIT_NOTE}
-    lines = []
-    for n in names:
-        m = managers.load_manager(brain_root, n, today)
-        lines.append(f"- {n} [{m.band}] {_one_line(managers.digest(brain_root, n))[:100]}".rstrip())
-    user = ("Projects:\n" + "\n".join(lines) + f"\nOwner says: {_one_line(text)}")
-    reply = _complete(brain_root, chain, _ROUTE_SYSTEM, user, today)
-    if reply is None:
-        return {**empty, "note": OUT_OF_BUDGET}
-    if not reply:
-        return {**empty, "note": ROUTE_FAIL_NOTE}
-    picked, note = _parse_picks(reply, names)
-    picked = [p for p in dict.fromkeys(picked) if p in names]
-    seated = seat(brain_root, today, [], picked, include_asking=False)
+    turns = recent_turns(brain_root)
+    focus = focus_project(brain_root, turns, today)
+    hist = history_block(turns, focus)
+    intent = classify(text)
+    if intent == "status" and turns and (_OTHER.search(text) or re.match(r"\s*and\b", text, re.I)) \
+            and not _STATUS_WORD.search(text) and classify(turns[-1]["user"]) == "about":
+        intent = "about"  # "and the other one?" after an about ask is still about
+    target, follow = _resolve(brain_root, text, turns, focus, today, intent)
+    if follow:
+        return {**empty, "note": follow}
+    note = ""
+    if not target:
+        names = _router_names(brain_root, text, today)
+        if not names:
+            return {**empty, "note": NO_FIT_NOTE}
+        lines = []
+        for n in names:
+            m = managers.load_manager(brain_root, n, today)
+            nxt = _next_deadline(m, today)
+            lines.append(f"- {n} [{m.band}] {_what_line(brain_root, n)}"
+                         + (f" | next: {nxt}" if nxt else ""))
+        user = "Projects:\n" + "\n".join(lines) + (f"\n{hist}" if hist else "") + \
+            f"\nHe says: {_one_line(text)}"
+        reply = _complete(brain_root, chain, _ROUTE_SYSTEM, user, today)
+        if reply is None:
+            return {**empty, "note": OUT_OF_BUDGET}
+        if not reply:
+            return {**empty, "note": ROUTE_FAIL_NOTE}
+        picked, note = _parse_picks(reply, names)
+        picked = [p for p in dict.fromkeys(picked) if p in names]
+        if not picked and focus and intent == "about" and _PRONOUN.search(text):
+            picked = [focus]
+        if intent == "about" and picked:
+            target = picked[0]
+        else:
+            seated = seat(brain_root, today, [], picked, include_asking=False)
+            if not seated:
+                return {**empty, "note": _clean_note(note, NO_FIT_NOTE)}
+            answers = say_many(brain_root, seated, text, chain, today, history=hist)
+            return {"picked": seated, "answers": answers, "ranked": list(seated),
+                    "note": _clean_note(note, "Which one do you green-light?")}
+    if intent == "about":
+        seated = seat(brain_root, today, [], [target], include_asking=False)
+        if not seated:
+            return {**empty, "note": NO_FIT_NOTE}
+        ans = _about_answer(brain_root, seated[0], text, hist, chain, today)
+        return {"picked": seated, "answers": {seated[0]: ans}, "ranked": list(seated), "note": ""}
+    seated = seat(brain_root, today, [], [target], include_asking=False)
     if not seated:
-        return {**empty, "note": note or NO_FIT_NOTE}
-    answers = say_many(brain_root, seated, text, chain, today)
+        return {**empty, "note": NO_FIT_NOTE}
+    answers = say_many(brain_root, seated, text, chain, today, history=hist)
     return {"picked": seated, "answers": answers, "ranked": list(seated),
-            "note": note or "Which one do you green-light?"}
+            "note": "Which one do you green-light?"}
