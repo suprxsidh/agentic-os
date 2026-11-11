@@ -1599,6 +1599,10 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     if not focus and focus_hint and focus_hint in _live_names(brain_root, today) \
             and focus_hint not in rejected:
         focus = focus_hint
+    from . import apps
+
+    if (app_res := apps.route(brain_root, text, today)) is not None:
+        return app_res
     for early in (build_confirm_route(brain_root, text, today),
                   idea_route(brain_root, text, turns, today),
                   open_route(brain_root, text, focus, today),

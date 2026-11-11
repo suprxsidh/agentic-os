@@ -924,6 +924,10 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
     got = _answer_pending(root, t, today)
     if got is not None:
         return got
+    from . import apps
+
+    if apps.is_apps_turn(root, t):
+        return None  # the app updater owns this line; the ledger logs it when it finishes
     if looks_like_question(t):
         return None
     if _OUTWARD.search(t):
