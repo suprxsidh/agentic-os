@@ -233,3 +233,11 @@ def test_check_drift(brain):
 def test_no_real_brain_writes(brain, monkeypatch, tmp_path):
     assert str(record.ledger_path(brain)).startswith(str(tmp_path))
     assert meeting.ideas_path(brain) == tmp_path / "ideas.md"
+
+
+def test_een_mention_in_negation_is_not_work(brain):
+    (brain / "projects" / "yt.md").write_text(
+        "# YT\n**Status:** freelance (older line said work; wrong, EEN is the only work project)\n")
+    assert not managers.is_een(brain, "yt")
+    (brain / "projects" / "real.md").write_text("# real\n**Status:** EEN sprint\n")
+    assert managers.is_een(brain, "real")

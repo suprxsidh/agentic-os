@@ -1,5 +1,6 @@
 ---
 name: kai-systems-engineer
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 description: macOS/PyObjC and agentd specialist for the Kai companion system in agentic-os. Use proactively for agentd, the panel/UI shell, native macOS integration, and provider-fallback work in this project.
 color: cyan
 ---

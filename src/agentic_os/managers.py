@@ -453,6 +453,10 @@ def freelance_state(project: str) -> str:
     return FREELANCE.get(project, "")
 
 
+# A header line that says a project is NOT work ("EEN is the only work project") is no work marker.
+_NOT_WORK = re.compile(r"only work project|\bnot (?:an? )?(?:EEN|work)\b|\bwrong\b", re.I)
+
+
 def _note_header(note: str) -> str:
     """Title, Path and Status lines only (not long update paragraphs)."""
     out: list[str] = []
@@ -475,7 +479,8 @@ def is_een(brain_root: Path, project: str) -> bool:
         raw = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
     except (OSError, ValueError):
         return False
-    return bool(_WORK_HEADER.search(_note_header(raw)))
+    head = "\n".join(ln for ln in _note_header(raw).splitlines() if not _NOT_WORK.search(ln))
+    return bool(_WORK_HEADER.search(head))
 
 
 ABOUT_CHARS = 1500
