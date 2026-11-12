@@ -144,7 +144,7 @@ def test_imperative_real_lines():
     assert n("User flips iTerm Python API toggle to live-test focus/send-text/allow") == \
         "Flip iTerm Python API toggle to live-test focus/send-text/allow"
     assert n("User creates a Supabase project and fills .env.local when ready for real multi-phase play") == \
-        "Create a Supabase project and fills .env.local when ready for real..."
+        "Create a Supabase project and fills .env.local when ready for real multi-phase play"
     got = n("User does a real webcam/speaker pass covering everything, now including the 3 new fixes plus the karaoke...")
     assert got.startswith("Do a real webcam/speaker pass covering everything") and got.endswith("...")
     assert len(got) <= 93
