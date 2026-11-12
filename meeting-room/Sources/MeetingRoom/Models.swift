@@ -165,3 +165,66 @@ public struct ThreadMessage: Identifiable, Equatable, Sendable {
         self.retryText = retryText
     }
 }
+
+/// One option button on an inbox card.
+public struct InboxButton: Decodable, Equatable, Sendable, Identifiable {
+    public let key: String
+    public let label: String
+    public let isDefault: Bool
+    public var id: String { key }
+    enum CodingKeys: String, CodingKey { case key, label, isDefault = "default" }
+    public init(key: String, label: String, isDefault: Bool = false) { self.key = key; self.label = label; self.isDefault = isDefault }
+}
+
+/// A pending question from Kai's inbox, decoded from `inbox.render_card`.
+public struct InboxCard: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let project: String
+    public let kind: String
+    public let size: String
+    public let question: String
+    public let defaultKey: String?
+    public let deadline: String?
+    public let buttons: [InboxButton]
+    public let freeText: Bool
+    public let later: Bool
+    enum CodingKeys: String, CodingKey {
+        case id, project, kind, size, question, deadline, buttons, later
+        case defaultKey = "default", freeText = "free_text"
+    }
+    public init(id: String, project: String, kind: String = "decision", size: String = "S", question: String,
+                defaultKey: String? = nil, deadline: String? = nil, buttons: [InboxButton] = [],
+                freeText: Bool = false, later: Bool = true) {
+        self.id = id; self.project = project; self.kind = kind; self.size = size; self.question = question
+        self.defaultKey = defaultKey; self.deadline = deadline; self.buttons = buttons
+        self.freeText = freeText; self.later = later
+    }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        project = try c.decode(String.self, forKey: .project)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        size = try c.decodeIfPresent(String.self, forKey: .size) ?? ""
+        question = try c.decode(String.self, forKey: .question)
+        defaultKey = try c.decodeIfPresent(String.self, forKey: .defaultKey)
+        deadline = try c.decodeIfPresent(String.self, forKey: .deadline)
+        buttons = try c.decodeIfPresent([InboxButton].self, forKey: .buttons) ?? []
+        freeText = try c.decodeIfPresent(Bool.self, forKey: .freeText) ?? false
+        later = try c.decodeIfPresent(Bool.self, forKey: .later) ?? true
+    }
+}
+
+/// Reply to `inbox answer` and `inbox later`.
+public struct InboxReply: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let status: String
+    public let message: String
+    public init(ok: Bool, status: String = "", message: String = "") { self.ok = ok; self.status = status; self.message = message }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+    }
+    enum CodingKeys: String, CodingKey { case ok, status, message }
+}
