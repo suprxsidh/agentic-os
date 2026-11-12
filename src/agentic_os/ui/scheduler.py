@@ -99,7 +99,7 @@ def _main_thread_countdown(seconds, on_result) -> None:
     AppHelper.callAfter(
         show_countdown,
         f"Kai: office morning ({mode})",
-        "Opens Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
+        "Opens OpenVPN Connect and Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
         seconds,
         on_result,
     )

@@ -225,6 +225,52 @@ def test_run_morning_marker_skip_journals_once(tmp_path):
     assert shown == [] and _journal(tmp_path).count("already ran today") == 1
 
 
+def _vpn_env(tmp_path, calls, *, dry=False, vpn_fail=False, marker=False):
+    routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
+    env, _ = _env(tmp_path, dry=dry)
+
+    def vpn():
+        calls.append("vpn")
+        if vpn_fail:
+            raise FileNotFoundError("app not found")
+
+    env.launch = lambda folder: calls.append("ide")
+    env.launch_vpn = vpn
+    if marker:
+        env.marker_path.write_text("2026-10-14\n")
+    return env
+
+
+def test_live_launches_vpn_then_ide(tmp_path):
+    calls = []
+    env = _vpn_env(tmp_path, calls)
+    assert run_morning(WED, env) == "ran"
+    assert calls == ["vpn", "ide"]
+    assert "launched OpenVPN Connect" in _journal(tmp_path)
+
+
+def test_vpn_failure_does_not_stop_ide(tmp_path):
+    calls = []
+    env = _vpn_env(tmp_path, calls, vpn_fail=True)
+    assert run_morning(WED, env) == "ran"
+    assert calls == ["vpn", "ide"]
+    assert "OpenVPN Connect did not launch (app not found)" in _journal(tmp_path)
+
+
+def test_dry_run_launches_no_vpn(tmp_path):
+    calls = []
+    env = _vpn_env(tmp_path, calls, dry=True)
+    assert run_morning(WED, env) == "dry-run"
+    assert calls == [] and "WOULD touch morning-go, launch OpenVPN Connect" in _journal(tmp_path)
+
+
+def test_skip_if_already_ran_launches_neither(tmp_path):
+    calls = []
+    env = _vpn_env(tmp_path, calls, marker=True)
+    assert run_morning(WED, env) == "skip:marker-today"
+    assert calls == []
+
+
 def test_run_morning_launch_failure_is_journaled(tmp_path):
     routines.learn_office(tmp_path / "brain", {"en6": "78:18:ec:6d:15:80"})
     env, _ = _env(tmp_path, dry=False)

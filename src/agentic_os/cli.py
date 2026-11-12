@@ -367,7 +367,7 @@ def _routines_run(args) -> int:
 
         mode = "DRY RUN, launches nothing" if dry else "live"
         show_countdown(f"Kai: office morning ({mode})",
-                       "Opens Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
+                       "Opens OpenVPN Connect and Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
                        seconds, done)
 
     from datetime import datetime

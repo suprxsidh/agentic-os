@@ -97,6 +97,7 @@ class MorningEnv:
     get_fingerprints: Callable[[], dict[str, str]]
     show_countdown: Callable[[int, Callable[[bool], None]], None]
     launch: Callable[[Path], None]
+    launch_vpn: Callable[[], None] | None = None  # raises on failure; None = do not launch
     assume_office: bool = False  # testing only: skip the fingerprint check
 
 
@@ -150,7 +151,7 @@ def run_morning(now: datetime, env: MorningEnv) -> str:
             journal(
                 env.brain_root,
                 stamp,
-                f"office morning (dry-run): WOULD touch {env.flag_path.name}, open Antigravity IDE on "
+                f"office morning (dry-run): WOULD touch {env.flag_path.name}, launch OpenVPN Connect, open Antigravity IDE on "
                 f"{env.folder}, then the folder task would run claude-work-no-mods \"/good-morning\". Launched nothing.",
             )
             mark(env.state_dir, "dryran", today)
@@ -159,6 +160,12 @@ def run_morning(now: datetime, env: MorningEnv) -> str:
             try:
                 env.flag_path.parent.mkdir(parents=True, exist_ok=True)
                 env.flag_path.write_text(today.isoformat())
+                if env.launch_vpn is not None:
+                    try:
+                        env.launch_vpn()
+                        journal(env.brain_root, stamp, "office morning (live): launched OpenVPN Connect")
+                    except Exception as exc:  # VPN must never break the routine
+                        journal(env.brain_root, stamp, f"office morning: OpenVPN Connect did not launch ({exc})")
                 env.launch(env.folder)
             except Exception as exc:
                 env.flag_path.unlink(missing_ok=True)
@@ -190,6 +197,7 @@ import os  # noqa: E402
 import subprocess  # noqa: E402
 
 ANTIGRAVITY_APP = "/Applications/Antigravity IDE.app"
+OPENVPN_APP = "/Applications/OpenVPN Connect.app"
 
 
 def kai_dir() -> Path:
@@ -235,13 +243,22 @@ def dry_run_default() -> bool:
     return get_mode(config.brain_root()) != "live"
 
 
+def launch_openvpn() -> None:
+    """Open OpenVPN Connect in the background (no focus steal). Raises with a reason on failure."""
+    if not Path(OPENVPN_APP).exists():
+        raise FileNotFoundError("app not found")
+    r = subprocess.run(["open", "-g", "-a", OPENVPN_APP], capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        raise RuntimeError(f"open exited {r.returncode}: {r.stderr.strip()}")
+
+
 def launch_antigravity(folder: Path) -> None:
     """Open the exact app (not a fuzzy name match) on the folder. Non-blocking."""
     subprocess.Popen(["open", "-a", ANTIGRAVITY_APP, str(folder)])
 
 
 def build_env(brain_root: Path, state_dir: Path, show_countdown, *, dry_run: bool,
-              get_fingerprints=None, launch=None) -> MorningEnv:
+              get_fingerprints=None, launch=None, launch_vpn=None) -> MorningEnv:
     from . import office
 
     folder = morning_folder()
@@ -255,4 +272,5 @@ def build_env(brain_root: Path, state_dir: Path, show_countdown, *, dry_run: boo
         get_fingerprints=get_fingerprints or office.current_fingerprints,
         show_countdown=show_countdown,
         launch=launch or launch_antigravity,
+        launch_vpn=launch_vpn or launch_openvpn,
     )
