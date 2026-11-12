@@ -242,3 +242,18 @@ def test_een_mention_in_negation_is_not_work(brain):
     assert not managers.is_een(brain, "yt")
     (brain / "projects" / "real.md").write_text("# real\n**Status:** EEN sprint\n")
     assert managers.is_een(brain, "real")
+
+
+def test_log_event_kinds_and_check_ignores_them(brain):
+    row = record.log_event(brain, "answer", "stride", "q -> A", "room", item="ab12", choice="A")
+    assert row["kind"] == "answer" and row["source"] == "room" and row["changes"] == []
+    record.log_event(brain, "loop", "stride", "loop", "kai", branch="kai/loop-1", commits=2,
+                     cost=0.9, result="green", used=["ab12"])
+    assert record.used_by_loop(brain, "ab12") == "kai/loop-1"
+    assert record.used_by_loop(brain, "zz99") is None
+    assert "answer" not in record.KINDS and record.LOG_KINDS == ("answer", "loop")
+    with pytest.raises(ValueError):
+        record.log_event(brain, "state", "stride", "q", "x")
+    (brain / "projects" / "stride.md").write_text("# stride\n**Last touched:** 2099-01-01\n")
+    assert record.check(brain, TODAY) == []
+    assert "answer" in record.format_entry(record.read_ledger(brain)[0])

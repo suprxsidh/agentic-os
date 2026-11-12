@@ -20,6 +20,7 @@ from . import loops as loops_mod
 from . import kai_actions, managers, meeting
 
 KINDS = ("state", "decision", "idea", "deadline", "preference", "alias", "fact")
+LOG_KINDS = ("answer", "loop")  # ledger-only rows (inbox answers, build loops); never from the model
 SAVE_KINDS = KINDS + ("scope",)  # "scope" comes from scope_route, never from the model
 STATE_BAND = {"active": "active", "stale": "stale", "blocked": "blocked",
               "done": "hard_completed", "closed": "hard_completed"}
@@ -480,6 +481,28 @@ def record(root: Path, updates: list[dict], quote: str, source: str, today: date
             "text": " ".join(clauses)}
 
 
+def log_event(root: Path, kind: str, project: str | None, quote: str, source: str, **extra) -> dict:
+    """Append one ledger-only row (kind "answer" or "loop"): no brain file changes.
+    answer: extra item=<inbox id>, choice=<answer>. loop: extra branch, commits, cost, result,
+    used=[inbox ids the loop consumed]. Returns the row."""
+    if kind not in LOG_KINDS:
+        raise ValueError(f"not a log kind: {kind}")
+    eid = uuid.uuid4().hex[:8]
+    row = {"id": eid, "batch": eid, "t": datetime.now().isoformat(timespec="seconds"),
+           "project": project, "kind": kind, "quote": quote, "source": source,
+           "changes": [], "snaps": {}, "undone": False, **extra}
+    _append_entries(root, [row])
+    return row
+
+
+def used_by_loop(root: Path, item_id: str) -> str | None:
+    """Branch of a live (not undone) loop row that consumed this inbox item, else None."""
+    for r in read_ledger(root):
+        if r.get("kind") == "loop" and not r.get("undone") and item_id in (r.get("used") or []):
+            return str(r.get("branch") or r.get("id"))
+    return None
+
+
 # ---- exact-text snapshots: undo restores the file as it was, byte for byte ------------------
 SNAP_KEEP_DAYS = 14
 
@@ -643,6 +666,10 @@ def _undo_rows(root: Path, today: date, rows: list[dict]) -> int:
             if not _revert(ctx, c):
                 skipped += 1
     _mark_undone(root, {r["id"] for r in rows})
+    for r in rows:
+        if r.get("kind") == "answer" and r.get("item"):
+            from . import inbox  # late: inbox imports record
+            inbox.reopen(root, r["item"])
     return skipped
 
 
@@ -656,6 +683,12 @@ def undo(root: Path, today: date, entry_id: str | None = None) -> str:
     if not hit:
         return "Nothing to undo." if not entry_id else f"No open ledger entry {entry_id}."
     batch = [r for r in rows if r.get("batch") == hit.get("batch")]
+    for r in batch:
+        if r.get("kind") == "answer" and (br := used_by_loop(root, str(r.get("item")))):
+            return f"Not undone: loop {br} already used answer {r.get('item')}."
+    if all(r.get("kind") == "answer" for r in batch):
+        _undo_rows(root, today, batch)
+        return "Undone: " + ", ".join(f"answer {r.get('item')} is pending again" for r in batch) + "."
     skipped = _undo_rows(root, today, batch)
     files = receipt(batch).removeprefix("Updated: ").removesuffix(". Undo?")
     tail = f" {skipped} change(s) had moved on and stayed as they are." if skipped else ""
@@ -668,7 +701,7 @@ def check(root: Path, today: date) -> list[str]:
     newest ledger entry or git log date."""
     newest: dict[str, date] = {}
     for r in read_ledger(root):
-        if r.get("project") and not r.get("undone"):
+        if r.get("project") and not r.get("undone") and r.get("kind") not in LOG_KINDS:
             try:
                 d = datetime.fromisoformat(r["t"]).date()
             except (KeyError, ValueError):
