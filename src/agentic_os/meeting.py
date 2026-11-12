@@ -605,8 +605,10 @@ def chip_text(brain_root: Path, m: managers.Manager) -> str:
             else f"{m.project}: stale. Revive, park, done?"
     first = re.split(r"(?<=[.!?])\s+", _one_line(m.ask))[0]
     first = re.sub(r"^(?:please|reminder:?|kai,?|ask(?: him)?|tell(?: him)?)\s+", "", first, flags=re.I)
+    if re.search(r"\bowners?\b|\bcontact\b|\bdigest\b", first, re.I):
+        first = ""
     first = scrub(first).strip(" .")
-    if not first or has_banned(first) or re.search(r"\bowner\b|\bcontact\b", first, re.I):
+    if not first or has_banned(first):
         first = "needs your answer"
     if len(first) > CHIP_MAX:
         first = first[:CHIP_MAX].rsplit(" ", 1)[0].rstrip(",;:") + "..."
@@ -632,6 +634,8 @@ def seat(brain_root: Path, today: date, called: list[str], picked: list[str],
 
 
 NO_POWER_LINE = "I cannot change projects. Ask Kai."
+_CLAIM_ANY = re.compile(r"\b(?:i(?:'ve| have)?\s+)?(?:updated|changed|pushed|committed|saved|restarted|"
+                        r"reopened|reminded|moved|set|marked|closed|parked|archived)\b", re.I)
 
 
 def _honest(owner_text: str, reply: str) -> str:
@@ -640,6 +644,8 @@ def _honest(owner_text: str, reply: str) -> str:
 
     if kai_actions.looks_like_action(owner_text) and kai_actions._CLAIM_RE.search(reply):
         return NO_POWER_LINE
+    if kai_actions.looks_like_request(owner_text) and _CLAIM_ANY.search(reply):
+        return NO_POWER_LINE  # a manager never claims an action: Kai's code runs those
     return reply
 
 
@@ -1416,12 +1422,12 @@ def date_passed(brain_root: Path, project: str, today: date) -> str:
 
 
 def pick_filter(brain_root: Path, names: list[str], today: date) -> tuple[list[str], list[str]]:
-    """(names that may be picked, projects whose date passed). Folder notes are dropped."""
+    """(names that may be picked, projects whose date passed). Folder notes and freelance are dropped."""
     folders = managers.folder_notes(brain_root)
     keep, passed = [], []
     for n in names:
-        if n in folders:
-            continue
+        if n in folders or managers.freelance_state(n):
+            continue  # a freelance project is never volunteered when he asks what to work on
         if date_passed(brain_root, n, today):
             passed.append(n)
             continue
@@ -1804,7 +1810,7 @@ def _inbox_route(brain_root: Path, text: str, today: date) -> dict | None:
 def kai_route(brain_root: Path, text: str, chain, today: date, focus_hint: str = "") -> dict:
     first = not recent_turns(brain_root)
     res = _route_core(brain_root, text, chain, today, focus_hint)
-    if first and "inbox" not in res and (hint := inbox_hint(brain_root)):
+    if first and "inbox" not in res and not res.get("choices") and (hint := inbox_hint(brain_root)):
         res["note"] = f"{res.get('note') or ''} {hint}".strip()
     if not res.get("radar") and (near := _near_prefix(brain_root, text, today)) \
             and not res.get("choices") and not res.get("opened"):
@@ -1859,6 +1865,11 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
         return acted
     if (unsup := kai_actions.unsupported_route(brain_root, text, today)) is not None:
         return {"picked": [], "answers": {}, "ranked": [], "actions": [], **unsup}
+    if kai_actions.looks_like_action(text) and "?" not in text:
+        # a state change the action layer could not run: say so, never ask a manager to do it
+        return {"picked": [], "answers": {}, "ranked": [], "actions": [],
+                "note": "I did not change anything. Give me the project and the state, like: "
+                        "mark gravbox done."}
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
     hist = history_block(turns, focus)
     intent = classify(text)

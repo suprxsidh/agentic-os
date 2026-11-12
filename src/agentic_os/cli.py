@@ -72,7 +72,8 @@ class _CountingChain:
         except ValueError:
             rules = []
         for r in rules:
-            if re.search(str(r.get("match", "")), user + " " + system, re.I | re.S):
+            if re.search(str(r.get("match", "")), user, re.I | re.S) and \
+                    re.search(str(r.get("system", "")), system, re.I | re.S):
                 return str(r.get("reply", ""))
         return ""
 

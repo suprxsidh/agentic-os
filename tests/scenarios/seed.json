@@ -1,0 +1,134 @@
+{
+  "note": "Synthetic brain for scenarios. {R} = the scenario's repo folder. Dates are relative: active = in touch 2 days ago, stale = 60 days ago.",
+  "aliases": {
+    "fretcoach": "guitar-app",
+    "_folders": [
+      "opencode-projects",
+      "coding-projects"
+    ]
+  },
+  "apps": [
+    {
+      "name": "Sonora",
+      "aliases": [
+        "sonora"
+      ],
+      "method": "brew",
+      "cask": "sonora",
+      "repo": "",
+      "app_path": "{R}/Sonora.app",
+      "bundle_id": ""
+    }
+  ],
+  "projects": {
+    "agentic-os": {
+      "about": "Menu-bar assistant daemon and the Kai meeting room.",
+      "repo": {
+        "ahead": 6
+      }
+    },
+    "gravbox": {
+      "about": "A physics sandbox game for the browser.",
+      "band": "active",
+      "repo": {
+        "url": null
+      }
+    },
+    "guitar-app": {
+      "about": "A guitar practice app, nicknamed fretcoach.",
+      "band": "active"
+    },
+    "pixelpet": {
+      "about": "A tiny desktop pet.",
+      "band": "active",
+      "ask": "Is the new sprite sheet ok? I need your call before I draw the rest of the frames for all the moods."
+    },
+    "deck": {
+      "about": "A slide deck tool.",
+      "band": "stale",
+      "ask": "Deck has had no contact since Aug 27. Ask the owner for a status update and next steps."
+    },
+    "gesturejam": {
+      "about": "A hand gesture music toy.",
+      "band": "stale",
+      "ask": "Please contact the owner to ask for an update on gesturejam."
+    },
+    "opencode-portfolio": {
+      "about": "Tracker note for the portfolio folder.",
+      "band": "stale",
+      "ask": "opencode-portfolio is stale. Still parked, or time to pick it up?"
+    },
+    "opencode-projects": {
+      "about": "Folder note.",
+      "band": "stale",
+      "ask": "opencode-projects is stale."
+    },
+    "vyoma": {
+      "about": "A freelance client site.",
+      "band": "active",
+      "ask": "Need the invoice date from the client."
+    },
+    "blue-ocean": {
+      "about": "A freelance job, finished.",
+      "band": "hard_completed",
+      "repo": {
+        "ahead": 2
+      }
+    },
+    "eagle-eye-networks": {
+      "about": "Work project.",
+      "band": "active",
+      "ask": "Work thing."
+    },
+    "boredroom": {
+      "about": "Frozen archive.",
+      "band": "active",
+      "repo": {
+        "url": "https://github.com/suprxsidh/boredroom.git",
+        "ahead": 2
+      }
+    },
+    "leaky": {
+      "about": "A repo that tracks a secret by mistake.",
+      "band": "active",
+      "repo": {
+        "ahead": 2,
+        "files": {
+          ".env": "SECRET=1",
+          "app.py": "x = 1"
+        }
+      }
+    },
+    "orphan": {
+      "about": "A repo with no remote.",
+      "band": "active",
+      "repo": {
+        "url": null,
+        "ahead": 2
+      }
+    },
+    "strangers": {
+      "about": "A repo owned by someone else.",
+      "band": "active",
+      "repo": {
+        "url": "https://github.com/someoneelse/strangers.git",
+        "ahead": 2
+      }
+    },
+    "level": {
+      "about": "A repo with nothing to push.",
+      "band": "active",
+      "repo": {
+        "ahead": 0
+      }
+    },
+    "internal": {
+      "about": "A repo under Intern Projects.",
+      "band": "active",
+      "repo": {
+        "dir": "Intern Projects",
+        "ahead": 2
+      }
+    }
+  }
+}

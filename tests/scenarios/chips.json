@@ -1,0 +1,13 @@
+[
+ {"name": "chips-are-short-code-text-no-raw-manager-text", "live": true,
+  "steps": [{"chips": true, "max_chips": 4,
+    "contains": ["deck: stale since Aug 27. Revive, park, done?", "gesturejam: stale since", "pixelpet: waiting on you: Is the new sprite sheet ok?"],
+    "not_contains": ["opencode-portfolio", "opencode-projects", "contact the owner", "Ask the owner", "vyoma", "blue-ocean", "eagle"],
+    "not_regex": ["owner"]}]},
+
+ {"name": "chips-exclude-freelance-work-done-and-trackers",
+  "steps": [{"chips": true, "not_contains": ["vyoma", "eagle-eye", "blue-ocean", "portfolio", "opencode"]}]},
+
+ {"name": "chips-never-use-banned-words",
+  "steps": [{"chips": true, "not_regex": ["\\bowner\\b", "\\bdigest\\b", "\\bcontact\\b"]}]}
+]

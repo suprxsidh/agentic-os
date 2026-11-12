@@ -206,3 +206,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - EEN is refused. Deletes and outward actions become an ask. Done projects use `hard_completed`.
 - CLI: `agentic ledger list|undo <id>|check` (check = drift report, read-only).
 - Not built: weekly drift call from the heartbeat.
+
+## Room actions and scenario tester (built 2026-11-12)
+
+- **Run `scripts/room_scenarios.py` before declaring any room change done.** It runs 50+ scenarios against the real CLI path on a copy brain with stub `gh`, `wezterm`, `brew` and a stub model, and exits non-zero on any FAIL. `--live --cap 40` uses the real model on the scenarios marked `live`. Files: `tests/scenarios/*.json`, `seed.json`, `README.txt`.
+- Action requests (push, commit, update, open, mark, remind, restart) go through `kai_actions.action_layer` before any manager sees them. Push: `release.push_preflight` (origin is a personal `suprxsidh` repo, not on the never-push list, no tracked secrets, ahead count from local refs), ONE yes/no, then `gh auth switch --user suprxsidh`, `git push origin <branch>`, verify `ahead 0`, ledger row `push`, answer the release inbox item A. Never force, never tags.
+- "Asking for you" chips: `meeting.chip_text` builds them in code (`chip` field of `managers list --json`). No tracker, freelance, work or done chips; never the word owner.
+- Background runs: env `KAI_ROOM_NO_ACTIVATE=1` stops the room taking focus. `KAI_ROOM_HIDDEN=1` keeps the window ordered out (launch, URL links, reopen). Automated tests must set both.
+- Test-only env: `KAI_STUB_BIN` (dir with stub gh/wezterm/brew), `KAI_STUB_MODEL=1` + `KAI_STUB_REPLIES`, `KAI_CALL_LOG` + `KAI_CALL_CAP` (count and cap model calls).

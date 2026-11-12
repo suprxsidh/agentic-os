@@ -46,7 +46,7 @@ def test_list_json_shape(room, capsys):
     assert code == 0
     rows = {r["project"]: r for r in data["managers"]}
     assert set(rows["beta"]) == {"project", "band", "character", "personality", "ask",
-                                 "green_light", "deadlines", "seated", "ask_since", "build"}
+                                 "green_light", "deadlines", "seated", "ask_since", "build", "chip"}
     assert rows["beta"]["ask"] == "tonight?" and rows["beta"]["seated"] is True
     assert rows["beta"]["deadlines"] == ["2026-12-01 demo"]
     assert rows["alpha"]["seated"] is False

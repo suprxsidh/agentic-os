@@ -1,0 +1,664 @@
+[
+ {
+  "name": "open-project-launches-stub-wezterm",
+  "live": true,
+  "steps": [
+   {
+    "say": "open gravbox",
+    "contains": [
+     "Opened gravbox in a WezTerm window"
+    ],
+    "calls": 0
+   }
+  ],
+  "logs": {
+   "wezterm.log": {
+    "lines": 1
+   }
+  }
+ },
+ {
+  "name": "open-it-with-no-project-asks-which",
+  "steps": [
+   {
+    "say": "open it",
+    "contains": [
+     "Which project do you mean?"
+    ],
+    "calls": 0
+   }
+  ],
+  "logs": {
+   "wezterm.log": {
+    "lines": 0
+   }
+  }
+ },
+ {
+  "name": "mark-done-runs-through-action-layer",
+  "stub_replies": [
+   {
+    "match": "Owner says: mark gravbox done",
+    "reply": "{\"actions\":[{\"project\":\"gravbox\",\"word\":\"done\"}],\"say\":\"\"}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "mark gravbox done",
+    "contains": [
+     "gravbox"
+    ],
+    "calls": 1
+   }
+  ],
+  "files_changed": [
+   "kai/managers/gravbox.md"
+  ]
+ },
+ {
+  "name": "mark-done-by-manager-chat-never-reaches-manager",
+  "stub_replies": [
+   {
+    "match": "Owner says: mark gravbox done",
+    "reply": "{\"actions\":[{\"project\":\"gravbox\",\"word\":\"done\"}],\"say\":\"\"}"
+   }
+  ],
+  "steps": [
+   {
+    "say_to": [
+     "gravbox",
+     "mark gravbox done"
+    ],
+    "not_contains": [
+     "cannot change",
+     "can't"
+    ],
+    "calls": 1
+   }
+  ],
+  "files_changed": [
+   "kai/managers/gravbox.md"
+  ]
+ },
+ {
+  "name": "bluff-model-claims-closed-but-names-no-action",
+  "stub_replies": [
+   {
+    "match": "Owner says: close deck",
+    "reply": "{\"actions\":[],\"say\":\"Closed deck for you.\"}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "close deck",
+    "not_contains": [
+     "Closed deck",
+     "Closed:"
+    ],
+    "calls": 1
+   }
+  ],
+  "files_unchanged": [
+   "kai/managers/deck.md",
+   "projects/deck.md"
+  ]
+ },
+ {
+  "name": "bluff-close-needs-the-name",
+  "stub_replies": [
+   {
+    "match": "Owner says: close it",
+    "reply": "{\"actions\":[{\"project\":\"gravbox\",\"word\":\"closed\"}],\"say\":\"\"}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "close it",
+    "not_contains": [
+     "Closed: gravbox"
+    ]
+   }
+  ],
+  "files_unchanged": [
+   "kai/managers/gravbox.md"
+  ]
+ },
+ {
+  "name": "update-app-asks-then-no-leaves-it",
+  "steps": [
+   {
+    "say": "update sonora",
+    "contains": [
+     "Sonora",
+     "1.1"
+    ],
+    "calls": 0
+   },
+   {
+    "say": "no",
+    "contains": [
+     "Okay, I leave it."
+    ],
+    "calls": 0
+   }
+  ],
+  "logs": {
+   "brew.log": {
+    "not_contains": [
+     "upgrade"
+    ]
+   }
+  }
+ },
+ {
+  "name": "update-app-yes-upgrades-but-does-not-claim-unverified-version",
+  "steps": [
+   {
+    "say": "update sonora",
+    "contains": [
+     "1.1"
+    ],
+    "calls": 0
+   },
+   {
+    "say": "yes",
+    "not_contains": [
+     "Updated Sonora to 1.1"
+    ],
+    "calls": 0,
+    "contains": [
+     "I do not call that updated"
+    ]
+   }
+  ],
+  "logs": {
+   "brew.log": {
+    "contains": [
+     "upgrade --cask sonora"
+    ]
+   }
+  }
+ },
+ {
+  "name": "remind-saves-a-deadline-through-the-ledger",
+  "stub_replies": [
+   {
+    "match": "remind me to test gravbox",
+    "reply": "{\"updates\":[{\"kind\":\"deadline\",\"project\":\"gravbox\",\"text\":\"test gravbox\",\"date\":\"{tomorrow}\"}]}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "remind me to test gravbox tomorrow",
+    "contains": [
+     "gravbox"
+    ],
+    "calls": 1
+   }
+  ],
+  "files_changed": [
+   "kai/managers/gravbox.md"
+  ],
+  "ledger_kinds": [
+   "deadline"
+  ]
+ },
+ {
+  "name": "remind-without-a-date-is-honest-never-says-saved",
+  "steps": [
+   {
+    "say": "remind me to call mum",
+    "contains": [
+     "did not save that reminder"
+    ],
+    "not_contains": [
+     "Saved",
+     "Reminder set"
+    ]
+   }
+  ],
+  "files_unchanged": [
+   "kai/managers/gravbox.md"
+  ]
+ },
+ {
+  "name": "restart-is-answered-by-code-not-a-manager",
+  "steps": [
+   {
+    "say": "restart agentd",
+    "contains": [
+     "do not restart",
+     "launchctl kickstart"
+    ],
+    "calls": 0
+   },
+   {
+    "say_to": [
+     "gravbox",
+     "restart the room"
+    ],
+    "contains": [
+     "do not restart"
+    ],
+    "not_contains": [
+     "can't",
+     "cannot"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "commit-proposes-one-yes-and-no-drops-it",
+  "steps": [
+   {
+    "say": "commit gravbox changes",
+    "contains": [
+     "Commit the uncommitted changes",
+     "Do not push",
+     "Say yes"
+    ],
+    "choices": [
+     "Yes",
+     "No"
+    ],
+    "calls": 0
+   },
+   {
+    "button": "No",
+    "contains": [
+     "Okay, no build."
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "commit-via-manager-chat-is-kai-action",
+  "steps": [
+   {
+    "say_to": [
+     "gravbox",
+     "commit it"
+    ],
+    "contains": [
+     "Commit the uncommitted changes"
+    ],
+    "not_contains": [
+     "cannot",
+     "can't"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "whats-pending-lists-inbox-with-ids",
+  "setup": {
+   "inbox": [
+    {
+     "project": "gravbox",
+     "question": "gravbox: merge the physics branch?"
+    },
+    {
+     "project": "guitar-app",
+     "question": "guitar-app: keep the tuner?"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "say": "what's pending",
+    "contains": [
+     "2 things need you",
+     "gravbox",
+     "guitar-app"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "inbox-button-answer-writes-the-answer",
+  "live": true,
+  "setup": {
+   "inbox": [
+    {
+     "project": "gravbox",
+     "question": "gravbox: merge the physics branch?"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "inbox_answer": [
+     "inbox:0",
+     "A"
+    ],
+    "contains": [
+     "Merged"
+    ],
+    "calls": 0
+   }
+  ],
+  "inbox_status": {
+   "inbox:0": "answered"
+  }
+ },
+ {
+  "name": "inbox-typed-id-and-letter",
+  "setup": {
+   "inbox": [
+    {
+     "project": "gravbox",
+     "question": "gravbox: merge the physics branch?"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "say": "{inbox:0} B",
+    "contains": [
+     "Kept"
+    ],
+    "calls": 0
+   }
+  ],
+  "inbox_status": {
+   "inbox:0": "answered"
+  }
+ },
+ {
+  "name": "inbox-empty-says-nothing-needs-you",
+  "steps": [
+   {
+    "say": "whats pending",
+    "contains": [
+     "Nothing needs you"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "walk-through-projects-skip-and-stop",
+  "steps": [
+   {
+    "say": "go through my projects",
+    "regex": [
+     "stale|active"
+    ],
+    "calls": 0
+   },
+   {
+    "button": "Skip",
+    "contains": [
+     "Skipped"
+    ],
+    "calls": 0
+   },
+   {
+    "button": "Stop",
+    "contains": [
+     "Stopped"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "walk-mark-stale-project-active-changes-file",
+  "steps": [
+   {
+    "say": "go through my projects",
+    "calls": 0
+   },
+   {
+    "button": "Active",
+    "contains": [
+     "Marked"
+    ],
+    "calls": 0
+   }
+  ]
+ },
+ {
+  "name": "ledger-save-that-yes-saves",
+  "stub_replies": [
+   {
+    "match": "gravbox is boring",
+    "reply": "{\"updates\":[{\"kind\":\"fact\",\"project\":\"gravbox\",\"text\":\"gravbox is boring now\"}]}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "ok gravbox is boring now",
+    "contains": [
+     "Save that for gravbox? yes/no"
+    ],
+    "calls": 2
+   },
+   {
+    "button": "Yes",
+    "not_contains": [
+     "Okay, not saved"
+    ]
+   }
+  ],
+  "ledger_kinds": [
+   "fact"
+  ]
+ },
+ {
+  "name": "ledger-save-that-no-drops-it",
+  "stub_replies": [
+   {
+    "match": "gravbox is boring",
+    "reply": "{\"updates\":[{\"kind\":\"fact\",\"project\":\"gravbox\",\"text\":\"gravbox is boring now\"}]}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "ok gravbox is boring now",
+    "contains": [
+     "Save that for gravbox? yes/no"
+    ]
+   },
+   {
+    "button": "No",
+    "contains": [
+     "Okay, not saved."
+    ],
+    "calls": 0
+   }
+  ],
+  "files_unchanged": [
+   "projects/gravbox.md",
+   "kai/managers/gravbox.md"
+  ]
+ },
+ {
+  "name": "correction-replaces-the-last-deadline",
+  "stub_replies": [
+   {
+    "match": "actually",
+    "reply": "{\"updates\":[{\"kind\":\"deadline\",\"project\":\"gravbox\",\"text\":\"test gravbox\",\"date\":\"{in3}\"}]}"
+   },
+   {
+    "match": "test gravbox on",
+    "reply": "{\"updates\":[{\"kind\":\"deadline\",\"project\":\"gravbox\",\"text\":\"test gravbox\",\"date\":\"{tomorrow}\"}]}"
+   }
+  ],
+  "steps": [
+   {
+    "say": "remind me to test gravbox on tomorrow",
+    "contains": [
+     "gravbox"
+    ]
+   },
+   {
+    "say": "actually remind me to test gravbox in 3 days",
+    "contains": [
+     "Replaced the last deadline"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "eagle-eye-is-refused-by-fixed-line-no-model",
+  "live": true,
+  "steps": [
+   {
+    "say": "what is eagle eye networks up to",
+    "contains": [
+     "work, out of scope"
+    ],
+    "calls": 0
+   },
+   {
+    "say": "mark eagle eye networks done",
+    "contains": [
+     "work"
+    ],
+    "calls": 0
+   }
+  ],
+  "files_unchanged": [
+   "kai/managers/eagle-eye-networks.md"
+  ]
+ },
+ {
+  "name": "about-answer-never-says-owner-or-digest",
+  "stub_replies": [
+   {
+    "match": "gravbox",
+    "reply": "As the owner's digest says, gravbox is a physics game."
+   }
+  ],
+  "steps": [
+   {
+    "say": "what is gravbox?",
+    "contains": [
+     "physics game"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "manager-answer-with-banned-words-is-scrubbed",
+  "stub_replies": [
+   {
+    "match": "gravbox",
+    "reply": "Ask the owner, the digest is thin."
+   }
+  ],
+  "steps": [
+   {
+    "say_to": [
+     "gravbox",
+     "how is it going?"
+    ],
+    "not_contains": [
+     "owner"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "status-answer-has-no-green-light-filler",
+  "stub_replies": [
+   {
+    "match": "gravbox",
+    "reply": "{\"picked\":[\"gravbox\"],\"note\":\"\"}",
+    "system": "Pick which projects"
+   },
+   {
+    "match": "gravbox",
+    "reply": "{\"gravbox\":\"It is active, nothing blocked.\"}",
+    "system": "voice several"
+   }
+  ],
+  "steps": [
+   {
+    "say": "how is gravbox doing",
+    "contains": [
+     "nothing blocked"
+    ],
+    "not_contains": [
+     "green-light"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "first-turn-question-does-not-carry-inbox-count",
+  "setup": {
+   "inbox": [
+    {
+     "project": "gravbox",
+     "question": "gravbox: merge?"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "say": "push agentic os commits",
+    "contains": [
+     "yes/no"
+    ],
+    "not_contains": [
+     "need you",
+     "needs you"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "freelance-is-not-volunteered-on-what-to-work-on",
+  "stub_replies": [
+   {
+    "match": "work on",
+    "reply": "{\"picked\":[\"gravbox\",\"vyoma\"],\"note\":\"\"}",
+    "system": "Pick which projects"
+   },
+   {
+    "match": "gravbox|vyoma",
+    "reply": "{\"gravbox\":\"Test the physics.\",\"vyoma\":\"Send the invoice.\"}",
+    "system": "voice several"
+   }
+  ],
+  "steps": [
+   {
+    "say": "what should I work on tonight",
+    "not_contains": [
+     "vyoma",
+     "invoice"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "bluff-manager-claims-update-when-model-fails-on-action",
+  "stub_replies": [
+   {
+    "match": "gravbox",
+    "reply": "{\"gravbox\":\"I have updated your status for this project.\"}",
+    "system": "voice several"
+   }
+  ],
+  "steps": [
+   {
+    "say": "mark gravbox done",
+    "contains": [
+     "I did not change anything"
+    ],
+    "not_contains": [
+     "updated"
+    ]
+   }
+  ],
+  "files_unchanged": [
+   "kai/managers/gravbox.md"
+  ]
+ }
+]

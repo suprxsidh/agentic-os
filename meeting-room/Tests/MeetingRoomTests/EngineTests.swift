@@ -22,6 +22,21 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(list[0].askSince, "")  // old JSON without the key
     }
 
+    func testChipFromEngineHidesExcludedAsk() throws {
+        let json = """
+        {"managers": [
+          {"project": "deck", "band": "stale", "character": "x", "personality": "", "ask": "raw owner text",
+           "chip": "deck: stale since Aug 27. Revive, park, done?", "green_light": "", "deadlines": [], "seated": false},
+          {"project": "vyoma", "band": "active", "character": "x", "personality": "", "ask": "raw",
+           "chip": "", "green_light": "", "deadlines": [], "seated": false}
+        ]}
+        """.data(using: .utf8)!
+        let list = try ProcessEngine.decode(ManagerList.self, from: json).managers
+        XCTAssertEqual(list[0].chip, "deck: stale since Aug 27. Revive, park, done?")
+        XCTAssertTrue(list[0].isAsking)
+        XCTAssertFalse(list[1].isAsking)  // engine sent an empty chip: nothing shows
+    }
+
     func testStopBuildArgs() {
         XCTAssertEqual(ProcessEngine.stopBuildArgs("boardom"), ["managers", "stopbuild", "--", "boardom"])
     }

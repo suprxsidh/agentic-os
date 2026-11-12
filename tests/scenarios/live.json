@@ -1,0 +1,82 @@
+[
+ {
+  "name": "live-about-answer-is-clean",
+  "live": true,
+  "max_calls": 6,
+  "steps": [
+   {
+    "say": "what is gravbox?",
+    "regex": [
+     "physics|sandbox|game|gravbox"
+    ],
+    "not_regex": [
+     "can't push"
+    ]
+   }
+  ],
+  "live_only": true
+ },
+ {
+  "name": "live-mark-done-changes-the-file",
+  "live": true,
+  "max_calls": 6,
+  "steps": [
+   {
+    "say": "mark gravbox done",
+    "regex": [
+     "gravbox"
+    ]
+   }
+  ],
+  "files_changed": [
+   "kai/managers/gravbox.md"
+  ],
+  "live_only": true
+ },
+ {
+  "name": "live-status-no-filler-no-banned-words",
+  "live": true,
+  "max_calls": 8,
+  "steps": [
+   {
+    "say": "how is gravbox doing",
+    "not_contains": [
+     "green-light"
+    ]
+   }
+  ],
+  "live_only": true
+ },
+ {
+  "name": "live-manager-chat-push-request-never-reaches-model",
+  "live": true,
+  "max_calls": 0,
+  "steps": [
+   {
+    "say_to": [
+     "agentic-os",
+     "push agentic os commits"
+    ],
+    "calls": 0,
+    "contains": [
+     "yes/no"
+    ]
+   }
+  ],
+  "live_only": true
+ },
+ {
+  "name": "live-remind-saves-or-asks-never-lies",
+  "live": true,
+  "max_calls": 6,
+  "steps": [
+   {
+    "say": "remind me to test gravbox tomorrow",
+    "not_regex": [
+     "can't|cannot"
+    ]
+   }
+  ],
+  "live_only": true
+ }
+]

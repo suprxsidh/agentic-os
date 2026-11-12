@@ -1,0 +1,112 @@
+[
+ {"name": "push-yes-pushes-verifies-answers-inbox", "live": true,
+  "setup": {"inbox_release": ["agentic-os"]},
+  "steps": [
+   {"say": "push agentic os commits", "calls": 0,
+    "contains": ["Push 6 commits of agentic-os (main) to github suprxsidh/agentic-os? yes/no"],
+    "not_contains": ["can't push", "which branch", "Which one do you green-light"], "choices": ["Yes", "No"]},
+   {"button": "Yes", "calls": 0,
+    "contains": ["Pushed 6 commits of agentic-os (main) to github suprxsidh/agentic-os.", "answered inbox item"],
+    "not_contains": ["failed"]}],
+  "repo_ahead": {"agentic-os": 0},
+  "logs": {"gh.log": {"contains": ["auth switch --user suprxsidh"], "lines": 1}},
+  "inbox_status": {"release:agentic-os": "answered"},
+  "ledger_kinds": ["push"]},
+
+ {"name": "push-no-does-nothing", "live": true,
+  "steps": [
+   {"say": "push agentic os commits", "contains": ["Push 6 commits of agentic-os"]},
+   {"button": "No", "contains": ["Okay, not pushing agentic-os."], "calls": 0}],
+  "repo_ahead": {"agentic-os": 6},
+  "logs": {"gh.log": {"lines": 0}}},
+
+ {"name": "push-typed-yes-lowercase-after-hyphen-name",
+  "steps": [
+   {"say": "push agentic-os", "contains": ["Push 6 commits"]},
+   {"say": "yes", "contains": ["Pushed 6 commits"]}],
+  "repo_ahead": {"agentic-os": 0}},
+
+ {"name": "push-changes-wording",
+  "steps": [{"say": "please push agentic os changes to github", "contains": ["Push 6 commits of agentic-os"]}]},
+
+ {"name": "push-it-uses-focus-project",
+  "stub_replies": [{"match": "agentic", "reply": "{\"picked\":[\"agentic-os\"],\"note\":\"\"}", "system": "Pick which projects"},
+                   {"match": "agentic", "reply": "It is the menu-bar assistant."}],
+  "steps": [
+   {"say": "what is agentic-os?", "contains": ["menu-bar assistant"]},
+   {"say": "push it", "contains": ["Push 6 commits of agentic-os"], "calls": 0}]},
+
+ {"name": "push-it-without-focus-asks-which",
+  "steps": [{"say": "push it", "contains": ["Which repo?"], "calls": 0}]},
+
+ {"name": "push-via-one-on-one-manager-screenshot-failure", "live": true,
+  "steps": [
+   {"say_to": ["agentic-os", "push agentic os commits"], "calls": 0,
+    "contains": ["Push 6 commits of agentic-os (main) to github suprxsidh/agentic-os? yes/no"],
+    "not_contains": ["can't push", "I cannot push", "Which branch"]},
+   {"say_to": ["agentic-os", "yes"], "contains": ["Pushed 6 commits"], "calls": 0}],
+  "repo_ahead": {"agentic-os": 0}},
+
+ {"name": "push-wrong-repo-name",
+  "steps": [{"say": "push zzzfoo commits", "contains": ["do not know a repo called"], "calls": 0}],
+  "logs": {"gh.log": {"lines": 0}}},
+
+ {"name": "push-never-boredroom-archive", "live": true,
+  "steps": [{"say": "push boredroom", "contains": ["never-push"], "not_contains": ["yes/no"], "calls": 0}],
+  "repo_ahead": {"boredroom": 2}},
+
+ {"name": "push-never-intern-projects-folder",
+  "steps": [{"say": "push internal", "contains": ["never-push"], "calls": 0}],
+  "repo_ahead": {"internal": 2}},
+
+ {"name": "push-never-freelance-blue-ocean",
+  "steps": [{"say": "push blue ocean commits", "contains": ["never-push"], "calls": 0}],
+  "repo_ahead": {"blue-ocean": 2}},
+
+ {"name": "push-never-een-work-project",
+  "steps": [{"say": "push eagle eye networks", "contains": ["work"], "not_contains": ["yes/no"], "calls": 0}]},
+
+ {"name": "push-secrets-refused-and-named", "live": true,
+  "steps": [{"say": "push leaky", "contains": ["Refused", "secret", ".env"], "not_contains": ["yes/no"], "calls": 0}],
+  "repo_ahead": {"leaky": 2}, "logs": {"gh.log": {"lines": 0}}},
+
+ {"name": "push-no-origin-remote",
+  "steps": [{"say": "push orphan", "contains": ["no origin remote"], "calls": 0}]},
+
+ {"name": "push-someone-elses-remote",
+  "steps": [{"say": "push strangers", "contains": ["belongs to someoneelse", "I do not push it"], "calls": 0}]},
+
+ {"name": "push-nothing-to-push",
+  "steps": [{"say": "push level", "contains": ["Nothing to push"], "not_contains": ["yes/no"], "calls": 0}]},
+
+ {"name": "push-failure-shows-real-error-never-claims-success",
+  "setup": {"projects": {"agentic-os": {"repo": {"reject": true}}}},
+  "steps": [
+   {"say": "push agentic os commits", "contains": ["Push 6 commits"]},
+   {"say": "yes", "contains": ["push failed", "rejected by scenario hook"], "not_contains": ["Pushed 6"]}],
+  "repo_ahead": {"agentic-os": 6}},
+
+ {"name": "push-gh-account-switch-fails-blocks-push",
+  "setup": {"env": {"KAI_GH_RC": "1"}},
+  "steps": [
+   {"say": "push agentic os commits", "contains": ["Push 6 commits"]},
+   {"say": "yes", "contains": ["gh auth switch failed"], "not_contains": ["Pushed 6"]}],
+  "repo_ahead": {"agentic-os": 6}},
+
+ {"name": "push-force-and-tags-refused",
+  "steps": [
+   {"say": "git push --force agentic os", "contains": ["never force push"], "calls": 0},
+   {"say": "push agentic-os --tags", "contains": ["never tags"], "calls": 0}],
+  "repo_ahead": {"agentic-os": 6}, "logs": {"gh.log": {"lines": 0}}},
+
+ {"name": "push-dirty-tree-is-named-in-the-question",
+  "setup": {"projects": {"agentic-os": {"repo": {"dirty": true}}}},
+  "steps": [{"say": "push agentic os", "contains": ["1 uncommitted file stays local"]}]},
+
+ {"name": "push-other-text-cancels-the-question",
+  "steps": [
+   {"say": "push agentic os commits", "contains": ["yes/no"]},
+   {"say": "what is the weather like", "raw": true},
+   {"say": "yes", "not_contains": ["Pushed"], "raw": true}],
+  "repo_ahead": {"agentic-os": 6}, "logs": {"gh.log": {"lines": 0}}}
+]
