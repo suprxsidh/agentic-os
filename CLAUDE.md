@@ -214,3 +214,12 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - "Asking for you" chips: `meeting.chip_text` builds them in code (`chip` field of `managers list --json`). No tracker, freelance, work or done chips; never the word owner.
 - Background runs: env `KAI_ROOM_NO_ACTIVATE=1` stops the room taking focus. `KAI_ROOM_HIDDEN=1` keeps the window ordered out (launch, URL links, reopen). Automated tests must set both.
 - Test-only env: `KAI_STUB_BIN` (dir with stub gh/wezterm/brew), `KAI_STUB_MODEL=1` + `KAI_STUB_REPLIES`, `KAI_CALL_LOG` + `KAI_CALL_CAP` (count and cap model calls).
+
+## Standing constraints (set 2026-11-12, Suprasidh)
+
+- **Kai is his hands.** An explicit order ("push X", "update X", "open X") gets done after at most one confirmation. Never answer an order with "I can't". Safety lives in preflight checks, not refusals.
+- **Work = EEN only** (`videosearch`, `eagle-eye-networks`). blue-ocean, emergein-ainvcf-app, yt-automator-2-0 are freelance and done; Vyoma is the only active freelance. Kai never volunteers freelance topics. yt-automator-2-0 is now an active hobby "AI channel tool".
+- **Parallel agents must not share a git worktree.** On 2026-11-12 two agents switched branches under each other. Use `isolation: "worktree"` or run one at a time.
+- **Testers must not take focus.** Set `KAI_ROOM_NO_ACTIVATE=1` and `KAI_ROOM_HIDDEN=1`, run on a brain copy with `KAI_*` overrides, and check real file mtimes after.
+- **Terminal:** he uses WezTerm, not iTerm. Where terminals are used: `~/brain/kai/terminal-usage.md`. Port spec (not built): `docs/kai/terminal-port-spec.md`; needs his yes before editing `~/.claude/settings.json` hooks (`cc-status`).
+- Autonomy now: small reversible doubts take their default at the deadline (undoable); big items always wait. At most 3 unasked pings a night, none while the room is open.

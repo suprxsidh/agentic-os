@@ -364,3 +364,26 @@ Built, commits `69e4368` to `e001e0b`. 748 Python tests and 13 Swift tests pass.
 Token cut 2026-11-05 (`f95532a` to `c107825`): digest, batched answers, routing prefilter. 765 tests pass.
 
 Reminder delivery 2026-11-06 (`5667bce` to `ddcf02d`): presence gating, hourly repeats until acked, wake/unlock tick. 787 Python and 15 Swift tests pass.
+
+## Kai room rebuild (2026-11-11 to 2026-11-12), head `462fe32`, local `main`, 104 commits ahead of origin, not pushed
+
+Why: Suprasidh quit the room (no memory, no "what it is" text, "go through all" showed 6 of 48). Roadmap: `~/brain/kai/roadmap.md`.
+
+| # | Module | State |
+|---|---|---|
+| 1 | Memory, about files (`~/brain/kai/about/`), about/status split | ✅ |
+| 2 | Ledger `record.py` | ✅ |
+| 3 | App updater `apps.py` (Sonora brew, Vorssaint manual) | ✅ (github replace path stub-tested only) |
+| 4-5 | Inbox `inbox.py`, CLI, cards, ping tick | ✅ |
+| 6 | Push reminder `release.py` + push action | ✅ (real `gh`/push never run) |
+| 7 | Evening card `evening.py` | ✅ |
+| W | Room layout (one card, "+N more", friendly deadlines) | ✅ (idle CPU not isolated, about 8-12% active) |
+| X | Scenario tester `scripts/room_scenarios.py` (53 stub, 14 live) | ✅ |
+| Dictation | Mic release fix, repo `~/coding-projects/dictation-agent` | ✅ unverified on his headphones |
+| VPN | OpenVPN Connect launches with office morning | ✅ test Mon 2026-11-16 11:00 |
+| 8 | Loop runner `iterate.py` (spec: `docs/kai/kai-inbox-spec.md`) | ⬜ after his test |
+| 9 | Automation spotter | ⬜ |
+| 10 | Weekly drift check in heartbeat | ⬜ |
+| T | Terminal port iTerm to WezTerm (spec: `docs/kai/terminal-port-spec.md`, ~420k tokens) | ⬜ waits for his yes |
+
+Constraints learned: see "Standing constraints (set 2026-11-12)" in CLAUDE.md. Known gaps: never clicked through the real window (macOS Accessibility not granted; he said test on Fri 2026-11-13 himself); `claude -p` once logged "Not logged in"; chat memory for managers is thin.
