@@ -3,11 +3,16 @@ import SwiftUI
 /// The conversation, newest at the bottom, inside one glass card.
 struct ThreadView: View {
     @ObservedObject var vm: RoomViewModel
+    /// Most of the panel the pending cards may use.
+    static let cardShare: CGFloat = 0.4
 
     var body: some View {
-        VStack(spacing: 0) {
-            InboxCardsView(vm: vm)
-            conversation
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                // Cards never take more than 40% of the panel: the thread and evening card keep 60%.
+                InboxCardsView(vm: vm, maxHeight: geo.size.height * Self.cardShare)
+                conversation.probe("conversation")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .glass(radius: 14, tint: 0.28)

@@ -12,7 +12,7 @@ public struct RoomView: View {
             VStack(spacing: 12) {
                 AskStrip(vm: vm)
                 SeatStrip(vm: vm)
-                ThreadView(vm: vm)
+                ThreadView(vm: vm).probe("thread")
                 InputBar(vm: vm)
             }
             .padding(.horizontal, 16)
@@ -21,11 +21,14 @@ public struct RoomView: View {
             .ignoresSafeArea(.container, edges: .top)
             .animation(.easeInOut(duration: 0.2), value: vm.asking.isEmpty)
         }
+        .coordinateSpace(name: "room")
         .environmentObject(activity)
         .background(WindowReader(activity: activity))
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
-        .frame(minWidth: 860, minHeight: 640)
+        .frame(minWidth: 860, minHeight: 700)
+        .onChange(of: vm.thread.count) { _, _ in activity.poke() }
+        .onChange(of: vm.inboxCards.count) { _, _ in activity.poke() }
         .task { await vm.refresh() }
         .task {
             // Cheap poll: one short CLI call a minute, skipped while the window is hidden.

@@ -145,7 +145,7 @@ struct IndeterminateLine: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let animate = activity.shouldAnimate(reduceMotion: reduceMotion)
+        let animate = activity.shouldAnimateProgress(reduceMotion: reduceMotion)
         TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: !animate)) { tl in
             let pos = animate ? Self.position(tl.date.timeIntervalSinceReferenceDate) : 0.3
             GeometryReader { g in
