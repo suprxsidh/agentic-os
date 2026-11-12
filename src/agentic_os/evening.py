@@ -32,7 +32,7 @@ from . import inbox, kai_actions, managers, meeting, radar, record
 CHOICES = ["Revive", "Park", "Done", "Kill"]
 _WORD = {"revive": "active", "park": "stale", "done": "done", "kill": "closed"}
 PICKS = 3
-STEP_CHARS = 110
+STEP_CHARS = 90
 STALE_REPLY_HOURS = 12
 DEFAULT_SCHEDULE = {"nudge_enabled": True, "nudge_start": "21:00", "nudge_end": "23:30",
                     "evening_from": "18:00"}
@@ -178,6 +178,26 @@ def _clip(s: str, n: int) -> str:
     return s[:n].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
 
 
+_IRREGULAR = {"does": "do", "goes": "go", "has": "have", "undoes": "undo"}
+_SUBJECT = re.compile(r"^(?:user|suprasidh)\s+", re.I)
+_NEEDS_TO = re.compile(r"^(?:needs?|has|have)\s+to\s+", re.I)
+
+
+def _imperative(step: str) -> str:
+    """Third-person note line to a command: "User flips X" -> "Flip X". Code only."""
+    s = _SUBJECT.sub("", step.strip(), count=1)
+    if s == step.strip():
+        return step
+    s = _NEEDS_TO.sub("", s, count=1)
+    word, _, rest = s.partition(" ")
+    low = word.lower()
+    if low in _IRREGULAR:
+        word = _IRREGULAR[low]
+    elif low.endswith("s") and not low.endswith(("ss", "us", "is")) and len(low) > 2:
+        word = word[:-2] if re.search(r"(?:ss|sh|ch|x|z)es$", low) else word[:-1]
+    return (word[:1].upper() + word[1:] + (" " + rest if rest else "")).strip()
+
+
 def _sentence(s: str) -> str:
     return re.split(r"(?<=[.!?])\s+(?=[A-Z(])", s)[0].rstrip(".")
 
@@ -229,7 +249,7 @@ def next_step(lines: list[str]) -> str:
         head = step.split(sep)[0]
         if len(head) >= 25:
             step = head
-    return _clip(step.rstrip("."), STEP_CHARS)
+    return _clip(_imperative(step.rstrip(".")), STEP_CHARS)
 
 
 def _field(lines: list[str], name: str) -> str:
@@ -353,9 +373,23 @@ def _rank(root: Path, today: date, info: dict[str, dict]) -> list[dict]:
     return rows
 
 
+_NOT_HOBBY = {"opencode-portfolio", "opencode-projects", "coding-projects", "brain",
+              "claude-code-setup", "usage", "markers"}
+_TRACKER_HDR = re.compile(r"\b(?:tracker|marker)s?\b", re.I)
+
+
+def _hobby(root: Path, p: str, d: dict) -> bool:
+    """False for tracker, folder-marker and portfolio notes, freelance and closed projects."""
+    if p in _NOT_HOBBY or d["manager"].band in ("hard_completed", "freelance"):
+        return False
+    if managers.freelance_state(p) or p in managers.folder_notes(root):
+        return False
+    return not _TRACKER_HDR.search(managers._note_header("\n".join(d["lines"])))
+
+
 def _graveyard(root: Path, today: date, info: dict[str, dict], skip: set[str]) -> dict | None:
     stale = [(d["touch"] or date.min, p) for p, d in info.items()
-             if d["manager"].band == "stale" and p not in skip]
+             if d["manager"].band == "stale" and p not in skip and _hobby(root, p, d)]
     if not stale:
         return None
     t, p = min(stale)
@@ -486,14 +520,17 @@ def opening(root: Path, t: datetime | None = None, force: bool = False) -> dict:
     force=True always returns the card and never uses up the evening's one showing."""
     root, t = Path(root), t or now()
     key = _shown_key(root, t)
+    # Only the evening card (18:00 on) and the weekend card use up their slot. A weekday
+    # daytime card is the short greeting and can show again.
+    spends = not force and (phase(root, t) == "eve" or variant(root, t) == "weekend")
     with _lock(root):
         st = load_state(root)
         st["opened"] = t.date().isoformat()
-        if not force and st.get("shown") == key:
+        if spends and st.get("shown") == key:
             save_state(root, st)
             return _empty(variant(root, t))
         card = build(root, t)
-        if not force:
+        if spends:
             st["shown"] = key
         prev = st.get("stale") or {}
         if card["stale"]:

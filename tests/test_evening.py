@@ -106,7 +106,7 @@ def test_next_step_formats():
 def test_pick_lines_use_notes_only(brain):
     text = card(brain)["text"]
     assert "1. exam-proj: Physics exam in 2 days (2026-11-14). 10 min: Do the practice paper, user only." in text
-    assert "10 min: User flips the iTerm toggle to live-test focus." in text  # long parenthetical dropped
+    assert "10 min: Flip the iTerm toggle to live-test focus." in text  # long parenthetical dropped
     nostep = next(r for r in evening._rank(brain, TODAY, evening._eligible(brain, TODAY)[0]) if r["project"] == "nostep")
     assert nostep["step"] == "" and evening.NO_STEP in evening._pick_line(1, nostep)
     assert "no next step in my notes, want to define one?" in evening._pick_line(1, nostep).lower()
@@ -126,8 +126,46 @@ def test_once_per_evening(brain):
 
 def test_weekday_day_shows_again_after_18(brain):
     assert evening.opening(brain, THU_DAY)["show"] is True
-    assert evening.opening(brain, THU_DAY.replace(hour=16))["show"] is False
+    assert evening.opening(brain, THU_DAY.replace(hour=16))["show"] is True  # day card spends nothing
+    assert "shown" not in json.loads((brain / "evening.json").read_text())
     assert evening.opening(brain, THU_EVE)["show"] is True
+    assert evening.opening(brain, THU_EVE.replace(hour=21))["show"] is False
+
+
+def test_evening_slot_unspent_by_day_card(brain):
+    evening.opening(brain, THU_DAY)
+    assert evening.opening(brain, THU_EVE)["variant"] == "weekday-evening"
+    assert evening.opening(brain, SAT_EVE)["show"] is True
+    assert evening.opening(brain, SAT_EVE)["show"] is False  # weekend card still once
+
+
+def test_imperative_real_lines():
+    n = lambda t: evening.next_step(["## Next 3 actions", "1. " + t])
+    assert n("User flips iTerm Python API toggle to live-test focus/send-text/allow") == \
+        "Flip iTerm Python API toggle to live-test focus/send-text/allow"
+    assert n("User creates a Supabase project and fills .env.local when ready for real multi-phase play") == \
+        "Create a Supabase project and fills .env.local when ready for real..."
+    got = n("User does a real webcam/speaker pass covering everything, now including the 3 new fixes plus the karaoke...")
+    assert got.startswith("Do a real webcam/speaker pass covering everything") and got.endswith("...")
+    assert len(got) <= 93
+    assert n("Suprasidh runs the suite") == "Run the suite"
+    assert n("User needs to enable the toggle") == "Enable the toggle"
+    assert n("Fix the bug") == "Fix the bug"
+    assert n("User pushes the branch") == "Push the branch"
+
+
+def test_graveyard_skips_trackers_and_portfolio(brain):
+    for name, text in {"opencode-portfolio": "# opencode-portfolio\nTracker.\n**Status:** active\n",
+                       "hdr-tracker": "# hdr-tracker\nThis is the tracker note.\n",
+                       "hdr-marker": "# hdr-marker\n**Status:** marker note\n",
+                       "freel": "# freel\n**Status:** active\n"}.items():
+        (brain / "projects" / f"{name}.md").write_text(text)
+        band = "freelance" if name == "freel" else "stale"
+        managers.save_manager(brain, managers.Manager(project=name, band=band, last_contact=date(2026, 1, 1)))
+    # header-only check: "tracker" in the title or status line
+    (brain / "projects" / "hdr-tracker.md").write_text("# hdr-tracker tracker\n")
+    c = card(brain)
+    assert c["stale"] == "vault-logic"
 
 
 def test_variants(brain):
