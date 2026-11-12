@@ -261,3 +261,146 @@ def format_candidates(found: list[dict]) -> str:
         v = f"v{c['suggested']} (now {c['current']})" if c.get("suggested") else "no version found"
         lines.append(f"{c['project']}: {c['ahead']} unpushed, oldest {c['days']}d, suggest {v}")
     return "\n".join(lines)
+
+
+# ---- push from the room (one yes, code runs git, never claims unverified success) -----
+PERSONAL_OWNER = "suprxsidh"
+_SECRET_NAME = re.compile(
+    r"^(?:\.env(?!\.(?:example|sample|template|dist)$)(?:\..+)?|.+\.pem|.+\.p12|.+\.pfx|id_rsa.*|id_ed25519.*|"
+    r".*credentials.*|(?:.+[-_.])?tokens?(?:[-_.][^/]*)?\.(?:json|txt|key|pickle|pkl|secret|env))$",
+    re.I)
+_GH_URL = re.compile(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I)
+
+
+def _stub_bin() -> str:
+    return os.environ.get("KAI_STUB_BIN", "")
+
+
+def _exe(name: str) -> str:
+    """Executable path: a stub dir (env KAI_STUB_BIN, tests only) wins over the system."""
+    import shutil
+
+    d = _stub_bin()
+    if d and os.access(os.path.join(d, name), os.X_OK):
+        return os.path.join(d, name)
+    return shutil.which(name) or next((f"{p}/{name}" for p in ("/opt/homebrew/bin", "/usr/local/bin")
+                                       if os.access(f"{p}/{name}", os.X_OK)), name)
+
+
+def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out"
+    except OSError as exc:
+        return 126, "", str(exc)
+    return r.returncode, r.stdout or "", r.stderr or ""
+
+
+def secret_files(repo: str) -> list[str]:
+    out = _git(repo, "ls-files") or ""
+    return [p for p in out.splitlines() if _SECRET_NAME.match(os.path.basename(p))]
+
+
+def _count(repo: str, *args: str) -> int | None:
+    n = _git(repo, "rev-list", "--count", *args)
+    return int(n) if n and n.isdigit() else None
+
+
+def push_preflight(root: Path, project: str, path: str = "") -> dict:
+    """Read-only checks for one push. {"ok": False, "reason": text} or {"ok": True, project, path,
+    branch, ahead, dirty, slug, url, nothing (bool)}. Local refs only: no fetch."""
+    path = path or managers.project_paths(root).get(project, "")
+    no = lambda why: {"ok": False, "reason": why, "project": project}  # noqa: E731
+    if not path:
+        return no(f"I have no folder for {project}. Add a Path line to its note.")
+    if managers.is_een(root, project) or project in managers.FREELANCE or _skip_path(project, path):
+        return no(f"{project} is on my never-push list. I do not push it.")
+    if not os.path.isdir(path) or not _is_repo_root(path):
+        return no(f"{path} is not the root of a git repo.")
+    url = _git(path, "config", "--get", "remote.origin.url") or ""
+    if not url:
+        return no(f"{project} has no origin remote. Nothing to push to.")
+    m = _GH_URL.search(url)
+    if not m:
+        return no(f"The origin of {project} ({url}) is not a GitHub repo I know.")
+    owner, repo = m.group(1), m.group(2)
+    if owner.lower() != PERSONAL_OWNER:
+        return no(f"The origin of {project} belongs to {owner}, not {PERSONAL_OWNER}. I do not push it.")
+    if repo.lower() == "boredroom":
+        return no("boredroom is a frozen archive. I never push to it.")
+    branch = _git(path, "symbolic-ref", "--short", "-q", "HEAD")
+    if not branch:
+        return no(f"{project} is on a detached HEAD. Check out a branch first.")
+    secrets = secret_files(path)
+    if secrets:
+        shown = ", ".join(secrets[:5]) + (f" and {len(secrets) - 5} more" if len(secrets) > 5 else "")
+        return no(f"Refused: {project} tracks secret-looking files: {shown}. "
+                  "Remove them from git first.")
+    ref = f"refs/remotes/origin/{branch}"
+    if _git(path, "rev-parse", "--verify", "-q", ref):
+        ahead = _count(path, f"{ref}..HEAD")
+    else:
+        ahead = _count(path, "HEAD", "--not", "--remotes=origin")
+    if ahead is None:
+        return no(f"I could not count the commits of {project}.")
+    dirty = len([ln for ln in (_git(path, "status", "--porcelain") or "").splitlines() if ln.strip()])
+    return {"ok": True, "project": project, "path": path, "branch": branch, "ahead": ahead,
+            "dirty": dirty, "slug": f"{owner}/{repo}", "url": url, "nothing": ahead == 0}
+
+
+def push_confirm_text(pf: dict) -> str:
+    n = pf["ahead"]
+    line = (f"Push {n} commit{'s' if n != 1 else ''} of {pf['project']} ({pf['branch']}) "
+            f"to github {pf['slug']}? yes/no")
+    if pf.get("dirty"):
+        one = pf["dirty"] == 1
+        line += f" {pf['dirty']} uncommitted file{'' if one else 's'} {'stays' if one else 'stay'} local."
+    return line
+
+
+def _first_err(err: str, out: str = "") -> str:
+    lines = [ln.strip() for ln in (err or out or "").splitlines() if ln.strip()]
+    return " | ".join(lines[-4:])[:400] if lines else "no error text"
+
+
+def push_run(root: Path, pf: dict) -> dict:
+    """Run the push the user confirmed. Returns {"ok", "message"}. Success is claimed only
+    when `git status -sb` and the local refs show ahead 0 afterwards."""
+    project, path, branch = pf["project"], pf["path"], pf["branch"]
+    fresh = push_preflight(root, project, path)  # the repo may have changed since the question
+    if not fresh["ok"]:
+        return {"ok": False, "message": fresh["reason"]}
+    if fresh["branch"] != branch:
+        return {"ok": False, "message": f"{project} moved to branch {fresh['branch']}. Ask me again."}
+    rc, out, err = _run([_exe("gh"), "auth", "switch", "--user", PERSONAL_OWNER])
+    if rc != 0:
+        return {"ok": False, "message": f"I did not push. gh auth switch failed (exit {rc}): "
+                                        f"{_first_err(err, out)}"}
+    rc, out, err = _run([_exe("git"), "-C", path, "push", "origin", branch])
+    if rc != 0:
+        return {"ok": False, "message": f"The push failed (exit {rc}): {_first_err(err, out)}"}
+    status = _git(path, "status", "-sb") or ""
+    head = status.splitlines()[0] if status else ""
+    left = push_preflight(root, project, path)
+    left_n = left.get("ahead") if left["ok"] else None
+    m = re.search(r"\[ahead (\d+)", head)
+    if left_n != 0 or m:
+        n = int(m.group(1)) if m else left_n
+        return {"ok": False, "message": f"git push exited 0 but {project} still shows "
+                                        f"{n if n is not None else 'unknown'} commits ahead ({head}). "
+                                        "I do not call that pushed."}
+    n = pf["ahead"]
+    return {"ok": True, "pushed": n, "head": head,
+            "message": f"Pushed {n} commit{'s' if n != 1 else ''} of {project} ({branch}) to "
+                       f"github {pf['slug']}. Checked: git status says {head or 'level with origin'}."}
+
+
+def answer_release_item(root: Path, project: str) -> str:
+    """After a verified push: answer the pending release question for this repo as A."""
+    for it in inbox.pending(root):
+        if it.get("run") == RUN_TAG and it["project"] == project:
+            res = inbox.answer(root, it["id"], "A", "room")
+            return it["id"] if res.get("ok") else ""
+    return ""

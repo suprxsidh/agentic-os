@@ -17,7 +17,7 @@ struct AskStrip: View {
                 FlowLayout(spacing: 8, lineSpacing: 6) {
                     ForEach(Array(vm.asking.prefix(Self.maxAsks))) { m in
                         Button { vm.talkTo(m.project) } label: {
-                            chip("\(m.character) \(m.project): \(m.ask)", Color.orange.opacity(0.18), "chip.ask.\(m.project)")
+                            chip("\(m.character) \(m.chip)", Color.orange.opacity(0.18), "chip.ask.\(m.project)")
                         }.buttonStyle(.plain)
                     }
                     if vm.asking.count > Self.maxAsks {

@@ -37,7 +37,8 @@ _REPO = re.compile(r"\b([\w.-]+/[\w.-]+)\b")
 def _run(cmd: list[str], timeout: int = 180) -> tuple[int, str, str]:
     exe = cmd[0]
     if "/" not in exe:
-        for d in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"):
+        stub = os.environ.get("KAI_STUB_BIN", "")  # tests: stub brew/gh first
+        for d in ([stub] if stub else []) + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]:
             if os.access(f"{d}/{exe}", os.X_OK):
                 exe = f"{d}/{exe}"
                 break

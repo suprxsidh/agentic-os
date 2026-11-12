@@ -194,3 +194,203 @@ def kai_act(brain_root: Path, text: str, chain, today: date, focus: str = "") ->
     if not parts:
         return None
     return {**shape, "note": " ".join(parts), "actions": results}
+
+
+# ---- push, commit, restart, remind: code-run actions, never sent to a manager ----------------
+_LEAD_IN = r"^\W*(?:(?:k|ok|okay|alright|so|then|pls|please|kai|hey|yo)[\s,.]+)*(?:(?:can|could|will|would)\s+(?:u|you)\s+)?(?:(?:pls|please)\s+)?"
+_PUSH_RE = re.compile(_LEAD_IN + r"(?:git\s+)?push\b(?P<rest>.*)$", re.I | re.S)
+_COMMIT_RE = re.compile(_LEAD_IN + r"commit\b(?P<rest>.*)$", re.I | re.S)
+_RESTART_RE = re.compile(_LEAD_IN + r"(?:restart|reboot|relaunch)\b(?P<rest>.*)$", re.I | re.S)
+_REMIND_RE = re.compile(_LEAD_IN + r"remind\b(?P<rest>.*)$", re.I | re.S)
+_REQUEST_RE = re.compile(_LEAD_IN + r"(?:git\s+)?(?:push|commit|update|upgrade|open|launch|mark|remind|"
+                         r"restart|reboot|relaunch|close|park|unblock|archive)\b", re.I)
+_FORCE = re.compile(r"(?:^|\s)(--force|-f|force)\b|--no-verify|--delete", re.I)
+_TAGS = re.compile(r"--tags|--all|--mirror|\btags\b", re.I)
+_PUSH_FILLER = {"commit", "commits", "change", "changes", "work", "code", "update", "updates", "stuff",
+                "everything", "all", "to", "github", "gh", "remote", "origin", "repo", "repository",
+                "the", "my", "of", "on", "for", "up", "now", "please", "pls", "again", "latest",
+                "new", "unpushed", "local", "main", "master", "branch", "a", "and", "then", "its",
+                "in", "out", "there", "here", "real"}
+_PUSH_IT = re.compile(r"^(?:it|this|that|this one|that one|the project|the repo)$", re.I)
+PUSH_PENDING_MIN = 30
+
+
+def looks_like_request(text: str) -> bool:
+    """An imperative for an action Kai's code runs (push, commit, update, open, mark, remind,
+    restart). Managers never get these."""
+    return bool(_REQUEST_RE.search(text or ""))
+
+
+def _ppath(root: Path) -> Path:
+    return meeting._state_path(root, "pending-push.json")
+
+
+def push_pending(root: Path) -> dict | None:
+    from datetime import datetime, timedelta
+
+    try:
+        d = json.loads(_ppath(root).read_text(encoding="utf-8"))
+        if datetime.fromisoformat(d["t"]) < meeting._now() - timedelta(minutes=PUSH_PENDING_MIN):
+            return None
+        return d if d.get("project") and d.get("path") and d.get("branch") else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _push_pending_set(root: Path, d: dict | None) -> None:
+    f = _ppath(root)
+    try:
+        if d is None:
+            f.unlink(missing_ok=True)
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**d, "t": meeting._now().isoformat(timespec="seconds")}),
+                     encoding="utf-8")
+    except OSError:
+        pass
+
+
+_YES_PUSH = re.compile(r"^(yes|yeah|yep|yup|y|sure|ok|okay|do it|go|push|yes push|yes please)$", re.I)
+_NO_PUSH = re.compile(r"^(no|nope|n|nah|stop|cancel|dont|don.?t)$", re.I)
+
+
+def is_push_turn(root: Path, text: str) -> bool:
+    t = meeting._one_line(text)
+    if _PUSH_RE.match(t):
+        return True
+    return push_pending(root) is not None and bool(
+        _YES_PUSH.match(re.sub(r"[^\w\s]", "", t).strip()) or _NO_PUSH.match(re.sub(r"[^\w\s]", "", t).strip()))
+
+
+def is_code_action_turn(root: Path, text: str) -> bool:
+    t = meeting._one_line(text)
+    return is_push_turn(root, t) or bool(_COMMIT_RE.match(t) or _RESTART_RE.match(t))
+
+
+def _all_names(root: Path) -> list[str]:
+    names = set(managers.project_paths(root))
+    try:
+        names |= {m.project for m in managers.list_managers(root, date.today())}
+    except Exception:
+        pass
+    return sorted(names)
+
+
+def push_route(root: Path, text: str, today: date, focus: str = "") -> dict | None:
+    """"push agentic os commits": preflight in code, then ONE yes/no. Nothing is pushed here."""
+    t = meeting._one_line(text)
+    m = _PUSH_RE.match(t)
+    if not m:
+        return None
+    rest = m.group("rest")
+    if re.search(r"\?\s*$", t) and re.match(_LEAD_IN + r"(?:push)\b\s*(?:to|a|an)?\s*$", t, re.I):
+        return None
+    if _FORCE.search(rest):
+        return meeting._plain("I never force push, delete or skip checks. I push the branch the "
+                              "normal way, and only after your yes.")
+    if _TAGS.search(rest) and re.search(r"--tags|--all|--mirror|\btags\b", rest, re.I):
+        return meeting._plain("I push one branch only, never tags or all branches. Push those yourself.")
+    names = _all_names(root)
+    named, rejected = meeting.find_named(root, names, rest)
+    named = [n for n in named if n not in rejected]
+    left = [w for w in re.findall(r"[A-Za-z0-9][\w.-]*", rest.lower()) if w not in _PUSH_FILLER]
+    project = ""
+    if len(named) == 1:
+        project = named[0]
+    elif len(named) > 1:
+        return meeting._plain("Which repo? " + ", ".join(named[:4]) + ".")
+    elif not left or _PUSH_IT.match(" ".join(left)):
+        project = focus
+        if not project:
+            return meeting._plain("Which repo? Give me a project name, like: push agentic-os.")
+    else:
+        return meeting._plain(f"I do not know a repo called \"{' '.join(left)}\". "
+                              "Give me a project name from your brain notes.")
+    from . import release
+
+    pf = release.push_preflight(root, project)
+    if not pf["ok"]:
+        return meeting._plain(pf["reason"], project)
+    if pf["nothing"]:
+        return meeting._plain(f"Nothing to push: {project} ({pf['branch']}) is level with origin "
+                              f"(local check, no fetch).", project)
+    meeting.save_pending_set(root, None)  # one yes at a time
+    _push_pending_set(root, {k: pf[k] for k in ("project", "path", "branch", "ahead", "slug", "dirty")})
+    return meeting._plain(release.push_confirm_text(pf), project, choices=["Yes", "No"])
+
+
+def push_confirm_route(root: Path, text: str, today: date) -> dict | None:
+    """The turn after the push question: yes pushes, no drops it, other text drops it."""
+    pend = push_pending(root)
+    if not pend:
+        return None
+    _push_pending_set(root, None)
+    bare = re.sub(r"[^\w\s]", "", meeting._one_line(text)).strip()
+    if _NO_PUSH.match(bare):
+        return meeting._plain(f"Okay, not pushing {pend['project']}.", pend["project"])
+    if not _YES_PUSH.match(bare):
+        return None
+    from . import release
+
+    res = release.push_run(root, pend)
+    project = pend["project"]
+    extra = ""
+    try:
+        from . import record
+
+        record.log_event(root, "push", project, f"push {project}", "room", ok=res["ok"],
+                         branch=pend["branch"], commits=pend["ahead"], remote=pend["slug"],
+                         result=res["message"][:300])
+        if res["ok"] and (iid := release.answer_release_item(root, project)):
+            extra = f" I answered inbox item {iid} as A."
+    except Exception:
+        pass
+    return meeting._plain(res["message"] + extra, project)
+
+
+def commit_route(root: Path, text: str, today: date, focus: str = "") -> dict | None:
+    """"commit agentic-os changes": propose a build that commits only. One yes, no push."""
+    t = meeting._one_line(text)
+    m = _COMMIT_RE.match(t)
+    if not m:
+        return None
+    live = list(meeting._live_names(root, today))
+    named, rej = meeting.find_named(root, live, m.group("rest"))
+    project = named[0] if len(named) == 1 else (focus if focus and focus not in rej else "")
+    if not project:
+        return meeting._plain("Which project should I commit in? Give me a name.")
+    brief = "Commit the uncommitted changes with a clear message. Do not push."
+    meeting._pending_set(root, {"project": project, "brief": brief, "model": "sonnet"})
+    return meeting._plain(f"I can do that. Project: {project}. Job: {brief} Cost: about $1 on sonnet. "
+                          "Say yes and I start it.", project, choices=["Yes", "No"])
+
+
+def unsupported_route(root: Path, text: str, today: date) -> dict | None:
+    """restart and remind that no other layer took: a fixed line, no model, no manager."""
+    t = meeting._one_line(text)
+    if _RESTART_RE.match(t):
+        hint = (" Run: launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd"
+                if re.search(r"\b(agentd|daemon|kai|room|agent)\b", t, re.I) else "")
+        return meeting._plain("I do not restart things from the room." + hint)
+    if _REMIND_RE.match(t):
+        return meeting._plain("I did not save that reminder. Give me a date, like: remind me to "
+                              "test the build on 2026-11-20.")
+    return None
+
+
+def action_layer(root: Path, text: str, chain, today: date, focus: str = "") -> dict | None:
+    """Every action request goes through here before any manager sees the text."""
+    from . import apps
+
+    for step in (lambda: push_confirm_route(root, text, today),
+                 lambda: meeting.build_confirm_route(root, text, today),
+                 lambda: apps.route(root, text, today),
+                 lambda: push_route(root, text, today, focus),
+                 lambda: commit_route(root, text, today, focus),
+                 lambda: meeting.open_route(root, text, focus, today),
+                 lambda: kai_act(root, text, chain, today, focus=focus) if looks_like_action(text) else None,
+                 lambda: unsupported_route(root, text, today)):
+        got = step()
+        if got is not None:
+            return {"picked": [], "answers": {}, "ranked": [], "actions": [], **got}
+    return None

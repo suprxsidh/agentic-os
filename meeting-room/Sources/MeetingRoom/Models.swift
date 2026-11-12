@@ -13,6 +13,9 @@ public struct Manager: Decodable, Equatable, Sendable, Identifiable {
     public let character: String
     public let personality: String
     public let ask: String
+    /// Short chip text built by the engine ("deck: stale since Aug 27. Revive, park, done?").
+    /// Empty = no chip. Older engines send none: then the chip falls back to the ask.
+    public let chip: String
     /// YYYY-MM-DD the ask was made, or "" when unknown.
     public let askSince: String
     public let greenLight: String
@@ -22,19 +25,19 @@ public struct Manager: Decodable, Equatable, Sendable, Identifiable {
 
     public var id: String { project }
     public var isStale: Bool { band == "stale" }
-    public var isAsking: Bool { !ask.isEmpty }
+    public var isAsking: Bool { !chip.isEmpty }
 
     enum CodingKeys: String, CodingKey {
-        case project, band, character, personality, ask, deadlines, seated, build
+        case project, band, character, personality, ask, chip, deadlines, seated, build
         case greenLight = "green_light"
         case askSince = "ask_since"
     }
 
     public init(project: String, band: String = "active", character: String = "🙂",
-                personality: String = "", ask: String = "", askSince: String = "", greenLight: String = "",
+                personality: String = "", ask: String = "", chip: String? = nil, askSince: String = "", greenLight: String = "",
                 deadlines: [String] = [], seated: Bool = false, build: BuildInfo? = nil) {
         self.project = project; self.band = band; self.character = character
-        self.personality = personality; self.ask = ask; self.askSince = askSince; self.greenLight = greenLight
+        self.personality = personality; self.ask = ask; self.chip = chip ?? ask; self.askSince = askSince; self.greenLight = greenLight
         self.deadlines = deadlines; self.seated = seated; self.build = build
     }
 }
@@ -47,6 +50,7 @@ extension Manager {
         character = try c.decode(String.self, forKey: .character)
         personality = try c.decode(String.self, forKey: .personality)
         ask = try c.decode(String.self, forKey: .ask)
+        chip = try c.decodeIfPresent(String.self, forKey: .chip) ?? ask
         askSince = try c.decodeIfPresent(String.self, forKey: .askSince) ?? ""
         greenLight = try c.decode(String.self, forKey: .greenLight)
         deadlines = try c.decode([String].self, forKey: .deadlines)

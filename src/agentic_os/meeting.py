@@ -45,6 +45,9 @@ _PROOF_RULE = ("If the text does not prove it, say you do not know and ask him o
                "the text says he did it live. ")
 _CHAT_SYSTEM = ("You are the manager of one project, speaking to him. " + _VOICE_RULES +
                 "Answer in 1 to 3 plain sentences. "
+                "Actions (push, commit, update, open, mark, remind, restart) are handled by Kai, "
+                "not by you. You only answer about your project. Never say you cannot push or "
+                "that you are unable to act. "
                 "Use only the project text you are given. If it does not say, say you do not know. " + _PROOF_RULE +
                 "You cannot change, close, build or schedule anything in this chat, except that a "
                 "BUILD reply below starts a build. Never say you did any of these things. "
@@ -54,6 +57,8 @@ _CHAT_SYSTEM = ("You are the manager of one project, speaking to him. " + _VOICE
                 "If you are unsure whether he asks a question or asks you to build "
                 "something, ask one short question instead of starting a build.")
 _MANY_SYSTEM = ("You voice several project managers to him. " + _VOICE_RULES +
+                "Actions (push, commit, update, open, mark, remind, restart) are handled by Kai, not by "
+                "the managers: they only answer about their project and never say they cannot push. "
                 "Each speaks in 1 to 2 plain sentences, using only its own text. If it does "
                 "not say, the manager says it does not know. " + _PROOF_RULE + "You cannot change, close, build or "
                 "schedule anything. Never say you did. Reply with one JSON object "
@@ -258,12 +263,14 @@ def scrub(text: str) -> str:
     return t
 
 
-GREEN_LINE = "Which one do you green-light?"
+GREEN_LINE = "Name one and I open it, or ask me about it."  # old filler "Which one do you green-light?" is gone
 GREEN_EVERY = 10
 
 
 def _green_line(brain_root: Path) -> str:
-    """The green-light question, but at most once in 10 turns (else "")."""
+    """A closing line after a status answer. The old "Which one do you green-light?" filler
+    is gone: it only makes sense when a ranked walk or an inbox choice is active, and those
+    routes write their own question. Here: one useful line, at most once in 10 turns."""
     try:
         rows = (_log_dir() / f"{date.today().isoformat()}.jsonl").read_text(
             encoding="utf-8").splitlines()[-(GREEN_EVERY - 1):]
@@ -569,6 +576,41 @@ def _known(brain_root: Path, project: str) -> None:
     if not (brain_root / "projects" / f"{project}.md").exists() and \
             not managers._path(brain_root, project).exists():
         raise ValueError(f"no project {project!r}")
+
+
+# ---- "Asking for you" chips: short text built by code, never the raw manager text -------------
+CHIP_MAX = 56
+_TRACKER_NOTES = {"opencode-portfolio", "brain"}
+_STALE_ASK = re.compile(r"\bstale\b|\bno contact\b|\bnot (?:been )?(?:touched|contacted)\b|"
+                        r"\bstatus update\b|\bcurrent status\b|\bstill (?:parked|active)\b", re.I)
+_SINCE = re.compile(r"\bsince\s+((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2})", re.I)
+
+
+def _short_date(d: date | None) -> str:
+    return f"{d.strftime('%b')} {d.day}" if d else ""
+
+
+def chip_text(brain_root: Path, m: managers.Manager) -> str:
+    """The chip for a manager that asks him, or "" when it must not show (no ask, done,
+    freelance, work, a tracker or folder note). Built by code from the band and dates."""
+    if not m.ask or m.band in ("hard_completed", "completed"):
+        return ""
+    if m.project in _TRACKER_NOTES or m.project in managers.folder_notes(brain_root) \
+            or managers.freelance_state(m.project) or is_een(brain_root, m.project):
+        return ""
+    if m.band == "stale" or _STALE_ASK.search(m.ask):
+        sm = _SINCE.search(m.ask)
+        when = sm.group(1) if sm else _short_date(m.last_contact or m.ask_since)
+        return f"{m.project}: stale since {when}. Revive, park, done?" if when \
+            else f"{m.project}: stale. Revive, park, done?"
+    first = re.split(r"(?<=[.!?])\s+", _one_line(m.ask))[0]
+    first = re.sub(r"^(?:please|reminder:?|kai,?|ask(?: him)?|tell(?: him)?)\s+", "", first, flags=re.I)
+    first = scrub(first).strip(" .")
+    if not first or has_banned(first) or re.search(r"\bowner\b|\bcontact\b", first, re.I):
+        first = "needs your answer"
+    if len(first) > CHIP_MAX:
+        first = first[:CHIP_MAX].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return f"{m.project}: waiting on you: {first}"
 
 
 def seat(brain_root: Path, today: date, called: list[str], picked: list[str],
@@ -1145,7 +1187,9 @@ def wezterm_launch(path: str, prompt: str = "") -> tuple[bool, str]:
 
     from . import builds
 
-    exe = shutil.which("wezterm") or "/opt/homebrew/bin/wezterm"
+    stub = os.environ.get("KAI_STUB_BIN", "")  # tests: a stub wezterm, so no real window opens
+    exe = (stub and shutil.which("wezterm", path=stub)) or shutil.which("wezterm") \
+        or "/opt/homebrew/bin/wezterm"
     try:
         proc = subprocess.Popen([exe, "start", "--cwd", path, "--", builds._claude_binary()] + ([prompt] if prompt else []),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -1775,6 +1819,8 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     "about" asks answer from the about text; "status" asks use the digest."""
     from . import kai_actions
 
+    if (pushed := kai_actions.push_confirm_route(brain_root, text, today)) is not None:
+        return {**{"picked": [], "answers": {}, "ranked": [], "actions": []}, **pushed}
     walked = walk_route(brain_root, text, chain, today)
     if walked is not None:
         return walked
@@ -1799,6 +1845,8 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     if (app_res := apps.route(brain_root, text, today)) is not None:
         return app_res
     for early in (build_confirm_route(brain_root, text, today),
+                  kai_actions.push_route(brain_root, text, today, focus),
+                  kai_actions.commit_route(brain_root, text, today, focus),
                   idea_route(brain_root, text, turns, today),
                   open_route(brain_root, text, focus, today),
                   doit_route(brain_root, text, focus, today),
@@ -1809,6 +1857,8 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     acted = kai_actions.kai_act(brain_root, text, chain, today, focus=focus)  # gates on looks_like_action
     if acted is not None:
         return acted
+    if (unsup := kai_actions.unsupported_route(brain_root, text, today)) is not None:
+        return {"picked": [], "answers": {}, "ranked": [], "actions": [], **unsup}
     empty = {"picked": [], "answers": {}, "ranked": [], "note": ""}
     hist = history_block(turns, focus)
     intent = classify(text)

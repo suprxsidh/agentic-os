@@ -39,8 +39,51 @@ def _events_for_chat(today):
         return []
 
 
+class _CountingChain:
+    """Test and live-scenario wrapper (env KAI_CALL_LOG): logs every model call to a file and
+    stops at env KAI_CALL_CAP. With env KAI_STUB_MODEL=1 no model is called: replies come from
+    the JSON list in env KAI_STUB_REPLIES ([{"match": regex, "reply": text}]), else ""."""
+
+    def __init__(self, inner, log: str, cap: int, stub: bool):
+        self.inner, self.log, self.cap, self.stub = inner, log, cap, stub
+        self.failures: list = []
+
+    def _lines(self) -> int:
+        try:
+            with open(self.log, encoding="utf-8") as fh:
+                return sum(1 for _ in fh)
+        except OSError:
+            return 0
+
+    def complete(self, tier, system, messages):
+        if self.cap and self._lines() >= self.cap:
+            raise RuntimeError(f"call cap {self.cap} reached")
+        user = "\n".join(getattr(m, "content", "") for m in messages)
+        with open(self.log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"tier": tier, "system": system[:80], "user": user[:200]}) + "\n")
+        if not self.stub:
+            out = self.inner.complete(tier, system, messages)
+            self.failures = list(getattr(self.inner, "failures", []) or [])
+            return out
+        import re
+
+        try:
+            rules = json.loads(os.environ.get("KAI_STUB_REPLIES", "[]"))
+        except ValueError:
+            rules = []
+        for r in rules:
+            if re.search(str(r.get("match", "")), user + " " + system, re.I | re.S):
+                return str(r.get("reply", ""))
+        return ""
+
+
 def _build_chain():
     load_env()
+    log = os.environ.get("KAI_CALL_LOG")
+    stub = os.environ.get("KAI_STUB_MODEL") == "1"
+    if log:
+        inner = None if stub else ProviderChain(provider_chain_config())
+        return _CountingChain(inner, log, int(os.environ.get("KAI_CALL_CAP") or 0), stub)
     return ProviderChain(provider_chain_config())
 
 
@@ -245,7 +288,9 @@ def _meeting_verb(args) -> dict:
     """Run one meeting-room verb. Raises ValueError with a plain message."""
     from datetime import date as _date
 
-    from . import managers, meeting
+    from datetime import datetime
+
+    from . import kai_actions, managers, meeting
 
     root, today = brain_root(), date.today()
     parts = ([args.project] if args.project is not None else []) + list(args.word)
@@ -259,6 +304,7 @@ def _meeting_verb(args) -> dict:
             {"project": m.project, "band": m.band,
              "character": m.character or managers.default_character(m.project),
              "personality": m.personality, "ask": m.ask,
+             "chip": meeting.chip_text(root, m),
              "ask_since": m.ask_since.isoformat() if m.ask_since else "", "green_light": m.green_light,
              "deadlines": list(m.deadlines), "seated": m.project in seated,
              "build": _build_field(root, m.project)}
@@ -274,6 +320,16 @@ def _meeting_verb(args) -> dict:
         if led is not None and not led.get("continue"):
             return {"project": parts[0], "text": led["note"], "build": _build_field(root, parts[0]),
                     "error": _failure_text(chain, True)}
+        acted = kai_actions.action_layer(root, said, chain, today, parts[0]) \
+            if (kai_actions.looks_like_request(said) or kai_actions.is_push_turn(root, said)
+                or meeting._pending_load(root)) else None
+        if acted is not None:  # an action request: Kai's code answers, the manager never sees it
+            meeting._write_turn({"t": datetime.now().isoformat(timespec="seconds"),
+                                 "project": parts[0], "user": said, "reply": acted.get("note"),
+                                 "error": None, "ms": 0, "provider": None, "model": None,
+                                 "context_chars": 0, "matched_project": None})
+            return {"project": parts[0], "text": acted["note"], "build": _build_field(root, parts[0]),
+                    "error": "", "choices": acted.get("choices") or []}
         first = not meeting.recent_turns(root)
         text = meeting.say(root, parts[0], said, chain, today)
         if led is not None:

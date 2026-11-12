@@ -251,7 +251,7 @@ def test_log_event_kinds_and_check_ignores_them(brain):
                      cost=0.9, result="green", used=["ab12"])
     assert record.used_by_loop(brain, "ab12") == "kai/loop-1"
     assert record.used_by_loop(brain, "zz99") is None
-    assert "answer" not in record.KINDS and record.LOG_KINDS == ("answer", "loop")
+    assert "answer" not in record.KINDS and record.LOG_KINDS == ("answer", "loop", "push")
     with pytest.raises(ValueError):
         record.log_event(brain, "state", "stride", "q", "x")
     (brain / "projects" / "stride.md").write_text("# stride\n**Last touched:** 2099-01-01\n")

@@ -811,7 +811,7 @@ def test_router_note_that_narrates_is_replaced(tmp_path):
     root = _brain(tmp_path, ["deck"])
     chain = Chain(route_text=json.dumps({"picked": ["deck"], "note": "The owner's request matches deck"}))
     r = meeting.kai_route(root, "how is deck doing", chain, T)
-    assert r["note"] == "Which one do you green-light?"
+    assert r["note"] == meeting.GREEN_LINE
 
 
 def test_other_one_after_about_ask_stays_about(tmp_path, logdir):

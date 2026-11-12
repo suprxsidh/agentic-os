@@ -20,7 +20,7 @@ from . import loops as loops_mod
 from . import kai_actions, managers, meeting
 
 KINDS = ("state", "decision", "idea", "deadline", "preference", "alias", "fact")
-LOG_KINDS = ("answer", "loop")  # ledger-only rows (inbox answers, build loops); never from the model
+LOG_KINDS = ("answer", "loop", "push")  # ledger-only rows (inbox answers, build loops); never from the model
 SAVE_KINDS = KINDS + ("scope",)  # "scope" comes from scope_route, never from the model
 STATE_BAND = {"active": "active", "stale": "stale", "blocked": "blocked",
               "done": "hard_completed", "closed": "hard_completed"}
@@ -961,6 +961,8 @@ def handle_turn(root: Path, text: str, chain, today: date, source: str,
 
     if apps.is_apps_turn(root, t):
         return None  # the app updater owns this line; the ledger logs it when it finishes
+    if kai_actions.is_code_action_turn(root, t):
+        return None  # Kai's action layer owns push, commit, restart: no model, no ledger
     if looks_like_question(t):
         return None
     if _OUTWARD.search(t):

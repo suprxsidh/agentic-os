@@ -5,7 +5,16 @@ import MeetingRoomCore
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     static let demo = ProcessInfo.processInfo.environment["KAI_ROOM_DEMO"] == "1"
     /// Demo runs stay in the background unless asked, so they do not steal focus.
-    static let activates = !demo || ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_ACTIVATE"] == "1"
+    static let activates = (!demo || ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_ACTIVATE"] == "1")
+        && ProcessInfo.processInfo.environment["KAI_ROOM_NO_ACTIVATE"] != "1"
+        && ProcessInfo.processInfo.environment["KAI_ROOM_HIDDEN"] != "1"
+    /// KAI_ROOM_HIDDEN=1 keeps the window ordered out: automated runs never show it.
+    static let hidden = ProcessInfo.processInfo.environment["KAI_ROOM_HIDDEN"] == "1"
+    func showWindow() {
+        if Delegate.hidden { window.orderOut(nil); return }
+        if Delegate.activates { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        else { window.orderFrontRegardless() }
+    }
     let vm = RoomViewModel(engine: Delegate.demo ? DemoEngine() : ProcessEngine())
     var window: NSWindow!
     var pending: [RoomLink] = []
@@ -24,8 +33,7 @@ import MeetingRoomCore
     }
 
     func run(_ link: RoomLink) {
-        window.makeKeyAndOrderFront(nil)
-        if Delegate.activates { NSApp.activate(ignoringOtherApps: true) }
+        showWindow()
         Task { await vm.open(link) }
     }
 
@@ -39,8 +47,7 @@ import MeetingRoomCore
         window.backgroundColor = NSColor(red: 0.004, green: 0.004, blue: 0.012, alpha: 1)
         window.contentView = NSHostingView(rootView: RoomView(vm: vm))
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        if Delegate.activates { NSApp.activate(ignoringOtherApps: true) }
+        showWindow()
         Task { await vm.appLaunched() }
         if Delegate.demo, ProcessInfo.processInfo.environment["KAI_ROOM_DEMO_SCRIPT"] == "1" { runDemoScript() }
         NotificationCenter.default.addObserver(
@@ -65,7 +72,7 @@ import MeetingRoomCore
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil); return true
+        showWindow(); return true
     }
 }
 
