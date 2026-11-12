@@ -27,5 +27,13 @@ public struct RoomView: View {
         .preferredColorScheme(.dark)
         .frame(minWidth: 860, minHeight: 640)
         .task { await vm.refresh() }
+        .task {
+            // Cheap poll: one short CLI call a minute, skipped while the window is hidden.
+            await vm.loadInbox()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                if activity.isVisible { await vm.loadInbox() }
+            }
+        }
     }
 }

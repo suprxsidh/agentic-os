@@ -27,6 +27,10 @@ public final class RoomViewModel: ObservableObject {
     /// Projects with a green-light call in flight.
     @Published public private(set) var greening: Set<String> = []
     @Published public private(set) var error: String?
+    /// Pending questions from Kai's inbox, oldest first as the engine lists them.
+    @Published public private(set) var inboxCards: [InboxCard] = []
+    /// Card ids with an answer or later call in flight.
+    @Published public private(set) var inboxBusy: Set<String> = []
     @Published public var mode: InputMode = .kai
     @Published public var oneOnOneProject: String?
     @Published public var input = ""
@@ -232,6 +236,33 @@ public final class RoomViewModel: ObservableObject {
         do {
             greenResults[project] = try await engine.stopBuild(project)
             await reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// Read pending cards. A failure keeps the old cards and shows no error: the poll runs on its own.
+    public func loadInbox() async {
+        guard let cards = try? await engine.inboxList() else { return }
+        if cards != inboxCards { inboxCards = cards }
+    }
+
+    public func answer(_ card: InboxCard, _ choice: String) async {
+        await resolve(card) { try await self.engine.inboxAnswer(card.id, choice) }
+    }
+
+    public func later(_ card: InboxCard) async {
+        await resolve(card) { try await self.engine.inboxLater(card.id) }
+    }
+
+    /// Kai's message becomes a normal Kai line. A good result drops the card; a refusal keeps
+    /// the list in step with the engine by reloading it.
+    private func resolve(_ card: InboxCard, _ call: () async throws -> InboxReply) async {
+        guard !inboxBusy.contains(card.id) else { return }
+        inboxBusy.insert(card.id)
+        defer { inboxBusy.remove(card.id) }
+        do {
+            let r = try await call()
+            if !r.message.isEmpty { append(.kai, r.ok ? .note : .failure, r.message) }
+            if r.ok { inboxCards.removeAll { $0.id == card.id } } else { await loadInbox() }
         } catch { self.error = error.localizedDescription }
     }
 

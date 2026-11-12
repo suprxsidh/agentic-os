@@ -5,6 +5,15 @@ struct ThreadView: View {
     @ObservedObject var vm: RoomViewModel
 
     var body: some View {
+        VStack(spacing: 0) {
+            InboxCardsView(vm: vm)
+            conversation
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glass(radius: 14, tint: 0.28)
+    }
+
+    private var conversation: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 if vm.thread.isEmpty && !vm.busy {
@@ -52,7 +61,6 @@ struct ThreadView: View {
             }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glass(radius: 14, tint: 0.28)
     }
 
     /// Quick replies under a walk-through question. Only the newest row is live.

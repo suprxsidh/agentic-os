@@ -9,6 +9,16 @@ public protocol Engine: Sendable {
     /// Tell the engine he has seen the asks: it stops repeating notifications.
     func ack() async throws
     func stopBuild(_ project: String) async throws -> String
+    func inboxList() async throws -> [InboxCard]
+    func inboxAnswer(_ id: String, _ choice: String) async throws -> InboxReply
+    func inboxLater(_ id: String) async throws -> InboxReply
+}
+
+/// Engines that do not know the inbox show no cards.
+public extension Engine {
+    func inboxList() async throws -> [InboxCard] { [] }
+    func inboxAnswer(_ id: String, _ choice: String) async throws -> InboxReply { InboxReply(ok: false, status: "unsupported", message: "Inbox is not available.") }
+    func inboxLater(_ id: String) async throws -> InboxReply { InboxReply(ok: false, status: "unsupported", message: "Inbox is not available.") }
 }
 
 final class DataBox: @unchecked Sendable { var data = Data() }
@@ -97,6 +107,20 @@ public struct ProcessEngine: Engine {
     }
 
     public func ack() async throws { _ = try await run(Self.ackArgs) }
+
+    public func inboxList() async throws -> [InboxCard] {
+        try Self.decode([InboxCard].self, from: await run(Self.inboxListArgs))
+    }
+    public func inboxAnswer(_ id: String, _ choice: String) async throws -> InboxReply {
+        try Self.decode(InboxReply.self, from: await run(Self.inboxAnswerArgs(id, choice)))
+    }
+    public func inboxLater(_ id: String) async throws -> InboxReply {
+        try Self.decode(InboxReply.self, from: await run(Self.inboxLaterArgs(id)))
+    }
+
+    static let inboxListArgs = ["inbox", "list", "--json"]
+    static func inboxAnswerArgs(_ id: String, _ choice: String) -> [String] { ["inbox", "answer", "--via", "room", "--", id, choice] }
+    static func inboxLaterArgs(_ id: String) -> [String] { ["inbox", "later", "--", id] }
 
     static let ackArgs = ["managers", "ack"]
 
