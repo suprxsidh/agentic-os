@@ -460,11 +460,19 @@ def main(argv: list[str] | None = None) -> int:
     p_inb.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
     p_inb.add_argument("--via", default="room", choices=["room", "phone"])
 
+    p_rel = sub.add_parser("release", help="Kai push reminder (read-only)")
+    p_rel.add_argument("action", choices=["check"])
+
     p_led = sub.add_parser("ledger", help="Kai ledger: list, undo <id>, check")
     p_led.add_argument("action", choices=["list", "undo", "check"])
     p_led.add_argument("id", nargs="?")
 
     args = ap.parse_args(argv)
+    if args.cmd == "release":
+        from . import release
+
+        print(release.format_candidates(release.candidates(brain_root())))
+        return 0
     if args.cmd == "ledger":
         return _ledger_cmd(args)
     if args.cmd == "inbox":

@@ -321,6 +321,17 @@ def _inbox_tick(root, now, notify=None, is_room_open=None, present_fn=None) -> l
         return []
 
 
+def _release_tick(root, now) -> list:
+    """Push reminder: at most once a day, adds inbox items. Never fatal to the tick."""
+    try:
+        from .. import release
+
+        return release.daily(root, now)
+    except Exception as exc:
+        print(f"release error: {exc}", flush=True)
+        return []
+
+
 class ManagerScheduler(NSObject):
     """Kai project managers, notify only. A 5 min timer runs the zero-LLM heartbeat on a
     thread. The provider is called only when a manager is due. Never fatal to agentd."""
@@ -369,6 +380,7 @@ class ManagerScheduler(NSObject):
             managers.tick(
                 root, datetime.now(), get_chain, digest.send_notification,
                 lambda: places.current_place(office.current_fingerprints(), root))
+            _release_tick(root, datetime.now())
             _inbox_tick(root, datetime.now())
         except Exception as exc:  # never fatal to agentd
             print(f"managers error: {exc}", flush=True)
