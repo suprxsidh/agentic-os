@@ -214,6 +214,50 @@ public struct InboxCard: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// One of tonight's picks on the evening card.
+public struct OpeningPick: Decodable, Equatable, Sendable {
+    public let project: String
+    public let reason: String
+    public let step: String
+    public init(project: String, reason: String = "", step: String = "") {
+        self.project = project; self.reason = reason; self.step = step
+    }
+    enum CodingKeys: String, CodingKey { case project, reason, step }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        project = try c.decode(String.self, forKey: .project)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        step = try c.decodeIfPresent(String.self, forKey: .step) ?? ""
+    }
+}
+
+/// Kai speaks first: reply to `agentic kai opening --json`. `show` is false when the evening card
+/// was already shown (or there is nothing to say). `choices` are the stale-project quick replies.
+public struct Opening: Decodable, Equatable, Sendable {
+    public let show: Bool
+    public let text: String
+    public let choices: [String]
+    public let picks: [OpeningPick]
+    public let stale: String
+    public let inbox: [InboxCard]
+    public static let none = Opening(show: false)
+    public init(show: Bool, text: String = "", choices: [String] = [], picks: [OpeningPick] = [],
+                stale: String = "", inbox: [InboxCard] = []) {
+        self.show = show; self.text = text; self.choices = choices; self.picks = picks
+        self.stale = stale; self.inbox = inbox
+    }
+    enum CodingKeys: String, CodingKey { case show, text, choices, picks, stale, inbox }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        show = try c.decodeIfPresent(Bool.self, forKey: .show) ?? false
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        choices = try c.decodeIfPresent([String].self, forKey: .choices) ?? []
+        picks = try c.decodeIfPresent([OpeningPick].self, forKey: .picks) ?? []
+        stale = try c.decodeIfPresent(String.self, forKey: .stale) ?? ""
+        inbox = try c.decodeIfPresent([InboxCard].self, forKey: .inbox) ?? []
+    }
+}
+
 /// Reply to `inbox answer` and `inbox later`.
 public struct InboxReply: Decodable, Equatable, Sendable {
     public let ok: Bool

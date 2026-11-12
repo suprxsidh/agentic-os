@@ -1570,6 +1570,13 @@ def _near_prefix(brain_root: Path, text: str, today: date) -> str:
         return ""
 
 
+def opening(brain_root: Path, now: datetime | None = None, force: bool = False) -> dict:
+    """Kai speaks first: the evening card (code only, no model). See evening.py."""
+    from . import evening
+
+    return evening.opening(brain_root, now, force)
+
+
 # ---- inbox: what needs him, answers by text ---------------------------------------------------
 _NUM_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven",
               8: "Eight", 9: "Nine", 10: "Ten"}
@@ -1771,6 +1778,10 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     walked = walk_route(brain_root, text, chain, today)
     if walked is not None:
         return walked
+    from . import evening
+
+    if (night := evening.route(brain_root, text, today)) is not None:
+        return night
     if (box := inbox_route(brain_root, text, today)) is not None:
         return box
     if (work := een_route(brain_root, text)) is not None:

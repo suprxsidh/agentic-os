@@ -166,6 +166,10 @@ def _ledger_turn(root, project: str, text: str, chain, today, source: str, defau
 
         if meeting.is_inbox_turn(root, text):
             return None  # "a1b2 A", "A", "later": the inbox owns this line, no model call
+        from . import evening
+
+        if evening.is_evening_turn(root, text, today):
+            return None  # "what's tonight", "Revive": the evening card owns it, no model call
         return record.handle_turn(root, text, chain, today, source, default_project, focus)
     except Exception:
         return None
@@ -205,6 +209,19 @@ def _inbox_cmd(args) -> int:
     except Exception as exc:  # never a traceback on stdout
         out = [] if args.action == "list" else {"ok": False, "status": "error",
                                                 "message": f"{type(exc).__name__}: {exc}"}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+def _kai_cmd(args) -> int:
+    """`agentic kai opening [--force] --json`: the evening card as JSON. Never a traceback."""
+    from . import evening
+
+    try:
+        out = evening.opening(brain_root(), evening.now(), force=args.force)
+    except Exception as exc:
+        out = {"show": False, "text": "", "picks": [], "stale": "", "choices": [], "inbox": [],
+               "error": f"{type(exc).__name__}: {exc}"}
     print(json.dumps(out, ensure_ascii=False))
     return 0
 
@@ -460,6 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     p_inb.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
     p_inb.add_argument("--via", default="room", choices=["room", "phone"])
 
+    p_kai = sub.add_parser("kai", help="Kai speaks first: the evening card (JSON)")
+    p_kai.add_argument("action", choices=["opening"])
+    p_kai.add_argument("--force", action="store_true", help="show it even if already shown tonight")
+    p_kai.add_argument("--json", action="store_true", help="accepted, output is always JSON")
+
     p_rel = sub.add_parser("release", help="Kai push reminder (read-only)")
     p_rel.add_argument("action", choices=["check"])
 
@@ -473,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
 
         print(release.format_candidates(release.candidates(brain_root())))
         return 0
+    if args.cmd == "kai":
+        return _kai_cmd(args)
     if args.cmd == "ledger":
         return _ledger_cmd(args)
     if args.cmd == "inbox":

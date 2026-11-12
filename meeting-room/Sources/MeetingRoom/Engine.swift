@@ -12,10 +12,13 @@ public protocol Engine: Sendable {
     func inboxList() async throws -> [InboxCard]
     func inboxAnswer(_ id: String, _ choice: String) async throws -> InboxReply
     func inboxLater(_ id: String) async throws -> InboxReply
+    /// Kai speaks first: the evening card, once per evening. `show` false = nothing to say.
+    func opening() async throws -> Opening
 }
 
-/// Engines that do not know the inbox show no cards.
+/// Engines that do not know the inbox show no cards, and say nothing first.
 public extension Engine {
+    func opening() async throws -> Opening { .none }
     func inboxList() async throws -> [InboxCard] { [] }
     func inboxAnswer(_ id: String, _ choice: String) async throws -> InboxReply { InboxReply(ok: false, status: "unsupported", message: "Inbox is not available.") }
     func inboxLater(_ id: String) async throws -> InboxReply { InboxReply(ok: false, status: "unsupported", message: "Inbox is not available.") }
@@ -118,6 +121,11 @@ public struct ProcessEngine: Engine {
         try Self.decode(InboxReply.self, from: await run(Self.inboxLaterArgs(id)))
     }
 
+    public func opening() async throws -> Opening {
+        try Self.decode(Opening.self, from: await run(Self.openingArgs))
+    }
+
+    static let openingArgs = ["kai", "opening", "--json"]
     static let inboxListArgs = ["inbox", "list", "--json"]
     static func inboxAnswerArgs(_ id: String, _ choice: String) -> [String] { ["inbox", "answer", "--via", "room", "--", id, choice] }
     static func inboxLaterArgs(_ id: String) -> [String] { ["inbox", "later", "--", id] }

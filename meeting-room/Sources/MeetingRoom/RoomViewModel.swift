@@ -114,8 +114,21 @@ public final class RoomViewModel: ObservableObject {
     /// Opening the window means he has seen the asks. A failed ack is not an error to show.
     private func ackAsks() async { try? await engine.ack() }
 
-    public func appLaunched() async { await ackAsks(); await refresh() }
-    public func appBecameActive() async { await ackAsks(); await refresh() }
+    public func appLaunched() async { await ackAsks(); await refresh(); await showOpening() }
+    public func appBecameActive() async { await ackAsks(); await refresh(); await showOpening() }
+
+    private var openingBusy = false
+
+    /// Kai speaks first. The engine decides (once per evening); a card becomes her first thread
+    /// message, with the stale-project quick replies. Her inbox cards show at once. A failure shows nothing.
+    public func showOpening() async {
+        guard !openingBusy else { return }
+        openingBusy = true
+        defer { openingBusy = false }
+        guard let o = try? await engine.opening(), o.show, !o.text.isEmpty else { return }
+        append(.kai, .note, o.text, choices: o.choices)
+        if !o.inbox.isEmpty, o.inbox != inboxCards { inboxCards = o.inbox }
+    }
 
     public func refresh() async {
         do {

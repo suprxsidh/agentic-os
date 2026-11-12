@@ -321,6 +321,20 @@ def _inbox_tick(root, now, notify=None, is_room_open=None, present_fn=None) -> l
         return []
 
 
+def _evening_tick(root, now, notify=None, is_room_open=None, present_fn=None) -> bool:
+    """"Kai: tonight" nudge: weekday 21:00-23:30, room not opened today, inbox ping budget.
+    Runs before the inbox ping so one notification can carry both. Never fatal to the tick."""
+    try:
+        from .. import evening, presence
+
+        if not (present_fn or presence.is_present)():
+            return False
+        return evening.nudge(root, now, notify or digest.send_notification, is_room_open or room_is_open)
+    except Exception as exc:
+        print(f"evening error: {exc}", flush=True)
+        return False
+
+
 def _release_tick(root, now) -> list:
     """Push reminder: at most once a day, adds inbox items. Never fatal to the tick."""
     try:
@@ -381,6 +395,7 @@ class ManagerScheduler(NSObject):
                 root, datetime.now(), get_chain, digest.send_notification,
                 lambda: places.current_place(office.current_fingerprints(), root))
             _release_tick(root, datetime.now())
+            _evening_tick(root, datetime.now())
             _inbox_tick(root, datetime.now())
         except Exception as exc:  # never fatal to agentd
             print(f"managers error: {exc}", flush=True)
