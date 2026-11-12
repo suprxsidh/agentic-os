@@ -1570,9 +1570,191 @@ def _near_prefix(brain_root: Path, text: str, today: date) -> str:
         return ""
 
 
+# ---- inbox: what needs him, answers by text ---------------------------------------------------
+_NUM_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven",
+              8: "Eight", 9: "Nine", 10: "Ten"}
+_INBOX_LIST = re.compile(
+    r"^\s*(?:(?:what|whats|what's|anything|is\s+there\s+anything)\b.*\b(?:needs?\s+me|need\s+me|"
+    r"pending|for\s+me\s+to\s+(?:answer|decide))|(?:my\s+|the\s+|show\s+(?:me\s+)?(?:my\s+|the\s+)?)?"
+    r"inbox|pending(?:\s+items?)?)\W*$", re.I)
+_INBOX_LATER = re.compile(r"^\s*(?:later|snooze|not\s+now|remind\s+me\s+later)(?:\s+([0-9a-f]{4,12}))?\W*$", re.I)
+_INBOX_SHOW = re.compile(r"^\s*show(?:\s+me)?(?:\s+(?:it|that|the\s+card|the\s+question))?(?:\s+([0-9a-f]{4,12}))?\W*$", re.I)
+_INBOX_KEY = re.compile(r"^\s*([A-Da-d])\W*$")
+_VERB_PAST = {"merge": "Merged", "keep": "Kept", "approve": "Approved", "reject": "Rejected",
+              "ship": "Shipped", "skip": "Skipped", "drop": "Dropped"}
+
+
+def inbox_count_line(n: int) -> str:
+    return f"{n} thing{'s' if n != 1 else ''} need{'s' if n == 1 else ''} you."
+
+
+def inbox_hint(brain_root: Path) -> str:
+    """One code-only line for the first reply of a room session. No model call."""
+    from . import inbox
+
+    try:
+        n = len(inbox.pending(brain_root))
+    except Exception:
+        return ""
+    return inbox_count_line(n) if n else ""
+
+
+def inbox_voice(res: dict) -> str:
+    """Kai's one-line reply for an inbox.answer result."""
+    if not res.get("ok"):
+        return str(res.get("message") or "That did not work.")
+    item = res.get("item") or {}
+    key = (item.get("answer") or "")
+    label = (item.get("options") or {}).get(key)
+    if item.get("kind") == "test":
+        return "Logged. Thanks for testing."
+    if item.get("kind") == "doubt" and not label:
+        return "Noted. I use that."
+    word = (label or key).strip().lower()
+    return f"{_VERB_PAST.get(word, word.capitalize())}. Good call."
+
+
+def inbox_cards(brain_root: Path) -> list[dict]:
+    from . import inbox
+
+    return [inbox.render_card(i) for i in inbox.pending(brain_root)]
+
+
+def inbox_answer(brain_root: Path, item_id: str, choice: str, via: str = "room") -> dict:
+    """{"ok","status","message"}: the shape the room and the CLI both use."""
+    from . import inbox
+
+    res = inbox.answer(brain_root, item_id, choice, via)
+    return {"ok": bool(res["ok"]), "status": res["status"], "message": inbox_voice(res)}
+
+
+def inbox_later(brain_root: Path, item_id: str, now: datetime | None = None) -> dict:
+    """Snooze a small item's deadline by 24 h. A big item has no deadline and just stays."""
+    from datetime import timedelta as _td
+
+    from . import inbox
+
+    t = now or _now()
+    with inbox._lock(brain_root):
+        item = inbox._state(brain_root).get(str(item_id).strip().lower())
+        if item is None:
+            return {"ok": False, "status": "unknown_id", "message": f"No inbox item {item_id}."}
+        if item["status"] != "pending":
+            return {"ok": False, "status": "already_answered",
+                    "message": f"{item['id']} is {item['status']}, not pending."}
+        if item.get("size") == "small":
+            inbox._append(brain_root, {**item, "deadline": inbox._stamp(t + _td(hours=inbox.SMALL_DEADLINE_HOURS))})
+            return {"ok": True, "status": "snoozed", "message": "Later, then. Back in 24 hours."}
+    return {"ok": True, "status": "snoozed", "message": "Later, then. It stays in your inbox."}
+
+
+def _inbox_label(item: dict) -> str:
+    return f"{item['project']} {item['kind']}"
+
+
+def inbox_ping_text(items: list[dict]) -> tuple[str, str]:
+    """(title, body) for one batched notification."""
+    projects = list(dict.fromkeys(i["project"] for i in items))
+    title = f"Kai: {projects[0]}" if len(projects) == 1 else "Kai: inbox"
+    labels = [_inbox_label(i) for i in items[:3]]
+    more = len(items) - len(labels)
+    n = len(items)
+    head = f"{_NUM_WORDS.get(n, str(n))} thing{'s' if n != 1 else ''} need{'s' if n == 1 else ''} you: "
+    return title, head + ", ".join(labels) + (f" and {more} more" if more > 0 else "") + "."
+
+
+def inbox_ping(brain_root: Path, now: datetime, notify, is_room_open=None) -> list[str]:
+    """Scheduler tick. Expire small doubts, then send ONE batched notification when the budget
+    (3 a night, 18:00-04:00), the open room and the already-announced list allow. State is
+    saved before the notification goes out. Returns the ids announced."""
+    from . import inbox
+
+    inbox.expire_due(brain_root, now)
+    items = inbox.batch_for_ping(brain_root, now, is_room_open)
+    if not items:
+        return []
+    ids = [i["id"] for i in items]
+    if not inbox.register_ping(brain_root, now, is_room_open, item_ids=ids):
+        return []
+    title, body = inbox_ping_text(items)
+    notify(title, body)
+    return ids
+
+
+def _inbox_pick(pend: list[dict], given: str | None) -> tuple[dict | None, str]:
+    """The item a short reply is about: the named id, or the only pending one."""
+    if given:
+        for i in pend:
+            if i["id"] == given.lower():
+                return i, ""
+        return None, f"No pending item {given}."
+    if len(pend) == 1:
+        return pend[0], ""
+    return None, "Which one? " + ", ".join(f"{i['id']} ({_inbox_label(i)})" for i in pend) + "."
+
+
+def is_inbox_turn(brain_root: Path, text: str) -> bool:
+    """True when this line is for the inbox (so the ledger and the model skip it)."""
+    from . import inbox
+
+    t = _one_line(text)
+    if _INBOX_LIST.match(t):
+        return True
+    pend = inbox.pending(brain_root)
+    if not pend:
+        return False
+    if (m := _INBOX_LATER.match(t)) or (m := _INBOX_SHOW.match(t)):
+        return True
+    if _INBOX_KEY.match(t):
+        return len(pend) == 1 and _INBOX_KEY.match(t).group(1).upper() in (pend[0].get("options") or {})
+    pr = inbox.parse_reply(t)
+    return bool(pr and inbox.get(brain_root, pr[0]))
+
+
+def inbox_route(brain_root: Path, text: str, today: date) -> dict | None:
+    res = _inbox_route(brain_root, text, today)
+    return None if res is None else {"inbox": [], **res}
+
+
+def _inbox_route(brain_root: Path, text: str, today: date) -> dict | None:
+    """Room text for the inbox. None when the line is not for it. A bare yes/no never lands
+    here: it belongs to the ledger's "Save that?" ask."""
+    from . import inbox
+
+    t = _one_line(text)
+    if not is_inbox_turn(brain_root, t):
+        return None
+    pend = inbox.pending(brain_root)
+    if _INBOX_LIST.match(t):
+        if not pend:
+            return _plain("Nothing needs you. Enjoy it.")
+        lines = [f"{inbox_count_line(len(pend))} {'Small ask.' if len(pend) == 1 else 'Pick one. I can wait. Barely.'}"]
+        lines += [f"{i['id']}: {_inbox_label(i)}. {inbox.text_form(i).split(': ', 1)[1]}" for i in pend]
+        return {**_plain("\n".join(lines)), "inbox": [inbox.render_card(i) for i in pend]}
+    if (m := _INBOX_LATER.match(t)):
+        item, why = _inbox_pick(pend, m.group(1))
+        if item is None:
+            return _plain(why)
+        return _plain(inbox_later(brain_root, item["id"])["message"], item["project"])
+    if (m := _INBOX_SHOW.match(t)):
+        item, why = _inbox_pick(pend, m.group(1))
+        if item is None:
+            return _plain(why)
+        dl = f" Auto-picks {item['default']} at {item['deadline']}." if item.get("deadline") and item.get("default") else ""
+        return {**_plain(inbox.text_form(item) + dl, item["project"]), "inbox": [inbox.render_card(item)]}
+    if (m := _INBOX_KEY.match(t)):
+        return _plain(inbox_answer(brain_root, pend[0]["id"], m.group(1).upper())["message"], pend[0]["project"])
+    iid, choice = inbox.parse_reply(t)
+    item = inbox.get(brain_root, iid)
+    return _plain(inbox_answer(brain_root, iid, choice)["message"], (item or {}).get("project", ""))
+
+
 @_logged("route")
 def kai_route(brain_root: Path, text: str, chain, today: date, focus_hint: str = "") -> dict:
+    first = not recent_turns(brain_root)
     res = _route_core(brain_root, text, chain, today, focus_hint)
+    if first and "inbox" not in res and (hint := inbox_hint(brain_root)):
+        res["note"] = f"{res.get('note') or ''} {hint}".strip()
     if not res.get("radar") and (near := _near_prefix(brain_root, text, today)) \
             and not res.get("choices") and not res.get("opened"):
         res["note"] = f"{near} {res.get('note') or ''}".strip()
@@ -1589,6 +1771,8 @@ def _route_core(brain_root: Path, text: str, chain, today: date, focus_hint: str
     walked = walk_route(brain_root, text, chain, today)
     if walked is not None:
         return walked
+    if (box := inbox_route(brain_root, text, today)) is not None:
+        return box
     if (work := een_route(brain_root, text)) is not None:
         return work
     turns = recent_turns(brain_root)

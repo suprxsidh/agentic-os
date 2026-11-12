@@ -162,6 +162,10 @@ def _ledger_turn(root, project: str, text: str, chain, today, source: str, defau
 
         if project and managers.is_een(root, project):
             return None
+        from . import meeting
+
+        if meeting.is_inbox_turn(root, text):
+            return None  # "a1b2 A", "A", "later": the inbox owns this line, no model call
         return record.handle_turn(root, text, chain, today, source, default_project, focus)
     except Exception:
         return None
@@ -180,6 +184,29 @@ def _log_ledger_turn(root, text: str, led: dict) -> None:
                              "context_chars": 0, "matched_project": None})
     except Exception:
         pass
+
+
+def _inbox_cmd(args) -> int:
+    """JSON only on stdout, exit 0 even for an unknown id or choice (ok=false)."""
+    from . import meeting
+
+    root = brain_root()
+    try:
+        if args.action == "list":
+            out = meeting.inbox_cards(root)
+        elif args.action == "answer":
+            if len(args.rest) < 2:
+                out = {"ok": False, "status": "bad_option", "message": "Usage: agentic inbox answer <id> <choice> --via room"}
+            else:
+                out = meeting.inbox_answer(root, args.rest[0], " ".join(args.rest[1:]), args.via)
+        else:
+            out = (meeting.inbox_later(root, args.rest[0]) if args.rest else
+                   {"ok": False, "status": "unknown_id", "message": "Usage: agentic inbox later <id>"})
+    except Exception as exc:  # never a traceback on stdout
+        out = [] if args.action == "list" else {"ok": False, "status": "error",
+                                                "message": f"{type(exc).__name__}: {exc}"}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
 
 
 def _ledger_cmd(args) -> int:
@@ -230,9 +257,12 @@ def _meeting_verb(args) -> dict:
         if led is not None and not led.get("continue"):
             return {"project": parts[0], "text": led["note"], "build": _build_field(root, parts[0]),
                     "error": _failure_text(chain, True)}
+        first = not meeting.recent_turns(root)
         text = meeting.say(root, parts[0], said, chain, today)
         if led is not None:
             text = f"{text} {led['note']}".strip()
+        if first and (hint := meeting.inbox_hint(root)):
+            text = f"{text} {hint}".strip()
         return {"project": parts[0], "text": text, "build": _build_field(root, parts[0]),
                 "error": _failure_text(chain, _real_answer(text))}
     if args.action in ("ready", "stopbuild"):
@@ -424,6 +454,12 @@ def main(argv: list[str] | None = None) -> int:
     p_mgr.add_argument("word", nargs="*")
     p_mgr.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
 
+    p_inb = sub.add_parser("inbox", help="Kai inbox: list, answer, later (JSON)")
+    p_inb.add_argument("action", choices=["list", "answer", "later"])
+    p_inb.add_argument("rest", nargs="*")
+    p_inb.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
+    p_inb.add_argument("--via", default="room", choices=["room", "phone"])
+
     p_led = sub.add_parser("ledger", help="Kai ledger: list, undo <id>, check")
     p_led.add_argument("action", choices=["list", "undo", "check"])
     p_led.add_argument("id", nargs="?")
@@ -431,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "ledger":
         return _ledger_cmd(args)
+    if args.cmd == "inbox":
+        return _inbox_cmd(args)
     if args.cmd == "managers":
         if args.action == "reply" and args.word and args.word[0] not in (
                 "active", "stale", "blocked", "done", "closed", "home"):

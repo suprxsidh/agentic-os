@@ -110,7 +110,7 @@ def _project_for_title(title: str) -> str | None:
 
 def _link_for_title(title: str) -> str:
     project = _project_for_title(title)
-    if project is not None:
+    if project is not None and project != "inbox":
         return "kairoom://" + quote(project, safe="")
     return "kairoom://room"
 
