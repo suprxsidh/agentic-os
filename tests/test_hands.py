@@ -17,6 +17,7 @@ def reply(*steps, say="", heard=None):
 
 OPEN = reply(("open_app", {"name": "Sonora"}))
 NONE = reply(("none", {}))
+NONE_HEARD = reply(("none", {}), heard=1)  # heard an action, found no tool: that one escalates
 
 
 @pytest.fixture
@@ -95,7 +96,7 @@ def test_escalates_fast_to_smart(env, monkeypatch, capsys):
     calls = []
     monkeypatch.setenv("HANDS_FAST", "f-tier")
     monkeypatch.setenv("HANDS_SMART", "s-tier")
-    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"f-tier": NONE, "s-tier": OPEN}))
+    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"f-tier": NONE_HEARD, "s-tier": OPEN}))
     orig = hands.model_call
     monkeypatch.setattr(hands, "model_call", lambda t, s, u: calls.append(t) or orig(t, s, u))
     assert hands.run("open sonora") == 0
@@ -228,7 +229,7 @@ def spy(env, monkeypatch):
 
 def test_escalation_really_calls_smart(env, spy, monkeypatch, capsys):
     many = reply(*[("open_app", {"name": "a"})] * 3)
-    for fast in ("garbage", many, NONE):
+    for fast in ("garbage", many, NONE_HEARD):
         spy.clear()
         monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": fast, "smart": OPEN}))
         assert hands.run("x") == 0
@@ -303,7 +304,7 @@ def test_dry_run_prints_steps_and_executes_nothing(env, monkeypatch, capsys):
 
 
 def test_dry_run_reports_smart_tier(env, monkeypatch, capsys):
-    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": NONE, "smart": OPEN}))
+    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": NONE_HEARD, "smart": OPEN}))
     assert hands.run_dry("open sonora") == 0
     assert json.loads(capsys.readouterr().out)["tier"] == "smart"
 
@@ -368,7 +369,7 @@ def test_smart_also_mismatched_no_third_call(env, spy, monkeypatch):
 
 
 @pytest.mark.parametrize("fast,reason", [
-    ("garbage", "bad_json"), (NONE, "none"),
+    ("garbage", "bad_json"), (NONE_HEARD, "none"),
     (reply(*[("open_app", {"name": "a"})] * 3), "too_many_steps")])
 def test_log_reasons(env, spy, monkeypatch, fast, reason):
     monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": fast, "smart": OPEN}))
@@ -385,3 +386,9 @@ def test_log_path_override_and_default(env, monkeypatch, tmp_path):
     monkeypatch.delenv("HANDS_LOG")
     hands.run("y")
     assert (tmp_path / "brain" / "kai" / "hands_log.jsonl").exists()
+
+
+def test_filler_with_no_action_heard_does_not_escalate(env, spy, monkeypatch):
+    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": NONE, "smart": OPEN}))
+    assert hands.run("uh") == 0
+    assert spy == ["cheap"]  # one cheap call, no second call on the smart tier

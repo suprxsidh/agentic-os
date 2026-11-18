@@ -26,6 +26,13 @@ def _path() -> Path:
     return Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
 
 
+def name_id(name: str) -> str:
+    """A short stable id for a contact name, so logs can count repeats without holding the name."""
+    import hashlib
+
+    return hashlib.sha256(name.strip().lower().encode()).hexdigest()[:8]
+
+
 def start(text: str, source: str | None = None) -> None:
     _state.clear()
     _state.update({"cmd": uuid.uuid4().hex[:8], "t0": time.monotonic(), "ts": round(time.time(), 1),
@@ -57,8 +64,8 @@ def _text_for_log() -> str:
     text = _state["text"]
     if _state.get("wa"):
         return REDACTED
-    if not _state["steps"] and _MSG_WORDS.search(text):  # failed before any step: we cannot tell
-        return REDACTED
+    if not _state["steps"] and _state["notes"].get("outcome") in ("model_failed", "could_not_decide"):
+        return REDACTED  # failed before we knew what it was: it may be a message, so keep nothing
     return text
 
 

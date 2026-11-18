@@ -477,16 +477,12 @@ def _wezterm_spawn(folder: str, prompt: str) -> bool:
     return True
 
 
-_OUTWARD = re.compile(r"\b(push|force|deploy|publish|release|delete|remove|wipe|drop|send|email|pay|purchase|"
-                      r"buy|merge)\b", re.I)  # a safety net for outward or unrecoverable actions, not routing
-
-
 def claude_in_wezterm(args: dict) -> str:
     name, prompt = args["project"].strip(), args.get("prompt", "").strip()
     if prompt.startswith("-"):
         raise HandsError("claude_in_wezterm: prompt cannot start with '-'")
-    if _OUTWARD.search(prompt) and not args.get("_confirmed"):
-        question = f"Start Claude in {name or 'home'} with: {prompt}? Say yes to go ahead."
+    if prompt and not args.get("_confirmed"):  # a prompt is an instruction to an agent that can push or delete: one tap
+        question = f"Start Claude in {name or 'home'} with: {prompt}?"
         set_pending(question, payload={"claude": {"project": name, "prompt": prompt}})
         raise HandsError(question)
     if name:

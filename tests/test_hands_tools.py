@@ -353,7 +353,7 @@ def test_project_not_on_list(run):
 def test_wezterm_spawns_in_running_window(run, monkeypatch, tmp_path):
     monkeypatch.setattr("agentic_os.builds._claude_binary", lambda: "/fake/claude")
     monkeypatch.setattr(ht._launcher, "wezterm_launch", lambda *a: pytest.fail("slow path used"))
-    ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests"})
+    ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests", "_confirmed": True})
     folder = str(tmp_path / "proj" / "agentic-os")
     assert run.calls[0] == ["wezterm", "cli", "spawn", "--new-window", "--cwd", folder, "--",
                             "/fake/claude", "run the tests"]
@@ -364,7 +364,7 @@ def test_wezterm_uses_launcher(run, monkeypatch, tmp_path):
     run.on("wezterm", rc=1, err="no running instance")  # not running: fall back to the slow start
     got = []
     monkeypatch.setattr(ht._launcher, "wezterm_launch", lambda p, pr="": got.append((p, pr)) or (True, ""))
-    ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests"})
+    ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests", "_confirmed": True})
     ht.claude_in_wezterm({"project": ""})
     assert got == [(str(tmp_path / "proj" / "agentic-os"), "run the tests"), (str(Path.home()), "")]
     with pytest.raises(hands.HandsError, match="cannot start"):

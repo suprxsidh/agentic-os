@@ -194,8 +194,20 @@ def _read_frequency() -> dict[str, int]:
 FREQ_READER = _read_frequency  # tests replace this
 
 
+_freq_cache: tuple = (None, 0.0, {})
+
+
+def _freq() -> dict:
+    """One read of the message list per command, not one per candidate (a read takes about 170 ms)."""
+    global _freq_cache
+    reader, stamp, data = _freq_cache
+    if reader is not FREQ_READER or time.monotonic() - stamp > 20:
+        _freq_cache = (FREQ_READER, time.monotonic(), FREQ_READER())
+    return _freq_cache[2]
+
+
 def _sent(contact: dict) -> int:
-    return FREQ_READER().get(_squash(contact["name"]), 0)
+    return _freq().get(_squash(contact["name"]), 0)
 
 
 def _by_frequency(found: list[dict]) -> list[dict]:
@@ -329,7 +341,7 @@ def _log(name: str, text: str) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as f:
-            f.write(json.dumps({"ts": round(time.time(), 1), "name": name, "text_len": len(text)}) + "\n")
+            f.write(json.dumps({"ts": round(time.time(), 1), "name": hands_trace.name_id(name), "text_len": len(text)}) + "\n")
     except OSError:
         pass
 
@@ -482,4 +494,4 @@ def confirm_button(question: str, choice: str) -> str:
     """A notification button was clicked. Acts only if the saved message is still the one shown."""
     if peek_sendable_question() != question:
         return "Already answered, nothing sent."
-    return confirm({"answer": "yes" if choice == "Send" else "no"})
+    return confirm({"answer": "yes" if choice in ("Send", "Start") else "no"})

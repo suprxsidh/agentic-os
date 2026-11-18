@@ -61,7 +61,7 @@ from urllib.parse import quote
 
 import pytest
 
-from agentic_os import hands, hands_store, hands_tools, mac_apps
+from agentic_os import hands_trace, hands, hands_store, hands_tools, mac_apps
 from agentic_os import hands_whatsapp as wa
 from pathlib import Path
 
@@ -464,7 +464,7 @@ def test_log_holds_name_and_length_never_text_or_number(env):
     wa.confirm({"answer": "yes"})
     raw = (env.tmp / "hands_log.jsonl").read_text()
     rows = [json.loads(line) for line in raw.splitlines()]
-    assert rows and any(r.get("name") == "Priya Nair" and r.get("text_len") == len(secret) for r in rows)
+    assert rows and any(r.get("name") == hands_trace.name_id("Priya Nair") and r.get("text_len") == len(secret) for r in rows)
     assert secret not in raw and "90000" not in raw and "919000011111" not in raw
 
 
@@ -491,9 +491,11 @@ def test_run_two_step_flow_end_to_end(env, monkeypatch, capsys):
     monkeypatch.setattr(mac_apps, "_index_applications", lambda: ["Sonora"])
     monkeypatch.setenv("HANDS_STUB_REPLY", reply("whatsapp_send", {"contact": "Priya", "text": "hello"}))
     assert hands.run("message priya saying hello") == 0
-    assert "Send to Priya Nair: hello?" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "hello" not in out and "Priya" not in out and "[hidden]" in out  # stdout lands in a log file
     assert env.calls == []
     monkeypatch.setenv("HANDS_STUB_REPLY", reply("confirm", {"answer": "yes"}))
     assert hands.run("yes") == 0
-    assert "Sent to Priya Nair" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Priya" not in out and "[hidden]" in out  # the result line is redacted too
     assert env.opens() == [["open", "whatsapp://send?phone=919000011111&text=hello"]]

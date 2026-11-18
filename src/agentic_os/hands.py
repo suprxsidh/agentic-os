@@ -223,7 +223,7 @@ RULES = (
     "that part is not part of the message: send the message part with whatsapp_send and save the rest with "
     "note_to_kai (two steps, actions_heard 2). If you cannot tell where the message ends, ask which words to send. "
     "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
-    "remember_name teaches a nickname for a contact: \"remember that bro is Hrishikesh\", \"Mukku is Mukkuuuuu\" "
+    "remember_name teaches a nickname for a contact: \"remember that bro is Rahul Sharma\", \"Bunty is Amit Gupta\" "
     "(when it answers a \"Who is X?\" question, call whatsapp_send with the contact name instead). "
     "If the words to send are themselves about Kai or her behaviour, ask: message to the person, or a note to Kai? "
     "Speech often hears dictated commas as Kamma, coma or comma-like names: in a message these are commas; "
@@ -242,6 +242,8 @@ RULES = (
     "reminder: \"remind me\" means reminder, when is an ISO date-time in the future (use now from Data). "
     "find_file finds and opens a file; days limits it to recent files. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
+    "Filler or a half sentence with no request (uh, hmm, okay) is the single step none with actions_heard 0, never a question. "
+    "A bare play, resume or continue with nothing named means transport resume: never ask what to play. "
     "Ask a question only when two answers are both likely."
 )
 
@@ -264,6 +266,8 @@ def _escalation_reason(reply: dict) -> str | None:
     steps = [x for x in reply["steps"] if x["tool"] != "none"]
     if reply["ask"]:
         return None
+    if reply["steps"] and not steps and reply["actions_heard"] == 0:
+        return None  # filler or noise: the cheap answer "nothing to do" is right, no second call
     if not reply["steps"] or len(steps) < len(reply["steps"]):
         return "none"
     if len(reply["steps"]) > FAST_MAX_STEPS:
@@ -273,9 +277,15 @@ def _escalation_reason(reply: dict) -> str | None:
     return None
 
 
+_DRY = False  # set while dry_run works: test runs must not become "what he said" in the learning log
+
+
 def _log(entry: dict) -> None:
     """One JSON line per command. Never raises. Holds text and counts, no keys."""
     import time as _time
+
+    if _DRY and not os.environ.get("HANDS_LOG_DRY"):
+        return
 
     path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
     try:
@@ -297,7 +307,7 @@ def _private(entry: dict, steps: list[dict]) -> dict:
     entry = {**entry, "text": _WA_REDACTED}
     sends = [x for x in wa if x["tool"] == "whatsapp_send"]
     if sends:
-        entry["name"], entry["text_len"] = sends[0]["args"]["contact"], len(sends[0]["args"]["text"])
+        entry["name"], entry["text_len"] = hands_trace.name_id(sends[0]["args"]["contact"]), len(sends[0]["args"]["text"])
     return entry
 
 
@@ -332,8 +342,13 @@ def dry_run(text: str) -> dict:
     """Build context, call the model, validate. Execute nothing, post no banner, keep pending."""
     import time as _time
 
+    global _DRY
     start = _time.monotonic()
-    reply = decide((text or "").strip(), None)
+    _DRY = True
+    try:
+        reply = decide((text or "").strip(), None)
+    finally:
+        _DRY = False
     return {"text": text, "tier": reply["tier"], "elapsed_s": round(_time.monotonic() - start, 2),
             "steps": reply["steps"], "say": reply["say"], "ask": reply["ask"]}
 
@@ -395,10 +410,13 @@ def _run(text: str) -> int:
                     out = REGISTRY[s["tool"]][1](s["args"])
                 except Exception as exc:  # a handler broke: name it
                     why = str(exc).splitlines()[0] if str(exc) else repr(exc)
-                    if why.endswith("?") or why.endswith("go ahead."):  # a tool asking, not failing
+                    if why.endswith("?"):  # a tool asking, not failing
                         hands_trace.step(s["tool"], s["args"], None, True,
                                          int((_time.monotonic() - t_step) * 1000))
                         hands_trace.note(outcome="ask")
+                        if peek_sendable_question() == why:  # a held request: one tap answers it
+                            print("Held for your tap." if s["tool"] == "claude_in_wezterm" else "Asked.")
+                            return _ask_with_buttons(why, "Start" if s["tool"] == "claude_in_wezterm" else "Send")
                         print(why)
                         banner(why)
                         return 0
@@ -418,7 +436,8 @@ def _run(text: str) -> int:
     except ProviderError:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
-    print(line)
+    wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"])
+    print("Heard: [hidden]. Did: whatsapp [hidden]" if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
     question = peek_sendable_question()
@@ -461,17 +480,17 @@ def _note_notifier_pid(pid: int) -> None:
         pass
 
 
-def _ask_with_buttons(question: str) -> int:
+def _ask_with_buttons(question: str, label: str = "Send") -> int:
     """One Send button on the notification; closing it cancels. A click needs no model call.
 
     No click before the timeout: the question stays, so a spoken yes still works."""
     _become_the_only_waiter()
-    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S, sound=True,
-                    on_start=_note_notifier_pid)
+    choice = banner(question, title="Kai · WhatsApp" if label == "Send" else "Kai · Claude", actions=[label],
+                    timeout=PENDING_TTL_S, sound=True, on_start=_note_notifier_pid)
     hands_trace.note(button=choice or "timeout")
     if choice:
         result = hands_whatsapp.confirm_button(question, choice)
-        print(result)
+        print("Done." if not result.startswith(("Okay", "Already", "Typed")) else "Not done.")  # no names in the log
         banner(result, title="Kai · WhatsApp")
     return 0
 

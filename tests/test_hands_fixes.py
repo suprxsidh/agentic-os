@@ -55,7 +55,7 @@ def test_restart_is_an_allowed_model_action():
 def test_pushing_prompt_is_held_until_yes(run, monkeypatch):
     launched = []
     monkeypatch.setattr(ht, "_wezterm_spawn", lambda f, p: launched.append((f, p)) or True)
-    with pytest.raises(hands.HandsError, match="Say yes"):
+    with pytest.raises(hands.HandsError, match="Start Claude"):
         ht.claude_in_wezterm({"project": "agentic-os", "prompt": "Push agentic-os to GitHub."})
     assert launched == []
     assert wa.confirm({"answer": "no"}) == "Okay, nothing sent."
@@ -73,11 +73,14 @@ def test_yes_launches_the_held_request_once(run, monkeypatch, tmp_path):
     assert len(launched) == 1
 
 
-def test_safe_prompt_launches_at_once(run, monkeypatch):
+def test_no_prompt_launches_at_once_any_prompt_is_held(run, monkeypatch):
     launched = []
     monkeypatch.setattr(ht, "_wezterm_spawn", lambda f, p: launched.append(p) or True)
-    ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests"})
-    assert launched == ["run the tests"]
+    ht.claude_in_wezterm({"project": "agentic-os", "prompt": ""})
+    assert launched == [""]
+    with pytest.raises(hands.HandsError, match="Start Claude"):
+        ht.claude_in_wezterm({"project": "agentic-os", "prompt": "run the tests"})  # even a harmless prompt: one tap
+    assert launched == [""]
 
 
 def test_question_from_a_tool_is_not_shown_as_failure(run, monkeypatch, capsys, tmp_path):

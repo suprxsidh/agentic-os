@@ -91,7 +91,8 @@ def peek_sendable_question(now: float | None = None) -> str | None:
     data = _read_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"))
     got = _fresh(data, now)
     payload = data.get("payload") if isinstance(data, dict) else None
-    ok = isinstance(payload, dict) and all(payload.get(k) for k in ("number", "text", "name"))
+    ok = isinstance(payload, dict) and (all(payload.get(k) for k in ("number", "text", "name"))
+                                        or isinstance(payload.get("claude"), dict))
     return got[0] if got and ok else None
 
 
