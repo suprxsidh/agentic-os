@@ -108,13 +108,16 @@ def parse_reply(raw: str) -> dict:
 
 
 # ---- banner ----
-def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5) -> str | None:
+def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5,
+           sound: bool = False) -> str | None:
     """Post a notification. With actions, wait and return the clicked title, "@CLOSED" if dismissed, else None."""
     stub = os.environ.get("KAI_STUB_BIN", "")  # tests: a stub terminal-notifier
     exe = shutil.which("terminal-notifier", path=stub) if stub else shutil.which("terminal-notifier")
     if not exe:  # a stub dir without a notifier never falls back to the real one
         return None
     argv = [exe, "-title", title, "-message", text]
+    if sound:
+        argv += ["-sound", "default"]
     if actions:
         try:  # an older question that nobody answered must not stay on screen next to the new one
             subprocess.run([exe, "-remove", "kai-confirm"], timeout=3, check=False, stdin=subprocess.DEVNULL,
@@ -405,11 +408,34 @@ def _run(text: str) -> int:
     return 0
 
 
+def _waiter_file() -> Path:
+    return Path(os.environ.get("HANDS_WAITER_FILE") or Path(brain_root()) / "kai" / "hands_waiter.pid").expanduser()
+
+
+def _become_the_only_waiter() -> None:
+    """Only the newest confirmation waits for a click. An older one is stopped, so notifications never pile up."""
+    import signal
+
+    path = _waiter_file()
+    try:
+        old = int(path.read_text().strip())
+        if old != os.getpid():
+            os.kill(old, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(os.getpid()))
+    except OSError:
+        pass
+
+
 def _ask_with_buttons(question: str) -> int:
     """One Send button on the notification; closing it cancels. A click needs no model call.
 
     No click before the timeout: the question stays, so a spoken yes still works."""
-    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S)
+    _become_the_only_waiter()
+    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S, sound=True)
     hands_trace.note(button=choice or "timeout")
     if choice:
         result = hands_whatsapp.confirm_button(question, choice)

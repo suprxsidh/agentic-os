@@ -73,7 +73,7 @@ def _reply(monkeypatch):
 def test_run_shows_buttons_and_acts_on_click(env, monkeypatch, click, sent):
     _reply(monkeypatch)
     calls = []
-    monkeypatch.setattr(hands, "banner", lambda text, title="Kai", actions=None, timeout=5:
+    monkeypatch.setattr(hands, "banner", lambda text, title="Kai", actions=None, timeout=5, sound=False:
                         calls.append((text, title, actions, timeout)) or (click if actions else None))
     assert hands.run("message myself saying hello") == 0
     first = calls[0]
@@ -97,3 +97,35 @@ def test_banner_returns_only_known_button(tmp_path, monkeypatch):
     monkeypatch.setenv("CLICK", "@TIMEOUT")
     assert hands.banner("m", actions=["Send"], timeout=3) is None
     assert hands.banner("m") is None  # no actions: plain banner
+
+
+def test_only_the_newest_confirmation_keeps_waiting(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import time
+
+    monkeypatch.setenv("HANDS_WAITER_FILE", str(tmp_path / "waiter.pid"))
+    old = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])
+    try:
+        (tmp_path / "waiter.pid").write_text(str(old.pid))
+        hands._become_the_only_waiter()
+        for _ in range(20):
+            if old.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert old.poll() is not None  # the older waiter was stopped
+        assert (tmp_path / "waiter.pid").read_text() == str(os.getpid())
+    finally:
+        old.kill()
+
+
+def test_confirm_notification_makes_a_sound(tmp_path, monkeypatch):
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    tn = stub / "terminal-notifier"
+    tn.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/args.log"\n')
+    tn.chmod(tn.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("KAI_STUB_BIN", str(stub))
+    hands.banner("m", actions=["Send"], timeout=2, sound=True)
+    assert "-sound default" in (tmp_path / "args.log").read_text()
