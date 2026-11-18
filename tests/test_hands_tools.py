@@ -341,7 +341,7 @@ def test_transport_volume_range(run, clock):
 # ---- projects ----
 def test_antigravity_argv(run, tmp_path):
     ht.antigravity_open({"project": "Agentic OS"})
-    assert run.calls == [["open", "-a", "Antigravity", str(tmp_path / "proj" / "agentic-os")]]
+    assert run.calls == [["open", "-a", "Antigravity IDE", str(tmp_path / "proj" / "agentic-os")]]
 
 
 def test_project_not_on_list(run):

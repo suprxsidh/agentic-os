@@ -481,11 +481,14 @@ def claude_in_wezterm(args: dict) -> str:
     return f"claude in {name}" + (f" with: {prompt}" if prompt else "")
 
 
+IDE_APP = "Antigravity IDE"  # "Antigravity" alone is the 2.0 agent app; he wants the editor
+
+
 def antigravity_open(args: dict) -> str:
     name, folder = _project("antigravity_open", _need("antigravity_open", "project", args["project"]))
-    r = _run(["open", "-a", "Antigravity", folder])
+    r = _run(["open", "-a", IDE_APP, folder])
     if r.returncode != 0:
-        raise HandsError(f"open Antigravity failed: {_first_line(r)}")
+        raise HandsError(f"open {IDE_APP} failed: {_first_line(r)}")
     return f"opened {name} in Antigravity"
 
 

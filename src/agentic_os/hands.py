@@ -168,7 +168,7 @@ RULES = (
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
     "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
     "(spoken numbers become digits). claude_in_wezterm starts Claude Code in a project folder "
-    "(prompt is what to tell it). antigravity_open opens a project in Antigravity. "
+    "(prompt is what to tell it). antigravity_open opens a project in Antigravity. Antigravity means the app Antigravity IDE (the editor); use the plain Antigravity app only if the user says agent or manager. "
     "whatsapp_send prepares a message to a named person and never sends it. "
     "confirm with answer yes or no answers the open question; \"send it\", \"go ahead\" and \"yes\" mean confirm yes; \"no\", \"cancel\", \"cancel that\", \"never mind\" and \"don't send\" mean confirm no, never none. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
