@@ -223,3 +223,17 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - **Testers must not take focus.** Set `KAI_ROOM_NO_ACTIVATE=1` and `KAI_ROOM_HIDDEN=1`, run on a brain copy with `KAI_*` overrides, and check real file mtimes after.
 - **Terminal:** he uses WezTerm, not iTerm. Where terminals are used: `~/brain/kai/terminal-usage.md`. Port spec (not built): `docs/kai/terminal-port-spec.md`; needs his yes before editing `~/.claude/settings.json` hooks (`cc-status`).
 - Autonomy now: small reversible doubts take their default at the deadline (undoable); big items always wait. At most 3 unasked pings a night, none while the room is open.
+
+## Kai voice hands (built 2026-11-18)
+
+- `agentic hands -- "<text>"`: one model call (`HANDS_FAST` cheap, escalates once to `HANDS_SMART`) returns up to 5 steps. `--dry-run` runs nothing. Specs: `docs/superpowers/specs/2026-11-17-kai-voice-hands-design.md`, `2026-11-18-kai-whatsapp-design.md`.
+- Code: `hands.py` (prompt, validation, banner), `hands_tools.py` (tools, allowlists), `hands_store.py` (pending 120 s, aliases), `hands_whatsapp.py`.
+- Tests never touch real apps: autouse guards block `open`, `osascript`, subprocess. Keep it so.
+- WhatsApp: two steps. `whatsapp_send` only prepares; the Send button (or a spoken yes) sends. The model never supplies the number. Logs hold name and length only.
+- Names come from WhatsApp's own `ContactsV2.sqlite` (read-only, 4 ms), else Mac Contacts (18 s).
+- Rule: probe an app for a CLI, local DB or URL scheme before UI scripting.
+- Model call fails after 20 s (`CLAUDE_CLI_TIMEOUT_S`). Offline gives "No internet".
+- Tools added 2026-11-18: plate, add_task, next_event, add_event, mac_control, run_shortcut, timer, reminder, find_file, note_to_kai (saves feedback to `~/brain/kai/notes_to_kai.md`). Specs: `2026-11-18-kai-hands-v3-design.md`, `-kai-jarvis-roadmap.md`, `-kai-human-test-report.md`; re-run cases: `scripts/hands_human_cases.json`.
+- Log: `hands_log.jsonl` rows with `kind:"result"` (schema 2): tools, args, results, ms, outcome. WhatsApp text is redacted.
+- WhatsApp: presses the Send button first, Return as fallback; checks `ChatStorage.sqlite` for the message. Needs Full Disk Access for DictationAgent. Mac Contacts fallback is off (`HANDS_CONTACTS_FALLBACK=1` turns it on).
+- A Claude request that pushes, deletes, sends, deploys or pays is held until a spoken yes.
