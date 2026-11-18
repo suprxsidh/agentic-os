@@ -14,11 +14,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .config import brain_root
+from . import hands_trace
 from .hands_store import (HandsError, get_alias, peek_sendable_question, set_alias, set_pending,
                           take_pending_payload)
 
 WAIT_S = 5
-LOAD_PAUSE_S = 1.0
+LOAD_PAUSE_S = 1.8  # the text appears a moment after the chat opens; Return too early leaves a draft
 MOBILE_LABELS = {"mobile", "iphone"}
 
 _CONTACTS_SCRIPT = '''
@@ -86,7 +87,8 @@ def _read_whatsapp_contacts() -> list[dict]:
                 "where ZPHONENUMBER is not null and ZPHONENUMBER != '' and ZFULLNAME is not null").fetchall()
         finally:
             con.close()
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError) as exc:
+        hands_trace.note(contacts_error=f"{type(exc).__name__}: {str(exc)[:80]}")
         return []
     people: "OrderedDict[str, dict]" = OrderedDict()
     for full, _given, number in rows:
@@ -95,9 +97,28 @@ def _read_whatsapp_contacts() -> list[dict]:
     return list(people.values())
 
 
+def _contacts_running() -> bool:
+    return subprocess.run(["pgrep", "-x", "Contacts"], capture_output=True).returncode == 0
+
+
 def _read_all_contacts() -> list[dict]:
-    """WhatsApp's list first (fast, and only people who can receive the message). Mac Contacts if it is empty."""
-    return _read_whatsapp_contacts() or _read_contacts()
+    """WhatsApp's own list: fast, and only people who can receive the message.
+
+    The Mac Contacts app is off by default: it is slow (about 15 s) and it opens a window.
+    HANDS_CONTACTS_FALLBACK=1 turns it on; Kai then quits it again if she opened it."""
+    people = _read_whatsapp_contacts()
+    if people:
+        hands_trace.note(contacts_source="whatsapp")
+        return people
+    if os.environ.get("HANDS_CONTACTS_FALLBACK") != "1":
+        raise HandsError("Can't read WhatsApp's contacts. Give DictationAgent Full Disk Access, then try again.")
+    was_running = _contacts_running()
+    try:
+        hands_trace.note(contacts_source="mac_contacts")
+        return _read_contacts()
+    finally:
+        if not was_running:
+            subprocess.run(["osascript", "-e", 'tell application "Contacts" to quit'], capture_output=True)
 
 
 RUNNER = _default_run  # tests replace these four
@@ -249,7 +270,33 @@ def _verified(text: str, since: float) -> bool | None:
         SLEEP(0.5)
 
 
+def _frontmost_name() -> str:
+    r = _run(["osascript", "-e", 'tell application "System Events" to get name of first application process '
+              'whose frontmost is true'])
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _was_running() -> bool:
+    return _run(["pgrep", "-x", "WhatsApp"]).returncode == 0
+
+
+def _give_screen_back(previous: str, was_running: bool) -> None:
+    """The send needs WhatsApp in front for a moment. Afterwards put back what he was doing."""
+    if not was_running:
+        _run(["osascript", "-e", 'tell application "System Events" to set visible of process "WhatsApp" to false'])
+    if previous and previous != "WhatsApp":
+        _run(["osascript", "-e", f'tell application "{previous.replace(chr(34), "")}" to activate'])
+
+
 def _send(payload: dict) -> str:
+    previous, was_running = _frontmost_name(), _was_running()
+    try:
+        return _send_in_front(payload)
+    finally:
+        _give_screen_back(previous, was_running)
+
+
+def _send_in_front(payload: dict) -> str:
     name, text = payload["name"], payload["text"]
     digits = re.sub(r"\D", "", payload["number"])
     _log(name, text)
@@ -264,6 +311,7 @@ def _send(payload: dict) -> str:
         if press.returncode != 0:
             return f"Typed to {name}. Typed, press Return yourself"
         seen = _verified(text, since)
+        hands_trace.note(send_presses=_ + 1, send_verified={True: "yes", False: "no", None: "unavailable"}[seen])
         if seen is None or seen:  # None: the message list can not be read, so trust the key press
             return f"Sent to {name}"
         SLEEP(1.5)

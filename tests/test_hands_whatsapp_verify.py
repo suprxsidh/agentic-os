@@ -78,3 +78,54 @@ def test_no_second_press_if_whatsapp_lost_focus(fake, monkeypatch):
 def test_db_check_reads_nothing_when_file_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(wa, "WA_CHAT_DB", tmp_path / "nope.sqlite")
     assert wa._sent_in_db("x", 0) is None
+
+
+def test_screen_is_given_back_to_the_previous_app(monkeypatch, tmp_path):
+    state = {"front": "Arc", "calls": []}
+
+    def run(argv, timeout=10):
+        state["calls"].append(list(argv))
+        out = ""
+        if argv[0] == "osascript" and "frontmost" in argv[2]:
+            out = state["front"] + "\n"
+            if "key code" not in argv[2]:
+                state["front"] = "WhatsApp" if state["calls"].count(argv) >= 1 and any(
+                    c[0] == "open" for c in state["calls"]) else state["front"]
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(wa, "RUNNER", run)
+    monkeypatch.setattr(wa, "SLEEP", lambda s: None)
+    monkeypatch.setattr(wa, "CLOCK", lambda: 0.0)
+    monkeypatch.setattr(wa, "SENT_CHECK", lambda text, since: True)
+    monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
+    assert wa._send(PAYLOAD) == "Sent to Suprasidh"
+    last = state["calls"][-1]
+    assert last[0] == "osascript" and 'tell application "Arc" to activate' in last[2]
+
+
+def test_hides_whatsapp_if_kai_started_it(monkeypatch, tmp_path):
+    calls = []
+
+    def run(argv, timeout=10):
+        calls.append(list(argv))
+        rc = 1 if argv[:2] == ["pgrep", "-x"] else 0  # WhatsApp was not running
+        out = "WhatsApp\n" if argv[0] == "osascript" and "frontmost" in argv[2] else ""
+        return subprocess.CompletedProcess(argv, rc, out, "")
+
+    monkeypatch.setattr(wa, "RUNNER", run)
+    monkeypatch.setattr(wa, "SLEEP", lambda s: None)
+    monkeypatch.setattr(wa, "CLOCK", lambda: 0.0)
+    monkeypatch.setattr(wa, "SENT_CHECK", lambda text, since: True)
+    monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
+    wa._send(PAYLOAD)
+    assert any("set visible of process \"WhatsApp\" to false" in c[2] for c in calls if c[0] == "osascript")
+
+
+def test_contacts_fallback_is_off_by_default(monkeypatch):
+    monkeypatch.setattr(wa, "_read_whatsapp_contacts", lambda: [])
+    monkeypatch.setattr(wa, "_read_contacts", lambda: pytest.fail("Mac Contacts must not open"))
+    monkeypatch.delenv("HANDS_CONTACTS_FALLBACK", raising=False)
+    with pytest.raises(wa.HandsError, match="Full Disk Access"):
+        wa._read_all_contacts()

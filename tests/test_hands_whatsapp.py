@@ -413,6 +413,7 @@ def test_send_order_open_then_wait_then_return(env):
             kinds.append("check")
         elif "key code 36" in c[2] or "keystroke return" in c[2]:
             kinds.append("press")
+    kinds = kinds[kinds.index("open"):]  # one look at the front app comes first (to give the screen back after)
     assert kinds[0] == "open" and kinds[-1] == "press" and "check" in kinds[1:-1]
     assert kinds.count("open") == 1 and kinds.count("press") == 1
     assert "System Events" in env.presses()[0][2]
