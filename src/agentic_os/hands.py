@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_tools, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_whatsapp
 from .config import brain_root
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -311,12 +311,29 @@ def run_dry(text: str) -> int:
 
 def run(text: str) -> int:
     text = (text or "").strip()
+    hands_trace.start(text)
+    rc = 1
+    try:
+        rc = _run(text)
+    finally:
+        hands_trace.finish(rc)
+    return rc
+
+
+def _run(text: str) -> int:
+    import time as _time
+
     if not text:
+        hands_trace.note(outcome="no_speech")
         return _fail("No speech heard.")
     try:
         taken = take_pending_full()
+        hands_trace.note(answered_pending=bool(taken))
         try:
+            t_model = _time.monotonic()
             reply = decide(text, taken[0] if taken else None)
+            hands_trace.note(tier=reply.get("tier"), model_ms=int((_time.monotonic() - t_model) * 1000),
+                             actions_heard=reply.get("actions_heard"))
         except (HandsError, ProviderError):
             if taken:  # the model call failed: keep the question for a retry
                 set_pending(taken[0], now=taken[1])
@@ -324,22 +341,34 @@ def run(text: str) -> int:
         if reply["ask"]:
             set_pending(reply["ask"])
             line = reply["ask"]
+            hands_trace.note(outcome="ask")
         else:
             done = []
             for s in reply["steps"]:
+                t_step = _time.monotonic()
                 try:
-                    done.append(f"{s['tool']} {REGISTRY[s['tool']][1](s['args'])}")
+                    out = REGISTRY[s["tool"]][1](s["args"])
                 except Exception as exc:  # a handler broke: name it
-                    return _fail(f"{s['tool']} failed: {str(exc).splitlines()[0] if str(exc) else exc!r}")
+                    why = str(exc).splitlines()[0] if str(exc) else repr(exc)
+                    hands_trace.step(s["tool"], s["args"], None, False,
+                                     int((_time.monotonic() - t_step) * 1000), why)
+                    hands_trace.note(outcome="step_failed", error_class=type(exc).__name__)
+                    return _fail(f"{s['tool']} failed: {why}")
+                hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000))
+                done.append(f"{s['tool']} {out}")
             if all(s["tool"] == "none" for s in reply["steps"]):
                 line = f"Did not catch: {text}"
             else:
                 line = f"Heard: {text}. Did: {'; '.join(done)}"
     except HandsError:
+        hands_trace.note(outcome="could_not_decide")
         return _fail(f"Kai could not decide: {text}")
     except ProviderError:
+        hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
     print(line)
+    if not reply["ask"]:
+        hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
         return _ask_with_buttons(question)
@@ -352,6 +381,7 @@ def _ask_with_buttons(question: str) -> int:
 
     No click before the timeout: the question stays, so a spoken yes still works."""
     choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S)
+    hands_trace.note(button=choice or "timeout")
     if choice:
         result = hands_whatsapp.confirm_button(question, choice)
         print(result)

@@ -318,8 +318,10 @@ def test_dry_run_errors_are_one_line_no_banner(env, monkeypatch, capsys):
 
 # ---- actions_heard escalation and log ----
 def log_lines(tmp):
+    """Decision rows only (no "kind"). Result rows are read with result_rows()."""
     p = tmp / "hands_log.jsonl"
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    rows = [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    return [r for r in rows if r.get("kind") != "result"]
 
 
 THREE = [("open_app", {"name": "Sonora"}), ("open_app", {"name": "Arc"})]  # two actions

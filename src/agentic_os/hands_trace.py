@@ -1,0 +1,81 @@
+"""One complete log row per spoken command (schema 2): what was heard, which tools ran with which
+arguments, what each returned, how long each took, how it ended. Local file only. Never raises.
+
+WhatsApp text, names and numbers are redacted: tool names and a text length stay.
+Rows have kind "result". Older rows (no kind) only hold the model decision.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+
+from .config import brain_root
+
+SCHEMA = 2
+REDACTED = "[whatsapp redacted]"
+_WA_TOOLS = ("whatsapp_send", "confirm")
+_MSG_WORDS = re.compile(r"\b(message|text|tell|send|whatsapp|say)\b", re.I)  # privacy only, never routing
+_state: dict = {}
+
+
+def _path() -> Path:
+    return Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
+
+
+def start(text: str, source: str | None = None) -> None:
+    _state.clear()
+    _state.update({"cmd": uuid.uuid4().hex[:8], "t0": time.monotonic(), "ts": round(time.time(), 1),
+                   "text": text, "source": source or os.environ.get("HANDS_SOURCE", "voice"),
+                   "steps": [], "notes": {}})
+
+
+def note(**kv) -> None:
+    if _state:
+        _state["notes"].update(kv)
+
+
+def step(tool: str, args: dict, result: str | None, ok: bool, ms: int, error: str | None = None) -> None:
+    if not _state:
+        return
+    wa = tool in _WA_TOOLS
+    if wa:
+        n = len(str(args["text"])) if "text" in args else None
+        args = {"answer": args["answer"]} if "answer" in args else {}
+        if n is not None:
+            args["text_len"] = n  # the message itself, its recipient and number are never logged
+        result, error = (REDACTED if result else result), (REDACTED if error else error)
+        _state["wa"] = True
+    _state["steps"].append({"tool": tool, "args": args, "ok": ok, "ms": ms,
+                            "result": (result or "")[:300], **({"error": error[:300]} if error else {})})
+
+
+def _text_for_log() -> str:
+    text = _state["text"]
+    if _state.get("wa"):
+        return REDACTED
+    if not _state["steps"] and _MSG_WORDS.search(text):  # failed before any step: we cannot tell
+        return REDACTED
+    return text
+
+
+def finish(rc: int) -> None:
+    """Write the row. Call once per command, after the work."""
+    if not _state:
+        return
+    try:
+        notes = _state["notes"]
+        row = {"kind": "result", "schema": SCHEMA, "cmd": _state["cmd"], "ts": _state["ts"],
+               "source": _state["source"], "text": _text_for_log(), "rc": rc,
+               "total_ms": int((time.monotonic() - _state["t0"]) * 1000), "steps": _state["steps"], **notes}
+        path = _path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:
+        pass
+    finally:
+        _state.clear()
