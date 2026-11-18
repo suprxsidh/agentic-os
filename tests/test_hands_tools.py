@@ -327,7 +327,7 @@ def test_transport_argv(run, clock, args, argv):
 def test_transport_pause_does_not_launch(run, clock):
     run.on(*S, "--json", "current", rc=1)
     assert "not running" in ht.transport({"action": "pause"})
-    assert run.calls == [S + ["--json", "current"]]
+    assert run.calls == [S + ["--json", "current"], ["pmset", "-g", "assertions"]]  # looked, found nothing playing
     run.replies.clear()
     ht.transport({"action": "pause"})
     assert run.calls[-1] == S + ["pause"]

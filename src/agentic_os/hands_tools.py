@@ -392,12 +392,20 @@ def _norm_title(t: str) -> str:
 
 def transport(args: dict) -> str:
     action, value = args["action"], args.get("value")
+    running = sonora_running()
+    if not running and action in ("pause", "resume", "next", "prev"):  # Sonora is closed: control what is playing
+        from . import hands_media
+
+        said = hands_media.handle(action, _run)
+        if said:
+            return said
     if action == "pause":
-        if not sonora_running():
+        if not running:
             return "Sonora is not running; nothing to pause"
         _sonora_do("pause")
         return "paused"
-    ensure_sonora()
+    if not running:
+        ensure_sonora()
     if action == "resume":
         _sonora_do("play")
         return "resumed"
