@@ -1,0 +1,354 @@
+"""Kai voice hands: `agentic hands "<text>"`. One model call turns text into up to 5 tool steps.
+
+Block 2: real tools live in hands_tools.py. No keyword routing: the model picks.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from . import hands_tools, hands_whatsapp
+from .config import brain_root
+from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
+                          peek_sendable_question, set_pending, take_pending, take_pending_full)
+from .providers import ChatMessage, ProviderError
+
+MAX_STEPS = 5
+FAST_MAX_STEPS = 2
+_ENUM = {
+    "type": ["song", "album", "artist", "playlist"],
+    "action": ["pause", "resume", "next", "prev", "volume"],
+    "answer": ["yes", "no"],
+}
+
+
+REGISTRY: dict[str, tuple[dict, object]] = {
+    "open_app": ({"name": (str, True)}, hands_tools.open_app),
+    "close_app": ({"name": (str, True)}, hands_tools.close_app),
+    "arc_open": ({"space": (str, True), "item": (str, True)}, hands_tools.arc_open),
+    "web_search": ({"query": (str, True), "normal": (bool, False)}, hands_tools.web_search),
+    "play": ({"query": (str, True), "type": (str, False)}, hands_tools.play),
+    "transport": ({"action": (str, True), "value": (int, False)}, hands_tools.transport),
+    "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
+                          hands_tools.claude_in_wezterm),
+    "antigravity_open": ({"project": (str, True)}, hands_tools.antigravity_open),
+    "whatsapp_send": ({"contact": (str, True), "text": (str, True)}, hands_whatsapp.whatsapp_send),
+    "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
+    "none": ({}, hands_tools.none),
+}
+
+
+def _check_args(tool: str, args) -> None:
+    if not isinstance(args, dict):
+        raise HandsError(f"{tool}: args must be an object")
+    schema = REGISTRY[tool][0]
+    for k in args:
+        if k not in schema:
+            raise HandsError(f"{tool}: unexpected arg {k!r}")
+    for k, (typ, required) in schema.items():
+        if k not in args:
+            if required:
+                raise HandsError(f"{tool}: missing arg {k!r}")
+            continue
+        v = args[k]
+        if not isinstance(v, typ) or (typ is int and isinstance(v, bool)):
+            raise HandsError(f"{tool}: arg {k!r} must be {typ.__name__}")
+        if k in _ENUM and v not in _ENUM[k]:
+            raise HandsError(f"{tool}: arg {k!r} must be one of {', '.join(_ENUM[k])}")
+        if typ is str:
+            hands_tools.check_text(tool, k, v)
+
+
+def parse_reply(raw: str) -> dict:
+    """Validate a model reply. Returns {"steps": [...], "say": str, "ask": str}."""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HandsError("reply is not valid JSON") from None
+    if not isinstance(data, dict):
+        raise HandsError("reply must be a JSON object")
+    steps = data.get("steps", [])
+    if not isinstance(steps, list):
+        raise HandsError("steps must be a list")
+    if len(steps) > MAX_STEPS:
+        raise HandsError(f"at most {MAX_STEPS} steps allowed, got {len(steps)}")
+    for s in steps:
+        if not isinstance(s, dict) or not isinstance(s.get("tool"), str):
+            raise HandsError("each step needs a tool name")
+        if s["tool"] not in REGISTRY:
+            raise HandsError(f"unknown tool {s['tool']!r}")
+        _check_args(s["tool"], s.get("args", {}))
+    ask, say = data.get("ask") or "", data.get("say") or ""
+    heard = data.get("actions_heard")
+    if not ask and (not isinstance(heard, int) or isinstance(heard, bool) or heard < 0):
+        raise HandsError("actions_heard must be a whole number, 0 or more")
+    return {"steps": [{"tool": s["tool"], "args": s.get("args", {})} for s in steps],
+            "say": str(say), "ask": str(ask), "actions_heard": heard}
+
+
+# ---- banner ----
+def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5) -> str | None:
+    """Post a notification. With actions, wait and return the clicked title, "@CLOSED" if dismissed, else None."""
+    stub = os.environ.get("KAI_STUB_BIN", "")  # tests: a stub terminal-notifier
+    exe = shutil.which("terminal-notifier", path=stub) if stub else shutil.which("terminal-notifier")
+    if not exe:  # a stub dir without a notifier never falls back to the real one
+        return None
+    argv = [exe, "-title", title, "-message", text]
+    if actions:
+        argv += ["-action", ",".join(actions), "-timeout", str(timeout), "-group", "kai-confirm"]
+    try:
+        done = subprocess.run(argv, timeout=timeout + 5 if actions else 5, check=False,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if actions else subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    clicked = (done.stdout or "").strip() if actions else ""
+    return clicked if clicked in (actions or []) or clicked == "@CLOSED" else None
+
+
+# ---- model ----
+def _real_model(tier: str, system: str, user: str) -> str:
+    from .config import load_env
+    from .providers.chain import ProviderChain
+    from .providers.config import provider_chain_config
+
+    load_env()
+    os.environ.setdefault("CLAUDE_CLI_TIMEOUT_S", "20")  # a voice command must not wait a minute
+    return ProviderChain(provider_chain_config()).complete(tier, system, [ChatMessage("user", user)])
+
+
+def _stub_reply(tier: str) -> str | None:
+    raw = os.environ.get("HANDS_STUB_REPLY")
+    if not raw:
+        return None
+    if not raw.lstrip().startswith(("{", "[", '"')):  # a file path, not JSON
+        try:
+            raw = Path(raw).read_text()
+        except OSError:
+            pass
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    if isinstance(data, dict) and "steps" not in data and tier in data:  # per-tier replies
+        data = data[tier]
+    return data if isinstance(data, str) else json.dumps(data)
+
+
+def model_call(tier: str, system: str, user: str) -> str:
+    stubbed = _stub_reply(tier)
+    return stubbed if stubbed is not None else _real_model(tier, system, user)
+
+
+def build_context() -> dict:
+    """Data for the prompt. These lists are also the allowlists the tools check."""
+    spaces, top = hands_tools.arc_context()
+    return {"apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
+            "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders())}
+
+
+RULES = (
+    "actions_heard is how many separate actions the user asked for; give one step per action. "
+    'Example 1: "pause" is 1 action: actions_heard 1, one step. '
+    'Example 2: "open sonora, play my english playlist, then play closer" is 3 actions: '
+    "actions_heard 3, three steps. Filler or nonsense is 0 actions: actions_heard 0, step none. "
+    "Rules: the text comes from speech to text, so fix small slips. "
+    "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
+    "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
+    "the Dock or the login window, reply with the single step none. "
+    "Words like mail, email, gmail, calendar, gemini, netflix mean the website in Arc: use arc_open, "
+    "not open_app, unless the user says app. "
+    "arc_open opens a site in an Arc Space: item is a Top App name like Gmail or Google Calendar; "
+    "space is a Space name from Data, or an empty string when the user names none. "
+    "Work or EEN mail means space EEN. Bare mail means item mail with an empty space. "
+    "web_search searches the web; set normal true only if the user says normal search. "
+    "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
+    "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
+    "(spoken numbers become digits). claude_in_wezterm starts Claude Code in a project folder "
+    "(prompt is what to tell it). antigravity_open opens a project in Antigravity. "
+    "whatsapp_send prepares a message to a named person and never sends it. "
+    "confirm with answer yes or no answers the open question; \"send it\", \"go ahead\" and \"yes\" mean confirm yes; \"no\", \"cancel\", \"cancel that\", \"never mind\" and \"don't send\" mean confirm no, never none. "
+    "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
+    "Ask a question only when two answers are both likely."
+)
+
+
+def build_system(ctx: dict) -> str:
+    tools = {n: {k: (t.__name__, req) for k, (t, req) in sch.items()} for n, (sch, _) in REGISTRY.items()}
+    return (
+        "You are Kai's hands. Turn the user's spoken text into steps. Reply with JSON only: "
+        '{"steps":[{"tool":"<name>","args":{}}],"say":"<short note>","actions_heard":<int>}. '
+        f"Use at most {MAX_STEPS} steps. Use tool none if you cannot act. "
+        'To ask one short question first, reply {"steps":[],"say":"","ask":"<question>"}. '
+        f"{RULES}\n"
+        f"Allowed values: {json.dumps(_ENUM)}.\nTools (arg: [type, required]): {json.dumps(tools)}\n"
+        f"Data: {json.dumps(ctx)}"
+    )
+
+
+def _escalation_reason(reply: dict) -> str | None:
+    """Why the fast tier's answer is not good enough. None means keep it."""
+    steps = [x for x in reply["steps"] if x["tool"] != "none"]
+    if reply["ask"]:
+        return None
+    if not reply["steps"] or len(steps) < len(reply["steps"]):
+        return "none"
+    if len(reply["steps"]) > FAST_MAX_STEPS:
+        return "too_many_steps"
+    if reply["actions_heard"] != len(steps):
+        return "count_mismatch"
+    return None
+
+
+def _log(entry: dict) -> None:
+    """One JSON line per command. Never raises. Holds text and counts, no keys."""
+    import time as _time
+
+    path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(json.dumps({"ts": round(_time.time(), 1), **entry}) + "\n")
+    except OSError:
+        pass
+
+
+_WA_REDACTED = "[whatsapp redacted]"
+
+
+def _private(entry: dict, steps: list[dict]) -> dict:
+    """Log row for a WhatsApp command: no spoken text. Name and text length only."""
+    wa = [x for x in steps if x["tool"] in ("whatsapp_send", "confirm")]
+    if not wa:
+        return entry
+    entry = {**entry, "text": _WA_REDACTED}
+    sends = [x for x in wa if x["tool"] == "whatsapp_send"]
+    if sends:
+        entry["name"], entry["text_len"] = sends[0]["args"]["contact"], len(sends[0]["args"]["text"])
+    return entry
+
+
+def decide(text: str, pending: str | None) -> dict:
+    system = build_system(build_context())
+    user = f"Open question: {pending}\nUser answer: {text}" if pending else text
+    fast = os.environ.get("HANDS_FAST", "cheap")
+    smart = os.environ.get("HANDS_SMART", "smart")
+    reason, cheap = "bad_json", None
+    try:
+        cheap = parse_reply(model_call(fast, system, user))
+        reason = _escalation_reason(cheap)
+        if reason is None:
+            _log(_private({"text": text, "escalated": False, "from_tier": fast, "to_tier": None,
+                           "reason": None, "cheap_steps": len(cheap["steps"]),
+                           "cheap_actions_heard": cheap["actions_heard"]}, cheap["steps"]))
+            return {**cheap, "tier": fast}
+    except HandsError:
+        pass
+    entry = {"text": text, "escalated": True, "from_tier": fast, "to_tier": smart, "reason": reason,
+             "cheap_steps": len(cheap["steps"]) if cheap else None,
+             "cheap_actions_heard": cheap["actions_heard"] if cheap else None}
+    smart_reply = None
+    try:
+        smart_reply = parse_reply(model_call(smart, system, user))  # one escalation
+    finally:  # log even when the smart call fails; redact if either reply is WhatsApp
+        _log(_private(entry, (cheap["steps"] if cheap else []) + (smart_reply["steps"] if smart_reply else [])))
+    return {**smart_reply, "tier": smart}
+
+
+def dry_run(text: str) -> dict:
+    """Build context, call the model, validate. Execute nothing, post no banner, keep pending."""
+    import time as _time
+
+    start = _time.monotonic()
+    reply = decide((text or "").strip(), None)
+    return {"text": text, "tier": reply["tier"], "elapsed_s": round(_time.monotonic() - start, 2),
+            "steps": reply["steps"], "say": reply["say"], "ask": reply["ask"]}
+
+
+def run_dry(text: str) -> int:
+    text = (text or "").strip()
+    if not text:
+        print("No speech heard.")
+        return 1
+    try:
+        print(json.dumps(dry_run(text), indent=1))
+    except HandsError:
+        print(f"Kai could not decide: {text}")
+        return 1
+    except ProviderError:
+        print(_model_failed_line())
+        return 1
+    return 0
+
+
+def run(text: str) -> int:
+    text = (text or "").strip()
+    if not text:
+        return _fail("No speech heard.")
+    try:
+        taken = take_pending_full()
+        try:
+            reply = decide(text, taken[0] if taken else None)
+        except (HandsError, ProviderError):
+            if taken:  # the model call failed: keep the question for a retry
+                set_pending(taken[0], now=taken[1])
+            raise
+        if reply["ask"]:
+            set_pending(reply["ask"])
+            line = reply["ask"]
+        else:
+            done = []
+            for s in reply["steps"]:
+                try:
+                    done.append(f"{s['tool']} {REGISTRY[s['tool']][1](s['args'])}")
+                except Exception as exc:  # a handler broke: name it
+                    return _fail(f"{s['tool']} failed: {str(exc).splitlines()[0] if str(exc) else exc!r}")
+            if all(s["tool"] == "none" for s in reply["steps"]):
+                line = f"Did not catch: {text}"
+            else:
+                line = f"Heard: {text}. Did: {'; '.join(done)}"
+    except HandsError:
+        return _fail(f"Kai could not decide: {text}")
+    except ProviderError:
+        return _fail(_model_failed_line())
+    print(line)
+    question = peek_sendable_question()
+    if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
+        return _ask_with_buttons(question)
+    banner(line)
+    return 0
+
+
+def _ask_with_buttons(question: str) -> int:
+    """One Send button on the notification; closing it cancels. A click needs no model call.
+
+    No click before the timeout: the question stays, so a spoken yes still works."""
+    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S)
+    if choice:
+        result = hands_whatsapp.confirm_button(question, choice)
+        print(result)
+        banner(result, title="Kai · WhatsApp")
+    return 0
+
+
+def _offline() -> bool:
+    import socket
+
+    try:
+        socket.create_connection(("1.1.1.1", 443), timeout=2).close()
+        return False
+    except OSError:
+        return True
+
+
+def _model_failed_line() -> str:
+    return "No internet, try again." if _offline() else "Model failed, try again."
+
+
+def _fail(line: str) -> int:
+    print(line)
+    banner(line)
+    return 1

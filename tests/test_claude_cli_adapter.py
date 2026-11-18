@@ -124,3 +124,28 @@ def test_dash_leading_message_is_not_in_argv():
 def test_empty_result_raises(result):
     with pytest.raises(ProviderError, match="no text"):
         _run(_Runner(stdout=json.dumps({"is_error": False, "result": result})))
+
+
+def test_run_until_json_returns_before_slow_exit():
+    import sys
+    import time
+
+    from agentic_os.providers.claude_cli_adapter import _run_until_json
+
+    code = "import sys,time,json;sys.stdin.read();print(json.dumps({'result':'ok'}),flush=True);time.sleep(30)"
+    start = time.monotonic()
+    done = _run_until_json([sys.executable, "-c", code], input="hi", cwd=None, timeout=20, env=None)
+    assert time.monotonic() - start < 5
+    assert json.loads(done.stdout) == {"result": "ok"} and done.returncode == 0
+
+
+def test_run_until_json_times_out_and_kills():
+    import subprocess
+    import sys
+
+    import pytest
+
+    from agentic_os.providers.claude_cli_adapter import _run_until_json
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_until_json([sys.executable, "-c", "import time;time.sleep(30)"], input="", cwd=None, timeout=1, env=None)

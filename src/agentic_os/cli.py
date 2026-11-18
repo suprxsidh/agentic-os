@@ -474,7 +474,17 @@ def _routines_run(args) -> int:
                        "Opens OpenVPN Connect and Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
                        seconds, done)
 
+    p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
+    p_hands.add_argument("text", nargs="*")
+    p_hands.add_argument("--dry-run", action="store_true",
+                         help="call the model and print the steps; run nothing, no banner")
+
     from datetime import datetime
+    if args.cmd == "hands":
+        from . import hands
+
+        text = " ".join(args.text)
+        return hands.run_dry(text) if args.dry_run else hands.run(text)
 
     env = routines.build_env(
         brain_root(), state_dir(), show, dry_run=dry,

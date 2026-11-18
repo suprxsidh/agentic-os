@@ -1,0 +1,29 @@
+{"sidebar": {"containers": [
+ {"global": {}},
+ {"topAppsContainerIDs": [
+   {"default": true}, "ta-main",
+   {"custom": {"_0": {"directoryBasename": "Profile 1"}}}, "ta-extra",
+   {"custom": {"_0": {"directoryBasename": "Profile 2"}}}, "ta-iitm",
+   {"custom": {"_0": {"directoryBasename": "Profile 3"}}}, "ta-een"],
+  "items": [
+   {"id": "ta-main", "title": null, "childrenIds": ["t-gmail", "t-cal"], "data": {"itemContainer": {}}},
+   {"id": "ta-extra", "title": null, "childrenIds": [], "data": {"itemContainer": {}}},
+   {"id": "ta-iitm", "title": null, "childrenIds": [], "data": {"itemContainer": {}}},
+   {"id": "ta-een", "title": null, "childrenIds": ["t-gmail2"], "data": {"itemContainer": {}}},
+   {"id": "t-gmail", "title": "Gmail", "childrenIds": [], "data": {"tab": {"savedURL": "https://mail.google.com/mail/u/0/#inbox/FMfcgzGxyzOLDEMAIL", "savedTitle": "Inbox (5) - me@example.com - Gmail"}}},
+   {"id": "t-cal", "title": "Google Calendar", "childrenIds": [], "data": {"tab": {"savedURL": "https://calendar.google.com/calendar/u/0/r/week/2026/11/18", "savedTitle": "Google Calendar"}}},
+   {"id": "t-gmail2", "title": "Gmail", "childrenIds": [], "data": {"tab": {"savedURL": "https://mail.google.com/mail/u/1/?tab=rm&ogbl", "savedTitle": "Gmail"}}},
+   {"id": "pin-iitm", "title": null, "childrenIds": ["folder"], "data": {"itemContainer": {}}},
+   {"id": "folder", "title": "Course", "childrenIds": ["t-notes"], "data": {"list": {}}},
+   {"id": "t-notes", "title": "Notes", "childrenIds": [], "data": {"tab": {"savedURL": "https://notes.example.com/", "savedTitle": "Notes"}}},
+   {"id": "un-main", "title": null, "childrenIds": ["t-loose"], "data": {"itemContainer": {}}},
+   {"id": "t-loose", "title": "Loose", "childrenIds": [], "data": {"tab": {"savedURL": "https://loose.example.com/", "savedTitle": "Loose"}}},
+   "junk"],
+  "spaces": [
+   "junk",
+   {"title": "Suprasidh", "profile": {"default": true}, "newContainerIDs": [{"unpinned": {}}, "un-main", {"pinned": {}}]},
+   {"title": "Extra", "profile": {"custom": {"_0": {"directoryBasename": "Profile 1"}}}, "newContainerIDs": []},
+   {"title": "IITM", "profile": {"custom": {"_0": {"directoryBasename": "Profile 2"}}}, "newContainerIDs": [{"pinned": {}}, "pin-iitm"]},
+   {"title": "EEN", "profile": {"custom": {"_0": {"directoryBasename": "Profile 3"}}}, "newContainerIDs": []}
+  ]}
+]}}

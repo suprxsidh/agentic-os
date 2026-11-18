@@ -1,0 +1,115 @@
+"""Small JSON files for Kai hands: the one open question and learned aliases. Writes are atomic."""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+from .config import brain_root
+
+PENDING_TTL_S = 120
+
+
+class HandsError(Exception):
+    pass
+
+
+def _kai_file(env_name: str, default: str) -> Path:
+    return Path(os.environ.get(env_name) or brain_root() / "kai" / default).expanduser()
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _write_json(path: Path, data) -> None:
+    """Write to a temp file in the same folder, then rename over the target."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=1))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def set_pending(question: str, now: float | None = None, payload: dict | None = None) -> None:
+    data = {"question": question, "asked_at": now if now is not None else time.time()}
+    if payload is not None:
+        data["payload"] = payload
+    _write_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"), data)
+
+
+def _fresh(data, now: float | None):
+    """Return (question, asked_at) of a pending dict if under 120 s old, else None."""
+    if not isinstance(data, dict) or not isinstance(data.get("question"), str):
+        return None
+    now = now if now is not None else time.time()
+    try:
+        asked = float(data.get("asked_at", 0))
+    except (TypeError, ValueError):
+        return None
+    return (data["question"], asked) if 0 <= now - asked <= PENDING_TTL_S else None
+
+
+def take_pending_full(now: float | None = None) -> tuple[str, float] | None:
+    """Return (question, asked_at) if under 120 s old. One question at a time.
+
+    The file is cleared, except a saved payload stays so a later take_pending_payload finds it.
+    """
+    path = _kai_file("HANDS_PENDING_FILE", "hands_pending.json")
+    data = _read_json(path)
+    got = _fresh(data, now)
+    if got and isinstance(data.get("payload"), dict):
+        _write_json(path, {"asked_at": got[1], "payload": data["payload"]})
+    else:
+        path.unlink(missing_ok=True)
+    return got
+
+
+def take_pending_payload(now: float | None = None) -> dict | None:
+    """Return the saved payload if under 120 s old. Always clears the file."""
+    path = _kai_file("HANDS_PENDING_FILE", "hands_pending.json")
+    data = _read_json(path)
+    path.unlink(missing_ok=True)
+    if not isinstance(data, dict) or not isinstance(data.get("payload"), dict):
+        return None
+    now = now if now is not None else time.time()
+    try:
+        asked = float(data.get("asked_at", 0))
+    except (TypeError, ValueError):
+        return None
+    return data["payload"] if 0 <= now - asked <= PENDING_TTL_S else None
+
+
+def peek_sendable_question(now: float | None = None) -> str | None:
+    """The open question when it holds a ready WhatsApp message (number, text, name). Clears nothing."""
+    data = _read_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"))
+    got = _fresh(data, now)
+    payload = data.get("payload") if isinstance(data, dict) else None
+    ok = isinstance(payload, dict) and all(payload.get(k) for k in ("number", "text", "name"))
+    return got[0] if got and ok else None
+
+
+def take_pending(now: float | None = None) -> str | None:
+    got = take_pending_full(now)
+    return got[0] if got else None
+
+
+def load_aliases() -> dict:
+    data = _read_json(_kai_file("HANDS_ALIAS_FILE", "hands_aliases.json"))
+    return data if isinstance(data, dict) else {}
+
+
+def get_alias(name: str) -> str | None:
+    return load_aliases().get(name.strip().lower())
+
+
+def set_alias(name: str, value: str) -> None:
+    aliases = load_aliases()
+    aliases[name.strip().lower()] = value
+    _write_json(_kai_file("HANDS_ALIAS_FILE", "hands_aliases.json"), aliases)

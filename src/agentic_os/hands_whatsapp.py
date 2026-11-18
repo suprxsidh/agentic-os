@@ -1,0 +1,241 @@
+"""Kai WhatsApp send. whatsapp_send only prepares a message; confirm sends the saved one.
+
+The model never gives the number or the final text on send: code reads both from the pending
+payload. Contacts are read only when whatsapp_send runs. Must not import hands.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from .config import brain_root
+from .hands_store import (HandsError, get_alias, peek_sendable_question, set_alias, set_pending,
+                          take_pending_payload)
+
+WAIT_S = 5
+LOAD_PAUSE_S = 1.0
+MOBILE_LABELS = {"mobile", "iphone"}
+
+_CONTACTS_SCRIPT = '''
+tell application "Contacts"
+  set out to ""
+  repeat with p in people
+    set nk to ""
+    try
+      set nk to nickname of p
+    end try
+    set ph to ""
+    repeat with n in phones of p
+      set ph to ph & (label of n) & "=" & (value of n) & ";"
+    end repeat
+    set out to out & (name of p) & tab & nk & tab & ph & linefeed
+  end repeat
+  return out
+end tell
+'''
+
+
+def _default_run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL)
+
+
+def _read_contacts() -> list[dict]:
+    """Read-only: names, nickname and phones from Contacts. Used outside tests only."""
+    try:
+        r = subprocess.run(["osascript", "-e", _CONTACTS_SCRIPT], capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HandsError(f"could not read Contacts: {exc}") from None
+    if r.returncode != 0:
+        raise HandsError(f"could not read Contacts: {(r.stderr or '').strip()[:80]}")
+    rows = []
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3 or not parts[0].strip():
+            continue
+        phones = []
+        for item in parts[2].split(";"):
+            label, _, value = item.partition("=")
+            label = re.sub(r"[^a-z]", "", label.lower())  # "_$!<Mobile>!$_" becomes "mobile"
+            if value.strip():
+                phones.append({"label": label, "value": value.strip()})
+        rows.append({"name": parts[0].strip(), "nickname": parts[1].strip(), "phones": phones})
+    return rows
+
+
+WA_CONTACTS_DB = Path.home() / "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ContactsV2.sqlite"
+
+
+def _read_whatsapp_contacts() -> list[dict]:
+    """Read-only copy of WhatsApp's own address book: your phone's saved names, WhatsApp users only."""
+    import sqlite3
+    from collections import OrderedDict
+
+    uri = f"file:{WA_CONTACTS_DB}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=2)
+        try:
+            rows = con.execute(
+                "select ZFULLNAME, ZGIVENNAME, ZPHONENUMBER from ZWAADDRESSBOOKCONTACT "
+                "where ZPHONENUMBER is not null and ZPHONENUMBER != '' and ZFULLNAME is not null").fetchall()
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return []
+    people: "OrderedDict[str, dict]" = OrderedDict()
+    for full, _given, number in rows:
+        who = people.setdefault(full.strip(), {"name": full.strip(), "nickname": "", "phones": []})
+        who["phones"].append({"label": "mobile", "value": str(number).strip()})
+    return list(people.values())
+
+
+def _read_all_contacts() -> list[dict]:
+    """WhatsApp's list first (fast, and only people who can receive the message). Mac Contacts if it is empty."""
+    return _read_whatsapp_contacts() or _read_contacts()
+
+
+RUNNER = _default_run  # tests replace these four
+CONTACTS_READER = _read_all_contacts
+SLEEP = time.sleep
+CLOCK = time.monotonic
+
+
+def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
+    try:
+        return RUNNER(argv, timeout)
+    except subprocess.TimeoutExpired:
+        raise HandsError(f"{argv[0]} timed out") from None
+    except OSError as exc:
+        raise HandsError(f"could not run {argv[0]}: {exc.strerror or exc}") from None
+
+
+# ---- resolving a name ----
+def _ask(question: str, text: str, alias: str) -> HandsError:
+    set_pending(question, payload={"text": text, "alias": alias})
+    return HandsError(question)
+
+
+def _or_list(names: list[str]) -> str:
+    return (", ".join(names[:-1]) + " or " + names[-1]) if len(names) > 2 else " or ".join(names)
+
+
+def _by_name(contacts: list[dict], name: str) -> dict | None:
+    return next((c for c in contacts if c["name"].strip().lower() == name.strip().lower()), None)
+
+
+def _candidates(contacts: list[dict], spoken: str) -> list[dict] | None:
+    """Matches for a spoken name in spec order. None means no match at all."""
+    key = spoken.strip().lower()
+    alias = get_alias(key)
+    if alias:
+        names = alias if isinstance(alias, list) else [alias]
+        found = [c for c in (_by_name(contacts, n) for n in names) if c]
+        if found:
+            return found
+    for test in (lambda c: c["name"].strip().lower() == key,
+                 lambda c: (c.get("nickname") or "").strip().lower() == key,
+                 lambda c: c["name"].strip().lower().split()[:1] == [key]):
+        found = [c for c in contacts if test(c)]
+        if found:
+            return found
+    return None
+
+
+def _number(contact: dict, text: str, alias: str) -> str:
+    phones = contact.get("phones") or []
+    name = contact["name"]
+    if not phones:
+        raise _ask(f"No number for {name}. Say the number once.", text, alias)
+    mobiles = [p for p in phones if p["label"].lower() in MOBILE_LABELS]
+    if len(mobiles) > 1:
+        both = " or ".join(p["value"] for p in mobiles)
+        raise _ask(f"{name} has two mobiles: {both}. Which one?", text, alias)
+    return (mobiles or phones)[0]["value"]
+
+
+def whatsapp_send(args: dict) -> str:
+    """Prepare a message. Saves {number, text, name}. Never sends."""
+    spoken, text = args["contact"].strip(), args["text"]
+    saved = take_pending_payload()
+    follow_up = bool(saved and saved.get("alias") and "number" not in saved and "text" in saved)
+    if follow_up:
+        text = saved["text"]  # the saved text wins over what the model repeats
+        original = saved["alias"]
+    contacts = CONTACTS_READER()
+    found = _candidates(contacts, spoken)
+    if not found:
+        raise _ask(f"Who is {spoken}?", text, spoken if not follow_up else original)
+    if len(found) > 1:
+        raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original)
+    contact = found[0]
+    alias = original if follow_up else spoken
+    number = _number(contact, text, alias)
+    if follow_up and _candidates(contacts, original) is None:  # it was "Who is X?": learn X
+        set_alias(original, contact["name"])
+    question = f"Send to {contact['name']}: {text}?"
+    set_pending(question, payload={"number": number, "text": text, "name": contact["name"]})
+    return question
+
+
+# ---- sending ----
+def _log(name: str, text: str) -> None:
+    """One row per send attempt: name and length only. Never raises."""
+    path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(json.dumps({"ts": round(time.time(), 1), "name": name, "text_len": len(text)}) + "\n")
+    except OSError:
+        pass
+
+
+def _whatsapp_in_front() -> bool:
+    script = ('tell application "System Events" to get name of first application process '
+              'whose frontmost is true')
+    r = _run(["osascript", "-e", script])
+    return r.returncode == 0 and r.stdout.strip() == "WhatsApp"
+
+
+def _wait_for_whatsapp() -> None:
+    start = CLOCK()
+    while not _whatsapp_in_front():
+        if CLOCK() - start >= WAIT_S:
+            raise HandsError("WhatsApp did not come to the front in 5 seconds. Is it open and signed in?")
+        SLEEP(0.25)
+
+
+def _send(payload: dict) -> str:
+    name, text = payload["name"], payload["text"]
+    digits = re.sub(r"\D", "", payload["number"])
+    _log(name, text)
+    r = _run(["open", f"whatsapp://send?phone={digits}&text={quote(text, safe='')}"])
+    if r.returncode != 0:
+        raise HandsError("could not open WhatsApp link")
+    _wait_for_whatsapp()
+    SLEEP(LOAD_PAUSE_S)
+    press = _run(["osascript", "-e", 'tell application "System Events" to key code 36'])
+    if press.returncode != 0:
+        return f"Typed to {name}. Typed, press Return yourself"
+    return f"Sent to {name}"
+
+
+def confirm(args: dict) -> str:
+    """Send the saved message on "yes". Anything else drops it. Nothing else is read from args."""
+    payload = take_pending_payload()
+    said_yes = str(args.get("answer", "")).strip().lower() == "yes"
+    if not said_yes or not payload or not all(k in payload for k in ("number", "text", "name")):
+        return "Okay, nothing sent."
+    return _send(payload)
+
+
+def confirm_button(question: str, choice: str) -> str:
+    """A notification button was clicked. Acts only if the saved message is still the one shown."""
+    if peek_sendable_question() != question:
+        return "Already answered, nothing sent."
+    return confirm({"answer": "yes" if choice == "Send" else "no"})

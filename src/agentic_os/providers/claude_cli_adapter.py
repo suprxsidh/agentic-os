@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import selectors
 import subprocess
+import time
 import tempfile
 from pathlib import Path
 
@@ -12,6 +14,13 @@ from .config import ProviderConfig
 # Same idea as builds._job_env (copied, not imported: builds pulls in dispatch/managers).
 _ENV_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM")
 _TIMEOUT_S = 60
+
+
+def _timeout_s() -> float:
+    try:
+        return float(os.environ.get("CLAUDE_CLI_TIMEOUT_S", _TIMEOUT_S))
+    except ValueError:
+        return _TIMEOUT_S
 _MAX_BUDGET_USD = "0.10"
 
 
@@ -23,12 +32,58 @@ def _env() -> dict[str, str]:
     return env
 
 
+def _run_until_json(argv, input, cwd, timeout, env, capture_output=True, text=True):
+    """Like subprocess.run, but returns as soon as stdout holds one complete JSON value.
+
+    `claude -p` prints its answer, then takes about 1 s more to exit. We stop it once the answer is whole."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        proc.stdin.write(input)
+        proc.stdin.close()
+    except (OSError, ValueError):
+        pass
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    out, deadline = "", time.monotonic() + timeout
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if not sel.select(min(left, 0.2)):
+                if proc.poll() is not None:
+                    break
+                continue
+            chunk = os.read(proc.stdout.fileno(), 65536).decode("utf-8", "replace")
+            if not chunk:
+                break
+            out += chunk
+            try:
+                json.loads(out)
+            except ValueError:
+                continue
+            proc.kill()  # the answer is whole: do not wait for the slow exit
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+        return subprocess.CompletedProcess(argv, proc.returncode, out, proc.stderr.read() or "")
+    except BaseException:
+        proc.kill()
+        raise
+    finally:
+        sel.close()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 class ClaudeCliAdapter:
     """Runs `claude -p` with the owner's login. No API key, no tools, no session saved."""
 
-    def __init__(self, config: ProviderConfig, runner=subprocess.run):
+    def __init__(self, config: ProviderConfig, runner=None):
         self._config = config
-        self._runner = runner
+        self._runner = runner or _run_until_json
 
     def complete(self, tier: str, system: str, messages: list[ChatMessage]) -> str:
         model = self._config.model_smart if tier == "smart" else self._config.model_cheap
@@ -49,14 +104,15 @@ class ClaudeCliAdapter:
             "--max-budget-usd", _MAX_BUDGET_USD,
             "--tools", "",
         ]
+        timeout_s = _timeout_s()
         with tempfile.TemporaryDirectory(prefix="kai-claude-") as cwd:
             try:
                 proc = self._runner(
-                    argv, input=text, cwd=cwd, timeout=_TIMEOUT_S,
+                    argv, input=text, cwd=cwd, timeout=timeout_s,
                     env=_env(), capture_output=True, text=True,
                 )
             except subprocess.TimeoutExpired as exc:
-                raise ProviderTimeoutError(f"claude timed out after {_TIMEOUT_S}s") from exc
+                raise ProviderTimeoutError(f"claude timed out after {timeout_s:g}s") from exc
             except FileNotFoundError as exc:
                 raise ProviderError("claude binary not found") from exc
             except OSError as exc:

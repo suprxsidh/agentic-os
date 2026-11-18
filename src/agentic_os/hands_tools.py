@@ -1,0 +1,493 @@
+"""Real tools for Kai voice hands. Every outside command goes through RUNNER (tests replace it).
+
+Free-text args are resolved against allowlists (installed apps, Arc Spaces and items, project
+folders) before any handler acts. No model string ever reaches a shell.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote_plus, urlparse
+
+from . import mac_apps, meeting
+from .applescript import applescript_string
+from .config import brain_root
+from .hands_store import HandsError, get_alias, set_alias, set_pending
+
+try:  # wezterm_launch moved from meeting to room_actions
+    from . import room_actions as _launcher
+    if not hasattr(_launcher, "wezterm_launch"):
+        raise ImportError
+except ImportError:
+    _launcher = meeting
+
+
+log = logging.getLogger(__name__)
+MAX_TEXT = 200
+MAX_PROMPT = 1000
+SONORA_WAIT_S = 15
+PROTECTED_APPS = {"finder", "system settings", "system preferences", "loginwindow", "dock",
+                  "systemuiserver"}
+
+
+def _default_run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL)
+
+
+RUNNER = _default_run  # tests replace these three
+SLEEP = time.sleep
+CLOCK = time.monotonic
+
+
+def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
+    try:
+        return RUNNER(argv, timeout)
+    except subprocess.TimeoutExpired:
+        raise HandsError(f"{argv[0]} timed out") from None
+    except OSError as exc:
+        raise HandsError(f"could not run {argv[0]}: {exc.strerror or exc}") from None
+
+
+def _first_line(r) -> str:
+    text = (r.stderr or r.stdout or "").strip()
+    return text.splitlines()[0] if text else f"exit code {r.returncode}"
+
+
+def _osa(script: str) -> None:
+    r = _run(["osascript", "-e", script])
+    if r.returncode != 0:
+        raise HandsError(f"AppleScript error: {_first_line(r)}")
+
+
+# ---- free-text checks ----
+def check_text(tool: str, key: str, value: str) -> None:
+    limit = MAX_PROMPT if key == "prompt" else MAX_TEXT
+    if len(value) > limit:
+        raise HandsError(f"{tool}: arg {key!r} longer than {limit} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise HandsError(f"{tool}: arg {key!r} has control characters")
+
+
+def _need(tool: str, key: str, value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise HandsError(f"{tool}: arg {key!r} is empty")
+    return value
+
+
+# ---- apps ----
+def _apps() -> list[str]:
+    return sorted(set(mac_apps._index_applications()))
+
+
+def open_app(args: dict) -> str:
+    name = _need("open_app", "name", args["name"])
+    app = _exact_app(name)
+    r = _run(["open", "-a", app], timeout=15)  # returns once the app is asked to start; no AppleScript wait
+    if r.returncode != 0:
+        raise HandsError(f"open {app} failed: {_first_line(r)}")
+    return f"opened {app}."
+
+
+def _exact_app(name: str) -> str:
+    lowered = {a.lower(): a for a in _apps()}
+    hit = lowered.get(name.strip().lower())
+    if hit is None:
+        raise HandsError(f"app not on the installed list: {name}")
+    return hit
+
+
+def close_app(args: dict) -> str:
+    raw = _need("close_app", "name", args["name"])
+    if raw.lower() in PROTECTED_APPS:
+        raise HandsError(f"refuse to close {raw}: protected")
+    app = _exact_app(raw)
+    if app.lower() in PROTECTED_APPS:
+        raise HandsError(f"refuse to close {app}: protected")
+    _osa(f"tell application {applescript_string(app)} to quit")
+    return f"asked {app} to quit"
+
+
+# ---- Arc ----
+def sidebar_path() -> Path:
+    return Path(os.environ.get("HANDS_ARC_SIDEBAR")
+                or "~/Library/Application Support/Arc/StorableSidebar.json").expanduser()
+
+
+def arc_entries() -> list[dict]:
+    """Read Arc's sidebar fresh. Returns [{space, title, url, kind}] for Top Apps and pinned tabs."""
+    try:
+        data = json.loads(sidebar_path().read_text())
+        box = next(c for c in data["sidebar"]["containers"]
+                   if isinstance(c, dict) and "spaces" in c and "items" in c)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        raise HandsError("cannot read the Arc sidebar file") from None
+    items = {i["id"]: i for i in box["items"] if isinstance(i, dict) and "id" in i}
+
+    def tabs(cid, depth=0):
+        item = items.get(cid)
+        if not isinstance(item, dict) or depth > 6:
+            return
+        tab = (item.get("data") or {}).get("tab")
+        if isinstance(tab, dict):
+            url = tab.get("savedURL") or ""
+            if urlparse(url).scheme in ("http", "https"):
+                yield (tab.get("savedTitle") or item.get("title") or "", url)
+            return
+        for child in item.get("childrenIds") or []:
+            yield from tabs(child, depth + 1)
+
+    def key(profile):
+        return json.dumps(profile, sort_keys=True)
+
+    top: dict[str, list] = {}
+    marker = None
+    for x in box.get("topAppsContainerIDs") or []:
+        if isinstance(x, dict):
+            marker = key(x)
+        elif marker is not None:
+            top.setdefault(marker, []).extend(tabs(x))
+    out = []
+    for sp in box["spaces"]:
+        if not isinstance(sp, dict) or not sp.get("title"):
+            continue
+        for title, url in top.get(key(sp.get("profile")), []):
+            out.append({"space": sp["title"], "title": title, "url": home_url(url), "kind": "top"})
+        section = None
+        for x in sp.get("newContainerIDs") or []:
+            if isinstance(x, dict):
+                section = "pinned" if "pinned" in x else "unpinned" if "unpinned" in x else None
+            elif section == "pinned":
+                for title, url in tabs(x):
+                    out.append({"space": sp["title"], "title": title, "url": url, "kind": "pinned"})
+    return out
+
+
+def arc_context() -> tuple[list[str], list[str]]:
+    try:
+        entries = arc_entries()
+    except HandsError:
+        return [], []
+    spaces = list(dict.fromkeys(e["space"] for e in entries))
+    return spaces, sorted({e["title"] for e in entries if e["kind"] == "top" and e["title"]})
+
+
+# model item name -> site host. A small table of known sites, not routing of user text.
+SITES = {"mail": "mail.google.com", "email": "mail.google.com", "gmail": "mail.google.com",
+         "calendar": "calendar.google.com", "gemini": "gemini.google.com",
+         "netflix": "netflix.com"}
+_HOME_PATHS = {"mail.google.com": (re.compile(r"^/mail/u/(\d+)/"), "/mail/u/{}/"),
+               "calendar.google.com": (re.compile(r"^/calendar/u/(\d+)/r"), "/calendar/u/{}/r")}
+
+
+def home_url(url: str) -> str:
+    """Arc saves a Top App's last visited page. Open its home page instead."""
+    p = urlparse(url)
+    host = p.hostname or ""
+    base = f"{p.scheme}://{host}"
+    if host in _HOME_PATHS:
+        rx, fmt = _HOME_PATHS[host]
+        m = rx.match(p.path)
+        return base + fmt.format(m.group(1) if m else "0")
+    return base + "/"
+
+
+def _host_is(url: str, site: str) -> bool:
+    host = urlparse(url).hostname or ""
+    return host == site or host.endswith("." + site)
+
+
+def _match_items(entries: list[dict], q: str) -> list[dict]:
+    q = q.lower()
+    site = SITES.get(q)
+    if site:
+        return [e for e in entries if _host_is(e["url"], site) or e["title"].lower() == q]
+    exact = [e for e in entries if e["title"].lower() == q]
+    if exact:
+        return exact
+    return [e for e in entries if q in e["title"].lower() or q in (urlparse(e["url"]).hostname or "")]
+
+
+def _ask(question: str, kind: str) -> HandsError:
+    set_pending(question)
+    return HandsError(f"{kind}: {question}")
+
+
+def arc_open(args: dict) -> str:
+    item = _need("arc_open", "item", args["item"])
+    space = args["space"].strip()
+    entries = arc_entries()
+    if space and space.lower() not in ("any", "all"):
+        titles = list(dict.fromkeys(e["space"] for e in entries))
+        hit = [t for t in titles if t.lower() == space.lower()] or \
+              [t for t in titles if space.lower() in t.lower()]
+        if not hit:
+            raise HandsError(f"not found: Arc Space {space!r} is not on the list")
+        if len(hit) > 1:
+            raise _ask(f"Which Space: {' or '.join(hit)}?", "ambiguous")
+        entries = [e for e in entries if e["space"] == hit[0]]
+    found = list({(e["space"], e["url"]): e for e in _match_items(entries, item)}.values())
+    if len(found) > 1 and item.lower() in ("mail", "email", "e-mail", "gmail"):
+        personal = os.environ.get("HANDS_PERSONAL_SPACE", "Suprasidh").lower()
+        mine = [e for e in found if e["space"].lower() == personal]
+        if len(mine) == 1:
+            found = mine
+    if not found:
+        raise HandsError(f"not found: no Arc item matches {item!r}")
+    if len(found) > 1:
+        raise _ask(f"Which {item}: {' or '.join(dict.fromkeys(e['space'] for e in found))}?",
+                   "ambiguous")
+    e = found[0]
+    _osa("\n".join([
+        'tell application "Arc"', "activate",
+        "if (count of windows) = 0 then make new window",
+        "tell front window",
+        f"tell space {applescript_string(e['space'])} to focus",
+        f"make new tab with properties {{URL:{applescript_string(e['url'])}}}",
+        "end tell", "end tell"]))
+    return f"opened {e['title'] or e['url']} in {e['space']}"
+
+
+def _incognito_space() -> str | None:
+    """The Arc Space whose profile incognito windows should use (env HANDS_INCOGNITO_SPACE,
+    default IITM). Exact, case-insensitive match against the sidebar. None = no focus step."""
+    want = os.environ.get("HANDS_INCOGNITO_SPACE", "IITM").strip()
+    if not want:
+        return None
+    try:
+        titles = list(dict.fromkeys(e["space"] for e in arc_entries()))
+    except HandsError as exc:
+        log.warning("incognito Space %r not checked: %s; searching without it", want, exc)
+        return None
+    hit = [t for t in titles if t.lower() == want.lower()]
+    if len(hit) != 1:
+        log.warning("incognito Space %r is not an Arc Space; searching without it", want)
+        return None
+    return hit[0]
+
+
+def web_search(args: dict) -> str:
+    """Incognito by default, opened from the IITM Space (its profile has the ad blocker).
+    Arc ignores `mode`; `incognito:true` works. Never read the new window."""
+    query = _need("web_search", "query", args["query"])
+    normal = bool(args.get("normal"))
+    url = "https://www.google.com/search?q=" + quote_plus(query)
+    lines = ['tell application "Arc"', "activate"]
+    space = None if normal else _incognito_space()
+    if space:
+        lines += ["if (count of windows) = 0 then make new window",
+                  f"tell front window to tell space {applescript_string(space)} to focus"]
+    lines += ["make new window" if normal else "make new window with properties {incognito:true}",
+              f"tell front window to make new tab with properties {{URL:{applescript_string(url)}}}",
+              "end tell"]
+    _osa("\n".join(lines))
+    return f"searched ({'normal' if normal else 'incognito'} window): {query}"
+
+
+# ---- Sonora ----
+def _sonora(*a: str) -> list[str]:
+    return [os.environ.get("HANDS_SONORA_BIN") or "/Applications/Sonora.app/Contents/MacOS/sonora", *a]
+
+
+def sonora_running(timeout: float = 10) -> bool:
+    """True only if `sonora --json current` exits 0. A timeout or a run error means not running."""
+    try:
+        return _run(_sonora("--json", "current"), timeout).returncode == 0
+    except HandsError:
+        return False
+
+
+def ensure_sonora() -> None:
+    if sonora_running():
+        return
+    _run(["open", "-g", "-a", "Sonora"])
+    start = CLOCK()
+    while CLOCK() - start < SONORA_WAIT_S:
+        SLEEP(1)
+        left = SONORA_WAIT_S - (CLOCK() - start)
+        if left > 0 and sonora_running(min(10, left)):  # a poll never runs past the 15 s budget
+            return
+    raise HandsError(f"Sonora did not start within {SONORA_WAIT_S} s")
+
+
+SONORA_READY_S = 20  # total retry budget for "Sonora is open but not signed in yet"
+_NOT_READY = ("no provider is signed in", "did not answer")
+
+
+def _sonora_do(*a: str) -> str:
+    """Run a sonora command. Right after launch Sonora answers before Spotify loads: retry
+    those messages once per second, up to 20 s from the first attempt. Other errors fail at once."""
+    start = CLOCK()
+    while True:
+        left = SONORA_READY_S - (CLOCK() - start)
+        r = _run(_sonora(*a), max(1, min(20, left)))
+        if r.returncode == 0:
+            return (r.stdout or "").strip()
+        text = f"{r.stderr or ''} {r.stdout or ''}".lower()
+        if not any(m in text for m in _NOT_READY):
+            raise HandsError(f"sonora {a[0]} failed: {_first_line(r)}")
+        if CLOCK() - start + 1 >= SONORA_READY_S:
+            raise HandsError("Sonora is open but not signed in yet. Try again in a few seconds.")
+        SLEEP(1)
+
+
+def _hits(raw: str) -> list[dict]:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HandsError("sonora search gave bad JSON") from None
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    return [h for h in data if isinstance(h, dict)] if isinstance(data, list) else []
+
+
+def _safe_link(link) -> str:
+    if not isinstance(link, str) or not link or link.startswith("-"):
+        raise HandsError("bad link from Sonora")
+    return link
+
+
+def play(args: dict) -> str:
+    query = _need("play", "query", args["query"])
+    typ = args.get("type", "song")
+    if query.startswith("-"):
+        raise HandsError("play: query cannot start with '-'")
+    ensure_sonora()
+    if typ != "playlist":
+        _sonora_do("play", "--search", query, "--type", typ)
+        return f"playing {typ} {query}"
+    link = get_alias(query)
+    if link:
+        _sonora_do("play", _safe_link(link))
+        return f"playing playlist {query} (alias)"
+    hits = _hits(_sonora_do("--json", "search", "-t", "playlist", "-n", "5", query))
+    if not hits:
+        raise HandsError(f"not found: no playlist matches {query!r}")
+    me = os.environ.get("KAI_SPOTIFY_USER", "Suprxsidh").lower()
+    want = _norm_title(query)
+    exact = [h for h in hits if _norm_title(str(h.get("title", ""))) == want]
+    pick = (next((h for h in exact if str(h.get("by", "")).lower() == me), None)
+            or next((h for h in exact if str(h.get("by", "")).lower() == "spotify"), None)
+            or (exact[0] if len(exact) == 1 else None))
+    if pick is None:
+        top = hits[0]
+        q = f"Save {query} as {top.get('title', '')} by {top.get('by', '')}?"
+        set_pending(q)
+        return f"asked: {q}"
+    link = _safe_link(pick.get("link"))
+    set_alias(query, link)
+    _sonora_do("play", link)
+    return f"playing {pick.get('title', '')} by {pick.get('by', '')} (saved as alias {query.lower()!r})"
+
+
+def _norm_title(t: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", "", t.lower()).split())
+
+
+def transport(args: dict) -> str:
+    action, value = args["action"], args.get("value")
+    if action == "pause":
+        if not sonora_running():
+            return "Sonora is not running; nothing to pause"
+        _sonora_do("pause")
+        return "paused"
+    ensure_sonora()
+    if action == "resume":
+        _sonora_do("play")
+        return "resumed"
+    if action == "volume" and value is not None:
+        if not 0 <= value <= 100:
+            raise HandsError("transport: volume must be 0 to 100")
+        _sonora_do("volume", str(value))
+        return f"volume {value}"
+    _sonora_do(action)
+    return action
+
+
+# ---- projects ----
+def _roots() -> list[Path]:
+    raw = os.environ.get("HANDS_PROJECT_ROOTS")
+    parts = raw.split(os.pathsep) if raw is not None else ["~/opencode-projects", "~/coding-projects"]
+    return [Path(p).expanduser() for p in parts if p]
+
+
+def project_folders() -> dict[str, str]:
+    """project name -> existing folder. Brain notes with a Path line, plus folders in the roots."""
+    from .managers import project_paths
+
+    out: dict[str, str] = {}
+    for root in _roots():
+        try:
+            for d in sorted(root.iterdir()):
+                if d.is_dir() and not d.name.startswith("."):
+                    out[d.name] = str(d)
+        except OSError:
+            continue
+    try:
+        for name, folder in project_paths(Path(brain_root())).items():
+            if os.path.isdir(folder):
+                out[name] = folder
+    except OSError:
+        pass
+    return out
+
+
+def _norm(s: str) -> str:
+    return s.strip().lower().replace("_", "-").replace(" ", "-")
+
+
+def _project(tool: str, name: str) -> tuple[str, str]:
+    folders = project_folders()
+    hit = [k for k in folders if _norm(k) == _norm(name)]
+    if len(hit) != 1:
+        raise HandsError(f"project not on the list: {name}")
+    return hit[0], folders[hit[0]]
+
+
+def _wezterm_spawn(folder: str, prompt: str) -> bool:
+    """New window in a running WezTerm (about 0.02 s). False when WezTerm is not running."""
+    from . import builds
+
+    argv = ["wezterm", "cli", "spawn", "--new-window", "--cwd", folder, "--", builds._claude_binary()]
+    if prompt:
+        argv.append(prompt)
+    try:
+        if _run(argv, timeout=5).returncode != 0:
+            return False
+    except HandsError:
+        return False
+    _run(["open", "-a", "WezTerm"], timeout=5)  # bring it to the front
+    return True
+
+
+def claude_in_wezterm(args: dict) -> str:
+    name, prompt = args["project"].strip(), args.get("prompt", "").strip()
+    if prompt.startswith("-"):
+        raise HandsError("claude_in_wezterm: prompt cannot start with '-'")
+    if name:
+        name, folder = _project("claude_in_wezterm", name)
+    else:
+        name, folder = "home", str(Path.home())
+    if not _wezterm_spawn(folder, prompt):  # WezTerm not running: start it the slow way
+        ok, err = _launcher.wezterm_launch(folder, prompt)
+        if not ok:
+            raise HandsError(err or "wezterm failed")
+    return f"claude in {name}" + (f" with: {prompt}" if prompt else "")
+
+
+def antigravity_open(args: dict) -> str:
+    name, folder = _project("antigravity_open", _need("antigravity_open", "project", args["project"]))
+    r = _run(["open", "-a", "Antigravity", folder])
+    if r.returncode != 0:
+        raise HandsError(f"open Antigravity failed: {_first_line(r)}")
+    return f"opened {name} in Antigravity"
+
+
+def none(args: dict) -> str:
+    return "nothing to do"
