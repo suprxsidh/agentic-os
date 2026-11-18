@@ -109,7 +109,7 @@ def parse_reply(raw: str) -> dict:
 
 # ---- banner ----
 def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5,
-           sound: bool = False) -> str | None:
+           sound: bool = False, on_start=None) -> str | None:
     """Post a notification. With actions, wait and return the clicked title, "@CLOSED" if dismissed, else None."""
     stub = os.environ.get("KAI_STUB_BIN", "")  # tests: a stub terminal-notifier
     exe = shutil.which("terminal-notifier", path=stub) if stub else shutil.which("terminal-notifier")
@@ -125,14 +125,34 @@ def banner(text: str, title: str = "Kai", actions: list[str] | None = None, time
         except (OSError, subprocess.SubprocessError):
             pass
         argv += ["-action", ",".join(actions), "-timeout", str(timeout), "-group", "kai-confirm"]
+    if actions:
+        return _wait_for_click(argv, timeout, actions, on_start)
     try:
-        done = subprocess.run(argv, timeout=timeout + 5 if actions else 5, check=False,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if actions else subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, text=True)
+        subprocess.run(argv, timeout=5, check=False, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
     except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _wait_for_click(argv: list[str], timeout: int, actions: list[str], on_start) -> str | None:
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+    except OSError:
         return None
-    clicked = (done.stdout or "").strip() if actions else ""
-    return clicked if clicked in (actions or []) or clicked == "@CLOSED" else None
+    if on_start:
+        on_start(proc.pid)
+    try:
+        out, _ = proc.communicate(timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    clicked = (out or "").strip()
+    return clicked if clicked in actions or clicked == "@CLOSED" else None
 
 
 # ---- model ----
@@ -418,9 +438,12 @@ def _become_the_only_waiter() -> None:
 
     path = _waiter_file()
     try:
-        old = int(path.read_text().strip())
-        if old != os.getpid():
-            os.kill(old, signal.SIGTERM)
+        for pid in [int(x) for x in path.read_text().split()]:  # the older waiter and its notifier
+            if pid != os.getpid():
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
     except (OSError, ValueError):
         pass
     try:
@@ -430,12 +453,21 @@ def _become_the_only_waiter() -> None:
         pass
 
 
+def _note_notifier_pid(pid: int) -> None:
+    try:
+        with _waiter_file().open("a") as f:
+            f.write(f"\n{pid}")
+    except OSError:
+        pass
+
+
 def _ask_with_buttons(question: str) -> int:
     """One Send button on the notification; closing it cancels. A click needs no model call.
 
     No click before the timeout: the question stays, so a spoken yes still works."""
     _become_the_only_waiter()
-    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S, sound=True)
+    choice = banner(question, title="Kai · WhatsApp", actions=["Send"], timeout=PENDING_TTL_S, sound=True,
+                    on_start=_note_notifier_pid)
     hands_trace.note(button=choice or "timeout")
     if choice:
         result = hands_whatsapp.confirm_button(question, choice)

@@ -167,7 +167,39 @@ def closest_names(contacts: list[dict], spoken: str, limit: int = 3) -> list[str
                    difflib.SequenceMatcher(None, key, first).ratio())
         if best >= 0.6:
             scored.append((best, c["name"]))
-    return [n for _, n in sorted(scored, reverse=True)[:limit]]
+    by_name = {c['name']: c for c in contacts}
+    ranked = sorted(scored, key=lambda t: (-_sent(by_name[t[1]]), -t[0]))
+    return [n for _, n in ranked[:limit]]
+
+
+def _read_frequency() -> dict[str, int]:
+    """Messages you sent each one-to-one chat in the last 60 days, keyed by squashed name. {} if unreadable."""
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{WA_CHAT_DB}?mode=ro", uri=True, timeout=2)
+        try:
+            rows = con.execute(
+                "select s.ZPARTNERNAME, sum(m.ZISFROMME) from ZWAMESSAGE m join ZWACHATSESSION s "
+                "on m.ZCHATSESSION = s.Z_PK where s.ZCONTACTJID like '%@s.whatsapp.net' "
+                "and m.ZMESSAGEDATE > ? group by s.Z_PK",
+                (time.time() - _CORE_DATA_EPOCH - 60 * 86400,)).fetchall()
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return {}
+    return {_squash(n or ""): int(c or 0) for n, c in rows if n}
+
+
+FREQ_READER = _read_frequency  # tests replace this
+
+
+def _sent(contact: dict) -> int:
+    return FREQ_READER().get(_squash(contact["name"]), 0)
+
+
+def _by_frequency(found: list[dict]) -> list[dict]:
+    return sorted(found, key=lambda c: -_sent(c))
 
 
 def _candidates(contacts: list[dict], spoken: str) -> list[dict] | None:
@@ -179,19 +211,29 @@ def _candidates(contacts: list[dict], spoken: str) -> list[dict] | None:
         found = [c for c in (_by_name(contacts, n) for n in names) if c]
         if found:
             return found
-    for test in (lambda c: c["name"].strip().lower() == key,
-                 lambda c: (c.get("nickname") or "").strip().lower() == key,
-                 lambda c: c["name"].strip().lower().split()[:1] == [key]):
+    for strong, test in ((True, lambda c: c["name"].strip().lower() == key),
+                         (True, lambda c: (c.get("nickname") or "").strip().lower() == key),
+                         (False, lambda c: c["name"].strip().lower().split()[:1] == [key])):
         found = [c for c in contacts if test(c)]
         if found:
-            return found
+            return found if strong else _with_loose(found, contacts, key)
     squashed = _squash(key)  # stretched or spelled differently: Mukku is Mukkuuuuu
     if len(squashed) >= 3:
         found = [c for c in contacts if _squash(c["name"]) == squashed or _squash(c.get("nickname") or "") == squashed
                  or (c["name"].split() and _squash(c["name"].split()[0]) == squashed)]
         if found:
-            return found
-    return None
+            return _with_loose(found, contacts, key)
+    loose = _with_loose([], contacts, key)
+    return loose or None
+
+
+def _with_loose(found: list[dict], contacts: list[dict], key: str) -> list[dict]:
+    """Add contacts whose name merely contains what was said: "rishi" also finds Hrishikesh."""
+    squashed = _squash(key)
+    if len(squashed) < 4:
+        return found
+    more = [c for c in contacts if c not in found and squashed in _squash(c["name"])]
+    return found + more
 
 
 def _number(contact: dict, text: str, alias: str) -> str:
@@ -220,6 +262,35 @@ def remember_name(args: dict) -> str:
     return f"Saved: {alias} is {found[0]['name']}"
 
 
+_BORING_FRONT = {"", "WhatsApp", "NotificationCenter", "Notification Center", "UserNotificationCenter",
+                 "terminal-notifier"}
+
+
+def _front_file() -> Path:
+    return brain_root() / "kai" / "hands_prev_app.txt"
+
+
+def _remember_front_app() -> None:
+    """The app he is using when he speaks. The click on the notification changes the front app later."""
+    try:
+        r = _default_run(["osascript", "-e", 'tell application "System Events" to get name of first application '
+                          'process whose frontmost is true'], 5)
+        name = r.stdout.strip() if r.returncode == 0 else ""
+        if name and name not in _BORING_FRONT:
+            _front_file().parent.mkdir(parents=True, exist_ok=True)
+            _front_file().write_text(f"{time.time()}\n{name}\n")
+    except Exception:
+        pass
+
+
+def _saved_front_app() -> str:
+    try:
+        stamp, name = _front_file().read_text().splitlines()[:2]
+        return name if time.time() - float(stamp) < 600 else ""
+    except Exception:
+        return ""
+
+
 def whatsapp_send(args: dict) -> str:
     """Prepare a message. Saves {number, text, name}. Never sends."""
     spoken, text = args["contact"].strip(), args["text"]
@@ -235,12 +306,17 @@ def whatsapp_send(args: dict) -> str:
         hint = f" Closest: {', '.join(near)}. Say the name." if near else ""
         raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original)
     if len(found) > 1:
-        raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original)
+        found = _by_frequency(found)  # the people he writes to most come first
+        top, second = _sent(found[0]), _sent(found[1])
+        if not (top >= 100 and top >= 3 * max(second, 1)):  # one clear favourite is picked; the notice names them
+            raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original)
+        found = found[:1]
     contact = found[0]
     alias = original if follow_up else spoken
     number = _number(contact, text, alias)
     if follow_up and _candidates(contacts, original) is None:  # it was "Who is X?": learn X
         set_alias(original, contact["name"])
+    _remember_front_app()
     question = f"Send to {contact['name']}: {text}?"
     set_pending(question, payload={"number": number, "text": text, "name": contact["name"]})
     return question
@@ -357,6 +433,8 @@ def _give_screen_back(previous: str, was_running: bool) -> None:
 
 def _send(payload: dict) -> str:
     previous, was_running = _frontmost_name(), _was_running()
+    if previous in _BORING_FRONT:  # a click on the notification made Notification Center the front app
+        previous = _saved_front_app() or previous
     try:
         return _send_in_front(payload)
     finally:

@@ -73,7 +73,7 @@ def _reply(monkeypatch):
 def test_run_shows_buttons_and_acts_on_click(env, monkeypatch, click, sent):
     _reply(monkeypatch)
     calls = []
-    monkeypatch.setattr(hands, "banner", lambda text, title="Kai", actions=None, timeout=5, sound=False:
+    monkeypatch.setattr(hands, "banner", lambda text, title="Kai", actions=None, timeout=5, sound=False, on_start=None:
                         calls.append((text, title, actions, timeout)) or (click if actions else None))
     assert hands.run("message myself saying hello") == 0
     first = calls[0]
