@@ -52,3 +52,11 @@ def _always_present(monkeypatch, request):
 def _room_log_dir(tmp_path_factory, monkeypatch):
     """Keep the chat log of tests out of the real ~/brain."""
     monkeypatch.setenv("KAI_ROOM_LOG_DIR", str(tmp_path_factory.mktemp("roomlog")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_whatsapp_db(monkeypatch):
+    """No test reads WhatsApp's real message list: the check says "unknown" unless a test sets it."""
+    from agentic_os import hands_whatsapp
+
+    monkeypatch.setattr(hands_whatsapp, "SENT_CHECK", lambda text, since: None)

@@ -387,3 +387,16 @@ def test_plate_shortens_long_tasks(env, cal):
     seed(env, personal=f"- [ ] {'long ' * 60}!2026-11-17\n")
     first = hb.plate({}).splitlines()[0]
     assert len(first) < 90 and first.endswith("…")
+
+
+def test_note_to_kai_appends_one_dated_line(env, cal):
+    assert hb.note_to_kai({"text": "microphone sensitivity needs to go up"}) == "Noted for Kai"
+    hb.note_to_kai({"text": "second   note"})
+    lines = (env / "brain" / "kai" / "notes_to_kai.md").read_text().splitlines()
+    assert len(lines) == 2 and lines[0].startswith("- ") and lines[1].endswith("second note")
+
+
+def test_note_to_kai_rejects_empty_and_control_characters(env):
+    for bad in ("", "   ", "a\x07b", None):
+        with pytest.raises(HandsError):
+            hb.note_to_kai({"text": bad})

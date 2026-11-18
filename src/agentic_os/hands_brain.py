@@ -84,6 +84,17 @@ def plate(args: dict) -> str:
     return f"Tasks: {'; '.join(tasks) or 'none'}\nEvents: {events_line}"
 
 
+# ---- notes to Kai ----
+def note_to_kai(args: dict) -> str:
+    """Save feedback or a wish for Kai herself. The log study reads this file."""
+    text = _clean_text("note_to_kai", args.get("text"))
+    path = brain_root() / "kai" / "notes_to_kai.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(f"- {NOW():%Y-%m-%d %H:%M} {' '.join(text.split())}\n")
+    return "Noted for Kai"
+
+
 # ---- tasks ----
 def add_task(args: dict) -> str:
     category = args.get("category")

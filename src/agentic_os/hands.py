@@ -43,6 +43,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "whatsapp_send": ({"contact": (str, True), "text": (str, True)}, hands_whatsapp.whatsapp_send),
     "plate": ({}, hands_brain.plate),
     "add_task": ({"text": (str, True), "category": (str, True), "due": (str, False)}, hands_brain.add_task),
+    "note_to_kai": ({"text": (str, True)}, hands_brain.note_to_kai),
     "next_event": ({"days": (int, True)}, hands_brain.next_event),
     "add_event": ({"title": (str, True), "start": (str, True), "minutes": (int, True)},
                   hands_brain.add_event),
@@ -186,7 +187,13 @@ RULES = (
     "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
     "(spoken numbers become digits). claude_in_wezterm starts Claude Code in a project folder "
     "(prompt is what to tell it). antigravity_open opens a project in Antigravity. Antigravity means the app Antigravity IDE (the editor); use the plain Antigravity app only if the user says agent or manager. "
-    "whatsapp_send prepares a message to a named person and never sends it. "
+    "whatsapp_send prepares a message to a named person and never sends it. Its text is only the words meant "
+    "for that person. Speech spells dictated punctuation: turn the words comma, full stop, question mark into "
+    "the marks, and fix small mishearings. When the user also gives Kai an instruction or feedback in the same "
+    "breath (about Kai, the microphone, transcription, how she should behave, often after \"also\" or \"Kai\"), "
+    "that part is not part of the message: send the message part with whatsapp_send and save the rest with "
+    "note_to_kai (two steps, actions_heard 2). If you cannot tell where the message ends, ask which words to send. "
+    "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
     "confirm with answer yes or no answers the open question; \"send it\", \"go ahead\" and \"yes\" mean confirm yes; \"no\", \"cancel\", \"cancel that\", \"never mind\" and \"don't send\" mean confirm no, never none. "
     "plate shows today's tasks and events. add_task adds one task: category personal, work or freelance, "
     "due is an ISO date (YYYY-MM-DD) or left out. next_event shows the next events within days (1 to 7). "

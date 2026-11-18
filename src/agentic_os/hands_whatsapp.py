@@ -210,19 +210,66 @@ def _wait_for_whatsapp() -> None:
         SLEEP(0.25)
 
 
+WA_CHAT_DB = Path.home() / "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite"
+_CORE_DATA_EPOCH = 978307200  # seconds from 1970 to 2001
+VERIFY_S = 3.0
+MAX_PRESSES = 3
+
+
+def _sent_in_db(text: str, since_epoch: float) -> bool | None:
+    """True if WhatsApp's own message list holds this exact outgoing text since `since_epoch`.
+    None when the list can not be read. Read-only; nothing is logged or printed."""
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{WA_CHAT_DB}?mode=ro", uri=True, timeout=1)
+        try:
+            rows = con.execute(
+                "select ZTEXT from ZWAMESSAGE where ZISFROMME = 1 and ZMESSAGEDATE > ? "
+                "order by ZMESSAGEDATE desc limit 40", (since_epoch - _CORE_DATA_EPOCH,)).fetchall()
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return None
+    return any((r[0] or "").strip() == text.strip() for r in rows)
+
+
+SENT_CHECK = _sent_in_db  # tests replace this
+
+
+def _verified(text: str, since: float) -> bool | None:
+    """Poll up to VERIFY_S for the sent message. None means the check is not available."""
+    start = CLOCK()
+    while True:
+        seen = SENT_CHECK(text, since)
+        if seen is None or seen:
+            return seen
+        if CLOCK() - start >= VERIFY_S:
+            return False
+        SLEEP(0.5)
+
+
 def _send(payload: dict) -> str:
     name, text = payload["name"], payload["text"]
     digits = re.sub(r"\D", "", payload["number"])
     _log(name, text)
+    since = time.time() - 2
     r = _run(["open", f"whatsapp://send?phone={digits}&text={quote(text, safe='')}"])
     if r.returncode != 0:
         raise HandsError("could not open WhatsApp link")
     _wait_for_whatsapp()
     SLEEP(LOAD_PAUSE_S)
-    press = _run(["osascript", "-e", 'tell application "System Events" to key code 36'])
-    if press.returncode != 0:
-        return f"Typed to {name}. Typed, press Return yourself"
-    return f"Sent to {name}"
+    for _ in range(MAX_PRESSES):  # the draft can fill in after the first Return: press again, never blindly
+        press = _run(["osascript", "-e", 'tell application "System Events" to key code 36'])
+        if press.returncode != 0:
+            return f"Typed to {name}. Typed, press Return yourself"
+        seen = _verified(text, since)
+        if seen is None or seen:  # None: the message list can not be read, so trust the key press
+            return f"Sent to {name}"
+        SLEEP(1.5)
+        if not _whatsapp_in_front():
+            break
+    return f"Typed to {name} but it did not send. Typed, press Return yourself"
 
 
 def confirm(args: dict) -> str:
