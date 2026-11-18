@@ -237,3 +237,4 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Log: `hands_log.jsonl` rows with `kind:"result"` (schema 2): tools, args, results, ms, outcome. WhatsApp text is redacted.
 - WhatsApp: presses the Send button first, Return as fallback; checks `ChatStorage.sqlite` for the message. Needs Full Disk Access for DictationAgent. Mac Contacts fallback is off (`HANDS_CONTACTS_FALLBACK=1` turns it on).
 - A Claude request that pushes, deletes, sends, deploys or pays is held until a spoken yes.
+- Run the tests with `scripts/safe_pytest.sh` (caps: 2 GB memory, 300 s). On 2026-11-18 a runaway test grew to 26 GB; Activity Monitor showed it under WezTerm, because everything started from a terminal window is counted under that app.
