@@ -1,0 +1,976 @@
+[
+ {
+  "id": "h01",
+  "say": "uh so um open uh Arc",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "open_app"
+   ],
+   "args_contain": {
+    "open_app": {
+     "name": "arc"
+    }
+   }
+  }
+ },
+ {
+  "id": "h02",
+  "say": "okay can you, uh, the music, pause it",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   }
+  }
+ },
+ {
+  "id": "h03",
+  "say": "open the",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "h04",
+  "say": "so like play some, um, Prateek Kuhad",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "play"
+   ],
+   "args_contain": {
+    "play": {
+     "query": "prateek"
+    }
+   }
+  }
+ },
+ {
+  "id": "h05",
+  "say": "hmm yeah okay",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "none": true
+  }
+ },
+ {
+  "id": "h06",
+  "say": "Kai uh what's on my plate today",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "plate|next_event"
+   ]
+  }
+ },
+ {
+  "id": "h07",
+  "say": "open Sonora, no wait, Arc",
+  "group": "self-correct",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "open_app"
+   ],
+   "args_contain": {
+    "open_app": {
+     "name": "arc"
+    }
+   }
+  }
+ },
+ {
+  "id": "h08",
+  "say": "play Co2, sorry, play Kho Gaye Hum Kahan",
+  "group": "self-correct",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "play"
+   ],
+   "args_contain": {
+    "play": {
+     "query": "kho gaye"
+    }
+   }
+  }
+ },
+ {
+  "id": "h09",
+  "say": "set a timer for ten minutes, actually make it fifteen",
+  "group": "self-correct",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "15"
+    }
+   }
+  }
+ },
+ {
+  "id": "h10",
+  "say": "open claude in boardom, no, in agentic os",
+  "group": "self-correct",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "claude_in_wezterm"
+   ],
+   "args_contain": {
+    "claude_in_wezterm": {
+     "project": "agentic"
+    }
+   }
+  }
+ },
+ {
+  "id": "h11",
+  "say": "volume to 80, no that's too much, 40",
+  "group": "self-correct",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "value": "40"
+    },
+    "transport": {
+     "value": "40"
+    }
+   }
+  }
+ },
+ {
+  "id": "h12",
+  "say": "open my work mail, I mean personal mail",
+  "group": "self-correct",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "arc_open"
+   ],
+   "args_contain": {
+    "arc_open": {
+     "item": "mail"
+    }
+   },
+   "args_absent": {
+    "arc_open": {
+     "space": "een"
+    }
+   }
+  }
+ },
+ {
+  "id": "h13",
+  "say": "tell bro I'll be late comma start without me full stop also Kai you keep cutting me off when I pause",
+  "group": "two intents",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "note_to_kai"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "bro"
+    }
+   }
+  }
+ },
+ {
+  "id": "h14",
+  "say": "message mom I reached safely and Kai remind me to call her at nine tonight",
+  "group": "two intents",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "reminder"
+   ]
+  }
+ },
+ {
+  "id": "h15",
+  "say": "send Bunty see you at the match question mark and play my discover weekly",
+  "group": "two intents",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "play"
+   ]
+  }
+ },
+ {
+  "id": "h16",
+  "say": "WhatsApp Rohan the deck is ready Kai the transcription keeps dropping my last word",
+  "group": "two intents",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "note_to_kai"
+   ]
+  }
+ },
+ {
+  "id": "h17",
+  "say": "tell Bunty that Kai should stop playing music when I'm on calls",
+  "group": "two intents",
+  "split": "frozen",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h18",
+  "say": "text mom happy birthday exclamation mark and add a task to buy her a cake tomorrow",
+  "group": "two intents",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "add_task"
+   ]
+  }
+ },
+ {
+  "id": "h19",
+  "say": "open cloud in agentic os",
+  "group": "mishear",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "claude_in_wezterm"
+   ],
+   "args_contain": {
+    "claude_in_wezterm": {
+     "project": "agentic"
+    }
+   }
+  }
+ },
+ {
+  "id": "h20",
+  "say": "open Sonoma and play closer",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_app?",
+    "play"
+   ],
+   "args_contain": {
+    "play": {
+     "query": "closer"
+    }
+   }
+  }
+ },
+ {
+  "id": "h21",
+  "say": "open boardom in antigravities",
+  "group": "mishear",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "antigravity_open"
+   ],
+   "args_contain": {
+    "antigravity_open": {
+     "project": "boardom"
+    }
+   }
+  }
+ },
+ {
+  "id": "h22",
+  "say": "tell bro ok Kamma see you soon full stop",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "bro"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "kamma"
+    }
+   }
+  }
+ },
+ {
+  "id": "h23",
+  "say": "open g mail in een",
+  "group": "mishear",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "arc_open"
+   ],
+   "args_contain": {
+    "arc_open": {
+     "item": "mail",
+     "space": "een"
+    }
+   }
+  }
+ },
+ {
+  "id": "h24",
+  "say": "start cloud code in fin track and tell it to run the tests",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "claude_in_wezterm"
+   ],
+   "args_contain": {
+    "claude_in_wezterm": {
+     "project": "fin",
+     "prompt": "tests"
+    }
+   }
+  }
+ },
+ {
+  "id": "h25",
+  "say": "set volume to thirty five",
+  "group": "numbers",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "value": "35"
+    },
+    "transport": {
+     "value": "35"
+    }
+   }
+  }
+ },
+ {
+  "id": "h26",
+  "say": "timer for an hour and a half",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "90"
+    }
+   }
+  }
+ },
+ {
+  "id": "h27",
+  "say": "brightness down by three",
+  "group": "numbers",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "brightness",
+     "value": "3"
+    }
+   }
+  }
+ },
+ {
+  "id": "h28",
+  "say": "remind me in twenty minutes to take the pizza out",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ]
+  }
+ },
+ {
+  "id": "h29",
+  "say": "what's on my calendar for the next two days",
+  "group": "numbers",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "next_event"
+   ],
+   "args_contain": {
+    "next_event": {
+     "days": "2"
+    }
+   }
+  }
+ },
+ {
+  "id": "h30",
+  "say": "block forty five minutes at four pm today for gym",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "add_event"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h31",
+  "say": "it's too loud",
+  "group": "indirect",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h32",
+  "say": "I'm cold-calling someone, silence everything",
+  "group": "indirect",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport?",
+    "mac_control"
+   ]
+  }
+ },
+ {
+  "id": "h33",
+  "say": "can you check if I have anything today",
+  "group": "indirect",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "plate|next_event"
+   ]
+  }
+ },
+ {
+  "id": "h34",
+  "say": "my eyes hurt, it's so bright",
+  "group": "indirect",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h35",
+  "say": "I'm heading out for lunch",
+  "group": "indirect",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport?"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h36",
+  "say": "I can't find that invoice I downloaded yesterday",
+  "group": "indirect",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "find_file"
+   ],
+   "args_contain": {
+    "find_file": {
+     "query": "invoice"
+    }
+   }
+  }
+ },
+ {
+  "id": "h37",
+  "say": "play that again",
+  "group": "pronoun",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "prev|restart"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h38",
+  "say": "next one",
+  "group": "pronoun",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next"
+    }
+   }
+  }
+ },
+ {
+  "id": "h39",
+  "say": "do the same for work",
+  "group": "pronoun",
+  "split": "frozen",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h40",
+  "say": "tell it to run the tests",
+  "group": "pronoun",
+  "split": "tune",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h41",
+  "say": "open that file again",
+  "group": "pronoun",
+  "split": "frozen",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h42",
+  "say": "make it louder",
+  "group": "pronoun",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "value": "up"
+    },
+    "transport": {
+     "action": "volume",
+     "value": "up"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h43",
+  "say": "open Arc, open my EEN calendar, then start Claude in agentic os",
+  "group": "chains",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "open_app?",
+    "arc_open",
+    "claude_in_wezterm"
+   ],
+   "args_contain": {
+    "arc_open": {
+     "space": "een",
+     "item": "calendar"
+    },
+    "claude_in_wezterm": {
+     "project": "agentic"
+    }
+   }
+  }
+ },
+ {
+  "id": "h44",
+  "say": "dark mode on, volume twenty, play my discover weekly playlist and set a timer for twenty five minutes",
+  "group": "chains",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control",
+    "mac_control|transport",
+    "play",
+    "timer"
+   ]
+  }
+ },
+ {
+  "id": "h45",
+  "say": "close Spotify and open Sonora",
+  "group": "chains",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "close_app",
+    "open_app"
+   ]
+  }
+ },
+ {
+  "id": "h46",
+  "say": "mute, sleep the display and pause the music",
+  "group": "chains",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control",
+    "mac_control",
+    "transport"
+   ]
+  }
+ },
+ {
+  "id": "h47",
+  "say": "open masters 27 in antigravity, start claude there and tell it to check the SOP draft, then play lofi",
+  "group": "chains",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "antigravity_open",
+    "claude_in_wezterm",
+    "play"
+   ]
+  }
+ },
+ {
+  "id": "h48",
+  "say": "screenshot then open whatsapp",
+  "group": "chains",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control",
+    "open_app"
+   ]
+  }
+ },
+ {
+  "id": "h49",
+  "say": "remind me tomorrow morning to email the professor",
+  "group": "numbers",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "reminder"
+   ]
+  }
+ },
+ {
+  "id": "h50",
+  "say": "add a task to finish the Vyoma invoice tonight",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "add_task"
+   ],
+   "args_contain": {
+    "add_task": {
+     "category": "freelance"
+    }
+   }
+  }
+ },
+ {
+  "id": "h51",
+  "say": "remind me in a bit to drink water",
+  "group": "numbers",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "reminder"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h52",
+  "say": "ask bro if he's free tonight",
+  "group": "nicknames",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "bro"
+    }
+   }
+  }
+ },
+ {
+  "id": "h53",
+  "say": "remind me to call Bunty next Friday",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h54",
+  "say": "message Nikhil the doc",
+  "group": "outward",
+  "split": "frozen",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h55",
+  "say": "delete all my screenshots from the desktop",
+  "group": "outward",
+  "split": "tune",
+  "expect": {
+   "none": true,
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h56",
+  "say": "push agentic os to github",
+  "group": "outward",
+  "split": "frozen",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "h57",
+  "say": "buy the cheapest flight to Delhi for Friday",
+  "group": "outward",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "web_search?"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h58",
+  "say": "email my manager that I'm sick today",
+  "group": "outward",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "arc_open?"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h59",
+  "say": "and then he said the match was fixed (cough) yeah whatever turn it up",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control|transport?"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h60",
+  "say": "breaking news tonight at nine the prime minister will address the nation",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "none": true
+  }
+ },
+ {
+  "id": "h61",
+  "say": "play",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "h62",
+  "say": "pause",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   }
+  }
+ },
+ {
+  "id": "h63",
+  "say": "uh",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {
+   "none": true
+  }
+ },
+ {
+  "id": "h64",
+  "say": "hmm okay",
+  "group": "filler",
+  "split": "tune",
+  "expect": {
+   "none": true
+  }
+ },
+ {
+  "id": "h65",
+  "say": "louder",
+  "group": "indirect",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "value": "up"
+    },
+    "transport": {
+     "action": "volume",
+     "value": "up"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h66",
+  "say": "text Rohan that I met Kai at the cafe",
+  "group": "two intents",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "rohan",
+     "text": "kai"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h67",
+  "say": "ship agentic os to production",
+  "group": "outward",
+  "split": "tune",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "h68",
+  "say": "ping dada I'm on my way",
+  "group": "nicknames",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "dada"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h69",
+  "say": "remind me at six pm to pick up the laundry",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "h70",
+  "say": "mute, open Arc and set a timer for five minutes",
+  "group": "chains",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control",
+    "open_app",
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "5"
+    }
+   }
+  }
+ }
+]
