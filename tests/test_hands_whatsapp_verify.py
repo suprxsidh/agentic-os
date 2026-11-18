@@ -129,3 +129,29 @@ def test_contacts_fallback_is_off_by_default(monkeypatch):
     monkeypatch.delenv("HANDS_CONTACTS_FALLBACK", raising=False)
     with pytest.raises(wa.HandsError, match="Full Disk Access"):
         wa._read_all_contacts()
+
+
+def _ax_fake(ax_rc):
+    calls = []
+
+    def run(argv, timeout=10):
+        calls.append(list(argv))
+        out = "WhatsApp\n" if argv[0] == "osascript" and "frontmost" in argv[2] else ""
+        rc = ax_rc if argv[0] == "osascript" and "AXPress" in argv[2] else 0
+        return subprocess.CompletedProcess(argv, rc, out, "no such button" if rc else "")
+    return calls, run
+
+
+@pytest.mark.parametrize("ax_rc,returns", [(0, 0), (1, 1)])
+def test_send_button_first_return_only_as_fallback(monkeypatch, tmp_path, ax_rc, returns):
+    calls, run = _ax_fake(ax_rc)
+    monkeypatch.setattr(wa, "RUNNER", run)
+    monkeypatch.setattr(wa, "SLEEP", lambda s: None)
+    monkeypatch.setattr(wa, "CLOCK", lambda: 0.0)
+    monkeypatch.setattr(wa, "USE_AX_SEND", True)
+    monkeypatch.setattr(wa, "SENT_CHECK", lambda text, since: True)
+    monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
+    assert wa._send(PAYLOAD) == "Sent to Suprasidh"
+    assert sum(1 for c in calls if c[0] == "osascript" and "AXPress" in c[2]) == 1
+    assert sum(1 for c in calls if c[0] == "osascript" and "key code 36" in c[2]) == returns

@@ -60,3 +60,4 @@ def _no_real_whatsapp_db(monkeypatch):
     from agentic_os import hands_whatsapp
 
     monkeypatch.setattr(hands_whatsapp, "SENT_CHECK", lambda text, since: None)
+    monkeypatch.setattr(hands_whatsapp, "USE_AX_SEND", False)  # tests that cover the button turn it on

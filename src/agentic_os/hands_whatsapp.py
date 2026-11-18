@@ -256,6 +256,31 @@ def _sent_in_db(text: str, since_epoch: float) -> bool | None:
 
 
 SENT_CHECK = _sent_in_db  # tests replace this
+USE_AX_SEND = True  # press WhatsApp's Send button through accessibility; Return is the fallback
+
+_AX_SEND = '''
+tell application "System Events"
+  tell process "WhatsApp"
+    try
+      set b to first button of window 1 whose description is "Send"
+    on error
+      set b to first UI element of entire contents of window 1 whose role is "AXButton" and description is "Send"
+    end try
+    perform action "AXPress" of b
+  end tell
+end tell
+'''
+
+
+def _press_send(first: bool) -> tuple[bool, str]:
+    """Press Send. (ok, method). The button first; Return when the button can not be found."""
+    if USE_AX_SEND and first:
+        r = _run(["osascript", "-e", _AX_SEND], timeout=8)
+        if r.returncode == 0:
+            return True, "ax"
+        hands_trace.note(ax_error=(r.stderr or "").strip()[:100])
+    r = _run(["osascript", "-e", 'tell application "System Events" to key code 36'])
+    return r.returncode == 0, "return"
 
 
 def _verified(text: str, since: float) -> bool | None:
@@ -307,11 +332,11 @@ def _send_in_front(payload: dict) -> str:
     _wait_for_whatsapp()
     SLEEP(LOAD_PAUSE_S)
     for _ in range(MAX_PRESSES):  # the draft can fill in after the first Return: press again, never blindly
-        press = _run(["osascript", "-e", 'tell application "System Events" to key code 36'])
-        if press.returncode != 0:
+        pressed, method = _press_send(first=_ == 0)
+        if not pressed:
             return f"Typed to {name}. Typed, press Return yourself"
         seen = _verified(text, since)
-        hands_trace.note(send_presses=_ + 1, send_verified={True: "yes", False: "no", None: "unavailable"}[seen])
+        hands_trace.note(send_method=method, send_presses=_ + 1, send_verified={True: "yes", False: "no", None: "unavailable"}[seen])
         if seen is None or seen:  # None: the message list can not be read, so trust the key press
             return f"Sent to {name}"
         SLEEP(1.5)
