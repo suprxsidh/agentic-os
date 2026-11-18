@@ -150,6 +150,26 @@ def _by_name(contacts: list[dict], name: str) -> dict | None:
     return next((c for c in contacts if c["name"].strip().lower() == name.strip().lower()), None)
 
 
+def _squash(text: str) -> str:
+    """Letters and digits only, lower case, repeated characters collapsed: "Mukkuuuuu" and "Mukku" both give "muku"."""
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[^a-z0-9]", "", text.lower()))
+
+
+def closest_names(contacts: list[dict], spoken: str, limit: int = 3) -> list[str]:
+    """Names that look like what was said, for the "Who is X?" question."""
+    import difflib
+
+    key = _squash(spoken)
+    scored = []
+    for c in contacts:
+        first = _squash(c["name"].split()[0]) if c["name"].split() else ""
+        best = max(difflib.SequenceMatcher(None, key, _squash(c["name"])).ratio(),
+                   difflib.SequenceMatcher(None, key, first).ratio())
+        if best >= 0.6:
+            scored.append((best, c["name"]))
+    return [n for _, n in sorted(scored, reverse=True)[:limit]]
+
+
 def _candidates(contacts: list[dict], spoken: str) -> list[dict] | None:
     """Matches for a spoken name in spec order. None means no match at all."""
     key = spoken.strip().lower()
@@ -163,6 +183,12 @@ def _candidates(contacts: list[dict], spoken: str) -> list[dict] | None:
                  lambda c: (c.get("nickname") or "").strip().lower() == key,
                  lambda c: c["name"].strip().lower().split()[:1] == [key]):
         found = [c for c in contacts if test(c)]
+        if found:
+            return found
+    squashed = _squash(key)  # stretched or spelled differently: Mukku is Mukkuuuuu
+    if len(squashed) >= 3:
+        found = [c for c in contacts if _squash(c["name"]) == squashed or _squash(c.get("nickname") or "") == squashed
+                 or (c["name"].split() and _squash(c["name"].split()[0]) == squashed)]
         if found:
             return found
     return None
@@ -180,6 +206,20 @@ def _number(contact: dict, text: str, alias: str) -> str:
     return (mobiles or phones)[0]["value"]
 
 
+def remember_name(args: dict) -> str:
+    """Teach Kai a nickname: "remember that bro is Hrishikesh". Saved as an alias, used from then on."""
+    alias, who = (args.get("alias") or "").strip(), (args.get("contact") or "").strip()
+    if not alias or not who:
+        raise HandsError("remember_name: needs a nickname and a contact")
+    found = _candidates(CONTACTS_READER(), who)
+    if not found:
+        raise HandsError(f"No contact called {who}. Say the name as it is saved in WhatsApp.")
+    if len(found) > 1:
+        raise HandsError(_or_list([c["name"] for c in found]) + "?")
+    set_alias(alias.lower(), found[0]["name"])
+    return f"Saved: {alias} is {found[0]['name']}"
+
+
 def whatsapp_send(args: dict) -> str:
     """Prepare a message. Saves {number, text, name}. Never sends."""
     spoken, text = args["contact"].strip(), args["text"]
@@ -191,7 +231,9 @@ def whatsapp_send(args: dict) -> str:
     contacts = CONTACTS_READER()
     found = _candidates(contacts, spoken)
     if not found:
-        raise _ask(f"Who is {spoken}?", text, spoken if not follow_up else original)
+        near = closest_names(contacts, spoken)
+        hint = f" Closest: {', '.join(near)}. Say the name." if near else ""
+        raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original)
     if len(found) > 1:
         raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original)
     contact = found[0]
@@ -256,7 +298,7 @@ def _sent_in_db(text: str, since_epoch: float) -> bool | None:
 
 
 SENT_CHECK = _sent_in_db  # tests replace this
-USE_AX_SEND = True  # press WhatsApp's Send button through accessibility; Return is the fallback
+USE_AX_SEND = False  # the Send button was not found by accessibility on 2026-11-18; Return plus the DB check works
 
 _AX_SEND = '''
 tell application "System Events"

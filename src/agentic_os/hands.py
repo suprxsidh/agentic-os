@@ -44,6 +44,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "plate": ({}, hands_brain.plate),
     "add_task": ({"text": (str, True), "category": (str, True), "due": (str, False)}, hands_brain.add_task),
     "note_to_kai": ({"text": (str, True)}, hands_brain.note_to_kai),
+    "remember_name": ({"alias": (str, True), "contact": (str, True)}, hands_whatsapp.remember_name),
     "next_event": ({"days": (int, True)}, hands_brain.next_event),
     "add_event": ({"title": (str, True), "start": (str, True), "minutes": (int, True)},
                   hands_brain.add_event),
@@ -115,6 +116,11 @@ def banner(text: str, title: str = "Kai", actions: list[str] | None = None, time
         return None
     argv = [exe, "-title", title, "-message", text]
     if actions:
+        try:  # an older question that nobody answered must not stay on screen next to the new one
+            subprocess.run([exe, "-remove", "kai-confirm"], timeout=3, check=False, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
         argv += ["-action", ",".join(actions), "-timeout", str(timeout), "-group", "kai-confirm"]
     try:
         done = subprocess.run(argv, timeout=timeout + 5 if actions else 5, check=False,
@@ -194,6 +200,8 @@ RULES = (
     "that part is not part of the message: send the message part with whatsapp_send and save the rest with "
     "note_to_kai (two steps, actions_heard 2). If you cannot tell where the message ends, ask which words to send. "
     "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
+    "remember_name teaches a nickname for a contact: \"remember that bro is Hrishikesh\", \"Mukku is Mukkuuuuu\" "
+    "(when it answers a \"Who is X?\" question, call whatsapp_send with the contact name instead). "
     "If the words to send are themselves about Kai or her behaviour, ask: message to the person, or a note to Kai? "
     "Speech often hears dictated commas as Kamma, coma or comma-like names: in a message these are commas; "
     "full stop and period are the mark. "
