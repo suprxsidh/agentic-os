@@ -10,11 +10,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import hands_tools, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_tools, hands_whatsapp
 from .config import brain_root
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
+from .task_model import CATEGORIES
 
 MAX_STEPS = 5
 FAST_MAX_STEPS = 2
@@ -22,6 +23,10 @@ _ENUM = {
     "type": ["song", "album", "artist", "playlist"],
     "action": ["pause", "resume", "next", "prev", "volume"],
     "answer": ["yes", "no"],
+}
+_TOOL_ENUM = {  # per tool: the generic _ENUM key would clash with transport's "action"
+    ("mac_control", "action"): list(hands_mac.ACTIONS),
+    ("add_task", "category"): list(CATEGORIES),
 }
 
 
@@ -36,6 +41,16 @@ REGISTRY: dict[str, tuple[dict, object]] = {
                           hands_tools.claude_in_wezterm),
     "antigravity_open": ({"project": (str, True)}, hands_tools.antigravity_open),
     "whatsapp_send": ({"contact": (str, True), "text": (str, True)}, hands_whatsapp.whatsapp_send),
+    "plate": ({}, hands_brain.plate),
+    "add_task": ({"text": (str, True), "category": (str, True), "due": (str, False)}, hands_brain.add_task),
+    "next_event": ({"days": (int, True)}, hands_brain.next_event),
+    "add_event": ({"title": (str, True), "start": (str, True), "minutes": (int, True)},
+                  hands_brain.add_event),
+    "mac_control": ({"action": (str, True), "value": (str, False)}, hands_mac.mac_control),
+    "run_shortcut": ({"name": (str, True)}, hands_mac.run_shortcut),
+    "timer": ({"minutes": (int, True), "label": (str, False)}, hands_mac.timer),
+    "reminder": ({"text": (str, True), "when": (str, True)}, hands_mac.reminder),
+    "find_file": ({"query": (str, True), "days": (int, False)}, hands_files.find_file),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
     "none": ({}, hands_tools.none),
 }
@@ -56,8 +71,9 @@ def _check_args(tool: str, args) -> None:
         v = args[k]
         if not isinstance(v, typ) or (typ is int and isinstance(v, bool)):
             raise HandsError(f"{tool}: arg {k!r} must be {typ.__name__}")
-        if k in _ENUM and v not in _ENUM[k]:
-            raise HandsError(f"{tool}: arg {k!r} must be one of {', '.join(_ENUM[k])}")
+        allowed = _TOOL_ENUM.get((tool, k)) or _ENUM.get(k)
+        if allowed and v not in allowed:
+            raise HandsError(f"{tool}: arg {k!r} must be one of {', '.join(allowed)}")
         if typ is str:
             hands_tools.check_text(tool, k, v)
 
@@ -146,7 +162,8 @@ def model_call(tier: str, system: str, user: str) -> str:
 def build_context() -> dict:
     """Data for the prompt. These lists are also the allowlists the tools check."""
     spaces, top = hands_tools.arc_context()
-    return {"apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
+    from datetime import datetime
+    return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
             "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders())}
 
 
@@ -171,6 +188,14 @@ RULES = (
     "(prompt is what to tell it). antigravity_open opens a project in Antigravity. Antigravity means the app Antigravity IDE (the editor); use the plain Antigravity app only if the user says agent or manager. "
     "whatsapp_send prepares a message to a named person and never sends it. "
     "confirm with answer yes or no answers the open question; \"send it\", \"go ahead\" and \"yes\" mean confirm yes; \"no\", \"cancel\", \"cancel that\", \"never mind\" and \"don't send\" mean confirm no, never none. "
+    "plate shows today's tasks and events. add_task adds one task: category personal, work or freelance, "
+    "due is an ISO date (YYYY-MM-DD) or left out. next_event shows the next events within days (1 to 7). "
+    "add_event books a calendar event: start is an ISO date-time in the future, minutes is the length. "
+    "mac_control actions: volume (value 0 to 100), mute, unmute, dark_mode (value on, off, toggle), "
+    "brightness (value up or down, then 1 to 8), sleep_display, wifi (on, off), screenshot. "
+    "run_shortcut runs a named Shortcut. timer: \"set a timer\" means timer, minutes 1 to 600. "
+    "reminder: \"remind me\" means reminder, when is an ISO date-time in the future (use now from Data). "
+    "find_file finds and opens a file; days limits it to recent files. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
     "Ask a question only when two answers are both likely."
 )
