@@ -21,7 +21,7 @@ MAX_STEPS = 5
 FAST_MAX_STEPS = 2
 _ENUM = {
     "type": ["song", "album", "artist", "playlist"],
-    "action": ["pause", "resume", "next", "prev", "volume"],
+    "action": ["pause", "resume", "restart", "next", "prev", "volume"],
     "answer": ["yes", "no"],
 }
 _TOOL_ENUM = {  # per tool: the generic _ENUM key would clash with transport's "action"
@@ -194,6 +194,13 @@ RULES = (
     "that part is not part of the message: send the message part with whatsapp_send and save the rest with "
     "note_to_kai (two steps, actions_heard 2). If you cannot tell where the message ends, ask which words to send. "
     "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
+    "If the words to send are themselves about Kai or her behaviour, ask: message to the person, or a note to Kai? "
+    "Speech often hears dictated commas as Kamma, coma or comma-like names: in a message these are commas; "
+    "full stop and period are the mark. "
+    "louder or quieter means mac_control volume with value up or down, never 0 or 100 (a number only if the user "
+    "says one). \"play that again\" or \"replay\" means transport restart. "
+    "For small undoable actions guess and say the guess; ask only for outward or hard to undo ones. "
+    "A claude_in_wezterm prompt that pushes, deploys, deletes, sends or pays is held by code until the user says yes. "
     "confirm with answer yes or no answers the open question; \"send it\", \"go ahead\" and \"yes\" mean confirm yes; \"no\", \"cancel\", \"cancel that\", \"never mind\" and \"don't send\" mean confirm no, never none. "
     "plate shows today's tasks and events. add_task adds one task: category personal, work or freelance, "
     "due is an ISO date (YYYY-MM-DD) or left out. next_event shows the next events within days (1 to 7). "
@@ -357,6 +364,13 @@ def _run(text: str) -> int:
                     out = REGISTRY[s["tool"]][1](s["args"])
                 except Exception as exc:  # a handler broke: name it
                     why = str(exc).splitlines()[0] if str(exc) else repr(exc)
+                    if why.endswith("?") or why.endswith("go ahead."):  # a tool asking, not failing
+                        hands_trace.step(s["tool"], s["args"], None, True,
+                                         int((_time.monotonic() - t_step) * 1000))
+                        hands_trace.note(outcome="ask")
+                        print(why)
+                        banner(why)
+                        return 0
                     hands_trace.step(s["tool"], s["args"], None, False,
                                      int((_time.monotonic() - t_step) * 1000), why)
                     hands_trace.note(outcome="step_failed", error_class=type(exc).__name__)

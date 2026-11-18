@@ -324,6 +324,10 @@ def confirm(args: dict) -> str:
     """Send the saved message on "yes". Anything else drops it. Nothing else is read from args."""
     payload = take_pending_payload()
     said_yes = str(args.get("answer", "")).strip().lower() == "yes"
+    if said_yes and payload and isinstance(payload.get("claude"), dict):  # a held outward Claude request
+        from . import hands_tools
+
+        return hands_tools.claude_in_wezterm({**payload["claude"], "_confirmed": True})
     if not said_yes or not payload or not all(k in payload for k in ("number", "text", "name")):
         return "Okay, nothing sent."
     return _send(payload)

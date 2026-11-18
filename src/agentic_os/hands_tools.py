@@ -401,6 +401,9 @@ def transport(args: dict) -> str:
     if action == "resume":
         _sonora_do("play")
         return "resumed"
+    if action == "restart":  # "play that again": back to the start of the current song
+        _sonora_do("seek", "0")
+        return "restarted"
     if action == "volume" and value is not None:
         if not 0 <= value <= 100:
             raise HandsError("transport: volume must be 0 to 100")
@@ -466,10 +469,18 @@ def _wezterm_spawn(folder: str, prompt: str) -> bool:
     return True
 
 
+_OUTWARD = re.compile(r"\b(push|force|deploy|publish|release|delete|remove|wipe|drop|send|email|pay|purchase|"
+                      r"buy|merge)\b", re.I)  # a safety net for outward or unrecoverable actions, not routing
+
+
 def claude_in_wezterm(args: dict) -> str:
     name, prompt = args["project"].strip(), args.get("prompt", "").strip()
     if prompt.startswith("-"):
         raise HandsError("claude_in_wezterm: prompt cannot start with '-'")
+    if _OUTWARD.search(prompt) and not args.get("_confirmed"):
+        question = f"Start Claude in {name or 'home'} with: {prompt}? Say yes to go ahead."
+        set_pending(question, payload={"claude": {"project": name, "prompt": prompt}})
+        raise HandsError(question)
     if name:
         name, folder = _project("claude_in_wezterm", name)
     else:

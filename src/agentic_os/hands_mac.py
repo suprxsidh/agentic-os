@@ -66,6 +66,11 @@ def _osa(script: str) -> None:
 
 
 def _volume(value: str) -> str:
+    if value in ("up", "down"):  # "louder" and "quieter": one notch of 10, never a jump to 0 or 100
+        sign = "+" if value == "up" else "-"
+        _osa("set v to (output volume of (get volume settings)) " + sign + " 10\n"
+             "if v > 100 then set v to 100\nif v < 0 then set v to 0\nset volume output volume v")
+        return f"volume {value}"
     if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 100:
         raise HandsError("mac_control: volume needs a number from 0 to 100")
     _osa(f"set volume output volume {int(value)}")
