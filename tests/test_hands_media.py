@@ -11,8 +11,8 @@ PLAYING = 'pid 647(Arc): [0x1] 00:04:58 NoIdleSleepAssertion named: "Playing aud
 class Run:
     """Fake runner. `assertions`: pmset text; `arc`: None (not running) or the tab URLs Arc returns."""
 
-    def __init__(self, assertions="", arc=None, sonora_up=False):
-        self.calls, self.assertions, self.arc, self.sonora_up = [], assertions, arc, sonora_up
+    def __init__(self, assertions="", arc=None, sonora_up=False, js=None):
+        self.calls, self.assertions, self.arc, self.sonora_up, self.js = [], assertions, arc, sonora_up, js
 
     def __call__(self, argv, timeout=10):
         self.calls.append(list(argv))
@@ -25,6 +25,8 @@ class Run:
             rc = 0 if self.arc is not None else 1
         elif argv[0] == "osascript" and "get URL of every tab" in argv[2]:
             out = self.arc or ""
+        elif argv[0] == "osascript" and "execute t javascript" in argv[2]:
+            out, rc = (self.js or ""), (0 if self.js is not None else 1)
         return subprocess.CompletedProcess(argv, rc, out, "")
 
     def keys(self):
@@ -100,3 +102,44 @@ def test_pause_with_nothing_playing_changes_nothing(setup):
     r = setup()
     assert "nothing to pause" in ht.transport({"action": "pause"})
     assert r.keys() == []
+
+
+def acts(r):
+    return [c for c in r.calls if c[0] == "osascript" and "execute (tab" in c[2]]
+
+
+def test_paused_youtube_tab_is_played_by_the_page_not_the_key(setup):
+    r = setup(arc="https://www.youtube.com/watch?v=abc", js="1,2,paused\n")
+    assert ht.transport({"action": "resume"}) == "playing the browser video"
+    assert len(acts(r)) == 1 and "tab 2 of window 1" in acts(r)[0][2] and ".play()" in acts(r)[0][2]
+    assert r.keys() == []
+
+
+def test_playing_tab_is_paused_by_the_page(setup):
+    r = setup(arc="x", js="1,1,playing\n1,3,paused\n")
+    assert ht.transport({"action": "pause"}) == "paused the browser video"
+    assert len(acts(r)) == 1 and ".pause()" in acts(r)[0][2] and r.keys() == []
+
+
+def test_play_when_a_tab_is_already_playing_does_nothing(setup):
+    r = setup(arc="x", js="1,1,playing\n")
+    assert ht.transport({"action": "resume"}) == "already playing"
+    assert acts(r) == [] and r.keys() == []
+
+
+def test_javascript_off_falls_back_to_the_media_key(setup):
+    r = setup(assertions=PLAYING, arc="https://www.youtube.com/watch?v=abc", js=None)  # Arc refuses the script
+    assert "paused" in ht.transport({"action": "pause"})
+    assert len(r.keys()) == 1 and acts(r) == []
+
+
+def test_tab_state_parser_ignores_junk_lines(setup):
+    r = setup(arc="x", js="1,1,paused\nweird\n2,x,playing\n1,2,none\n")
+    from agentic_os import hands_media as m
+    assert m.browser_tabs(r) == [(1, 1, "paused")]
+
+
+def test_arc_quoted_result_is_understood(setup):
+    r = setup(arc="x", js='2,1,"paused"\n')
+    from agentic_os import hands_media as m
+    assert m.browser_tabs(r) == [(2, 1, "paused")]

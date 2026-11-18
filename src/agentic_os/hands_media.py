@@ -38,12 +38,72 @@ def browser_video_open(run) -> bool:
     return r.returncode == 0 and any(p in (r.stdout or "") for p in VIDEO_PAGES)
 
 
+_STATE_JS = "(function(){var v=document.querySelector('video,audio');return v?(v.paused?'paused':'playing'):'none'})()"
+_ACT_JS = {
+    "pause": "(function(){var v=document.querySelector('video,audio');if(v)v.pause();return 'ok'})()",
+    "resume": "(function(){var v=document.querySelector('video,audio');if(v)v.play();return 'ok'})()",
+    "next": "(function(){var b=document.querySelector('.ytp-next-button');if(b)b.click();return 'ok'})()",
+}
+
+
+def browser_tabs(run) -> list[tuple[int, int, str]] | None:
+    """(window, tab, state) for Arc tabs on a video page, state paused or playing. [] when there are none.
+    None when Arc cannot be asked (not running, or JavaScript from Apple Events is off): use the media key."""
+    if run(["pgrep", "-x", "Arc"]).returncode != 0:
+        return None
+    test = " or ".join(f'u contains "{p}"' for p in VIDEO_PAGES)
+    script = (
+        'tell application "Arc"\n set out to ""\n set wi to 0\n repeat with w in windows\n set wi to wi + 1\n'
+        ' try\n set ti to 0\n repeat with t in tabs of w\n set ti to ti + 1\n set u to URL of t\n'
+        f' if {test} then\n set r to (execute t javascript "{_STATE_JS}")\n'
+        ' set out to out & wi & "," & ti & "," & r & linefeed\n end if\n end repeat\n end try\n'
+        ' end repeat\n return out\nend tell')
+    r = run(["osascript", "-e", script])
+    if r.returncode != 0:
+        return None
+    tabs = []
+    for line in (r.stdout or "").splitlines():
+        parts = line.strip().split(",")
+        state = parts[2].strip().strip('"') if len(parts) == 3 else ""  # Arc hands the JavaScript result back quoted
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and state in ("paused", "playing"):
+            tabs.append((int(parts[0]), int(parts[1]), state))
+    return tabs
+
+
+def _do_in_tab(run, action: str, win: int, tab: int) -> None:
+    run(["osascript", "-e", f'tell application "Arc" to execute (tab {tab} of window {win}) javascript "{_ACT_JS[action]}"'])
+
+
+def _handle_tabs(action: str, tabs: list[tuple[int, int, str]], run) -> str | None:
+    playing = [t for t in tabs if t[2] == "playing"]
+    paused = [t for t in tabs if t[2] == "paused"]
+    if action == "pause" and playing:
+        for w, t, _ in playing:
+            _do_in_tab(run, "pause", w, t)
+        return "paused the browser video"
+    if action == "resume":
+        if playing:
+            return "already playing"
+        if paused:
+            _do_in_tab(run, "resume", paused[0][0], paused[0][1])
+            return "playing the browser video"
+    if action == "next" and playing:
+        _do_in_tab(run, "next", playing[0][0], playing[0][1])
+        return "next video"
+    return None
+
+
 def press(run, key: str) -> None:
     run(["osascript", "-l", "JavaScript", "-e", _JXA.replace("{k}", str(KEYS[key]))])
 
 
 def handle(action: str, run) -> str | None:
     """Do the action on the active media. None means: nothing to control, the caller falls back."""
+    tabs = browser_tabs(run)
+    if tabs:  # Arc answers: control the page itself, no guessing about what the media key reaches
+        said = _handle_tabs(action, tabs, run)
+        if said:
+            return said
     playing = audio_playing(run)
     if action == "pause":
         if not playing:
