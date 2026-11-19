@@ -1,0 +1,5 @@
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn javax.naming.**
+-keep class com.google.gson.** { *; }

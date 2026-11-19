@@ -1,0 +1,102 @@
+package kai.protocol
+
+import com.google.gson.JsonObject
+
+data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject)
+data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
+
+/**
+ * The phone side of the protocol. Mirrors scripts/fake_phone.py.
+ * `now` is seconds since the epoch; tests may replace it.
+ */
+class PhoneClient(
+    private val store: StateStore,
+    private val relay: RelayClient = RelayClient(),
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+) {
+    fun keys(): Keys = store.loadKeys() ?: Keys.generate().also { store.saveKeys(it) }
+
+    fun phoneFingerprint(): String {
+        val k = keys()
+        return Protocol.fingerprint(b64(k.signPub), b64(k.boxPub))
+    }
+
+    fun pair(payload: PairPayload): PairResult {
+        val k = keys()
+        val sign = b64(k.signPub)
+        val box = b64(k.boxPub)
+        val body = JsonObject().apply {
+            addProperty("pair_id", payload.pairId); addProperty("token", payload.token)
+            addProperty("phone_sign", sign); addProperty("phone_box", box)
+            addProperty("sig", Protocol.pairFinishSig(k, payload.pairId, payload.token))
+        }
+        val mac = relay.post(payload.relay, "/pair/finish", body)
+        val macSign = mac["mac_sign"].asString
+        val macBox = mac["mac_box"].asString
+        store.savePair(PairState(payload.relay, payload.pairId, macSign, macBox, 0, 0))
+        return PairResult(Protocol.fingerprint(sign, box), Protocol.fingerprint(macSign, macBox))
+    }
+
+    fun isPaired() = store.loadPair() != null
+
+    /** Sends a ping. `forceSeq` > 0 overrides the counter (tests only). Returns the seq used. */
+    fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long {
+        val pair = store.loadPair() ?: throw ProtocolException("not paired")
+        val seq = if (forceSeq > 0) forceSeq else pair.sendSeq + 1
+        store.savePair(pair.copy(sendSeq = seq))
+        val env = Protocol.buildEnvelope(
+            keys(), pair, seq, mapOf("type" to "ping", "text" to text), now() + expiresIn,
+        )
+        relay.post(pair.relay, "/send", env.toJson())
+        return seq
+    }
+
+    /**
+     * One long poll. Verifies, decrypts, advances last_seen and acks.
+     * A bad or replayed envelope is skipped, never delivered.
+     */
+    fun poll(waitSeconds: Int = 25): List<Received> {
+        var pair = store.loadPair() ?: throw ProtocolException("not paired")
+        val k = keys()
+        val ts = now()
+        val data = relay.get(pair.relay, "/poll", mapOf(
+            "pair" to pair.pairId, "from" to "phone", "after" to pair.lastSeen.toString(),
+            "ts" to ts.toString(), "wait" to waitSeconds.toString(),
+            "sig" to Protocol.signLabel(k, "poll", pair.pairId, "phone", pair.lastSeen, ts),
+        ))
+        val out = mutableListOf<Received>()
+        for (el in data["messages"].asJsonArray) {
+            val env = try { Envelope.fromJson(el.asJsonObject) } catch (e: Exception) { continue }
+            if (env.seq <= pair.lastSeen) continue
+            if (env.expires < now()) continue
+            val msg = try { Protocol.openEnvelope(k, pair, env) } catch (e: ProtocolException) { continue }
+            pair = pair.copy(lastSeen = env.seq)
+            store.savePair(pair)
+            ack(pair, k)
+            out += Received(env.seq, msg["type"]?.takeIf { it.isJsonPrimitive }?.asString,
+                msg["ack"]?.takeIf { it.isJsonPrimitive }?.asString, msg)
+        }
+        return out
+    }
+
+    private fun ack(pair: PairState, k: Keys) {
+        val ts = now()
+        relay.post(pair.relay, "/ack", JsonObject().apply {
+            addProperty("pair_id", pair.pairId); addProperty("from", "phone")
+            addProperty("upto", pair.lastSeen); addProperty("ts", ts)
+            addProperty("sig", Protocol.signLabel(k, "ack", pair.pairId, "phone", pair.lastSeen, ts))
+        })
+    }
+
+    /** Polls until a pong arrives or the timeout ends. Returns everything received. */
+    fun waitForPong(timeoutSeconds: Int): List<Received> {
+        val deadline = now() + timeoutSeconds
+        val all = mutableListOf<Received>()
+        while (now() < deadline) {
+            val got = poll(minOf(25L, deadline - now() + 1).toInt())
+            all += got
+            if (got.any { it.type == "pong" }) return all
+        }
+        return all
+    }
+}

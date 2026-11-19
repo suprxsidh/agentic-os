@@ -1,0 +1,20 @@
+{
+  "sign_seed": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "box_secret": "ZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4Q=",
+  "sign_pk": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+  "box_pk": "VxR2nRFr92Q2rnS8eT0sMK0ZA8WaxSc4BcfiaYtBDDY=",
+  "plaintext": "{\"type\": \"pong\", \"ack\": \"vector\"}",
+  "sealed": "W0wYe7ImKG4oFLB9hSK6X02fyDaNJa0EvjMfggtoCw/odhrcnAGoTG84zlDB8TcnHcdiV0VkC16LUrb28jJC6l5QCO09Oz3Bw68ELqxkBg0j",
+  "sig_message": "pair_id|mac|7|1900000000|abcdef|Y2lwaGVy",
+  "signature": "B6rCzT9bFts4MBdXlzf+jfwYO546ESQswOZ7M/tm4nI5+0vhEvY2dPUYnL7F0KLzX+LMBpxaVFTCADoRv/8kBg==",
+  "fingerprint": "b1b4-1d72-4a35-f2a3-0e95",
+  "envelope": {
+    "pair_id": "pid1",
+    "from": "mac",
+    "seq": 7,
+    "expires": 1900000000,
+    "nonce": "0a0b0c0d0e0f101112131415",
+    "ciphertext": "W0wYe7ImKG4oFLB9hSK6X02fyDaNJa0EvjMfggtoCw/odhrcnAGoTG84zlDB8TcnHcdiV0VkC16LUrb28jJC6l5QCO09Oz3Bw68ELqxkBg0j",
+    "sig": "yvE7FC08OGL/W+7fHSNH+rXc0i6782lm3Qbz+t3o+TvexTHAXUN4UrweYv3UdPhUVouv8QzViRhG/dvuj0xtBg=="
+  }
+}
