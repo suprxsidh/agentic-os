@@ -68,10 +68,10 @@ Each block ships alone, with tests written by a different agent from this spec. 
 |---|---|---|
 | 1 | Relay, pairing, "ping" | Sleep the Mac, send ping, wake, phone gets "pong" |
 | 2 | Text command through hands, reply back | "volume 30" works from the phone |
-| 3 | Push alerts, approval inbox, tier 2 taps | WhatsApp send needs a tap |
-| 4 | Files: browse, search, fetch, upload | Fetch a work file, read-only |
-| 5 | Claude session relay, permission prompts | Answer a prompt from the phone |
-| 6 | Voice (Android speech, headphones) | Spoken command runs |
+| 3 | Voice first: speak to Kai on the phone, hear the reply (moved up 2026-11-19: he will mostly speak, rarely type) | Spoken "volume 30" runs; reply is spoken |
+| 4 | Push alerts, approval inbox, tier 2 taps | WhatsApp send needs a tap |
+| 5 | Files: browse, search, fetch, upload | Fetch a work file, read-only |
+| 6 | Claude session relay, permission prompts | Answer a prompt from the phone |
 | 7 | Parity sweep over the feature table | Every row passes a scenario |
 
 ## Open questions
