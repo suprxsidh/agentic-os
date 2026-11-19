@@ -20,6 +20,9 @@ import javax.crypto.spec.GCMParameterSpec
 /** Thrown when the Keystore key needs a fresh fingerprint or PIN. */
 class LockedException : Exception("locked")
 
+/** Thrown when Android dropped the key (for example, fingerprints changed). Keys are gone: pair again. */
+class InvalidatedException : Exception("phone key invalidated; pair again")
+
 /**
  * AES-GCM key in the Android Keystore. Every use needs user auth no older than 60 s.
  */
@@ -45,6 +48,8 @@ class Vault {
     fun probe() {
         try {
             Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, key())
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            throw InvalidatedException()
         } catch (e: UserNotAuthenticatedException) {
             throw LockedException()
         } catch (e: java.security.InvalidKeyException) {
@@ -56,7 +61,7 @@ class Vault {
     /** Returns iv(12) || ciphertext. */
     fun wrap(plain: ByteArray): ByteArray {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
-        try { c.init(Cipher.ENCRYPT_MODE, key()) } catch (e: java.security.InvalidKeyException) { throw LockedException() }
+        try { c.init(Cipher.ENCRYPT_MODE, key()) } catch (e: java.security.InvalidKeyException) { throw classify(e) }
         return c.iv + c.doFinal(plain)
     }
 
@@ -64,8 +69,19 @@ class Vault {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         try {
             c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob.copyOfRange(0, 12)))
-        } catch (e: java.security.InvalidKeyException) { throw LockedException() }
+        } catch (e: java.security.InvalidKeyException) { throw classify(e) }
         return c.doFinal(blob, 12, blob.size - 12)
+    }
+
+    private fun classify(e: java.security.InvalidKeyException): Exception = when (e) {
+        is android.security.keystore.KeyPermanentlyInvalidatedException -> InvalidatedException()
+        is UserNotAuthenticatedException -> LockedException()
+        else -> e
+    }
+
+    /** Remove the Keystore key (after invalidation), so a fresh one is made on the next pair. */
+    fun reset() {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
     }
 }
 
@@ -89,8 +105,7 @@ class AppStore(private val dir: File, private val vault: Vault) : StateStore {
     }
 
     override fun saveKeys(keys: Keys) {
-        dir.mkdirs()
-        keyFile.writeBytes(vault.wrap(keys.signSeed + keys.boxSecret))
+        kai.protocol.writeAtomic(keyFile, vault.wrap(keys.signSeed + keys.boxSecret))
         cached = keys
     }
 
@@ -103,10 +118,9 @@ class AppStore(private val dir: File, private val vault: Vault) : StateStore {
 
     @Synchronized
     override fun savePair(pair: PairState) {
-        dir.mkdirs()
-        pairFile.writeText(Protocol.gson.toJson(mapOf(
+        kai.protocol.writeAtomic(pairFile, Protocol.gson.toJson(mapOf(
             "relay" to pair.relay, "pair_id" to pair.pairId, "mac_sign" to pair.macSign,
-            "mac_box" to pair.macBox, "send_seq" to pair.sendSeq, "last_seen" to pair.lastSeen)))
+            "mac_box" to pair.macBox, "send_seq" to pair.sendSeq, "last_seen" to pair.lastSeen)).toByteArray())
     }
 
     override fun clear() { keyFile.delete(); pairFile.delete(); cached = null }

@@ -14,7 +14,12 @@ class FileStore(private val dir: File) : StateStore {
         if (!f.exists()) {
             Files.createFile(f.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         }
-        f.writeText(data)
+        val tmp = File(dir, "$name.tmp")
+        if (!tmp.exists()) {
+            Files.createFile(tmp.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        }
+        tmp.writeText(data)
+        Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 
     private fun read(name: String): JsonObject? =

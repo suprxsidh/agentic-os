@@ -14,7 +14,11 @@ class PhoneClient(
     private val relay: RelayClient = RelayClient(),
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
-    fun keys(): Keys = store.loadKeys() ?: Keys.generate().also { store.saveKeys(it) }
+    fun keys(): Keys = store.loadKeys()
+        ?: if (store.loadPair() != null) throw ProtocolException("keys missing for an existing pair; pair again")
+        else Keys.generate().also { store.saveKeys(it) }
+
+    fun macFingerprint(): String? = store.loadPair()?.let { Protocol.fingerprint(it.macSign, it.macBox) }
 
     fun phoneFingerprint(): String {
         val k = keys()
@@ -33,6 +37,11 @@ class PhoneClient(
         val mac = relay.post(payload.relay, "/pair/finish", body)
         val macSign = mac["mac_sign"].asString
         val macBox = mac["mac_box"].asString
+        // The QR is scanned in person; the relay is not trusted. Its Mac keys must equal the QR's.
+        if (payload.macSign == null || payload.macBox == null)
+            throw ProtocolException("pairing code lacks the Mac keys")
+        if (macSign != payload.macSign || macBox != payload.macBox)
+            throw ProtocolException("relay returned different Mac keys than the pairing code; not paired")
         store.savePair(PairState(payload.relay, payload.pairId, macSign, macBox, 0, 0))
         return PairResult(Protocol.fingerprint(sign, box), Protocol.fingerprint(macSign, macBox))
     }
@@ -41,9 +50,8 @@ class PhoneClient(
 
     /** Sends a ping. `forceSeq` > 0 overrides the counter (tests only). Returns the seq used. */
     fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long {
-        val pair = store.loadPair() ?: throw ProtocolException("not paired")
-        val seq = if (forceSeq > 0) forceSeq else pair.sendSeq + 1
-        store.savePair(pair.copy(sendSeq = seq))
+        val pair = store.updatePair { it.copy(sendSeq = if (forceSeq > 0) forceSeq else it.sendSeq + 1) }
+        val seq = pair.sendSeq
         val env = Protocol.buildEnvelope(
             keys(), pair, seq, mapOf("type" to "ping", "text" to text), now() + expiresIn,
         )
@@ -70,9 +78,8 @@ class PhoneClient(
             if (env.seq <= pair.lastSeen) continue
             if (env.expires < now()) continue
             val msg = try { Protocol.openEnvelope(k, pair, env) } catch (e: ProtocolException) { continue }
-            pair = pair.copy(lastSeen = env.seq)
-            store.savePair(pair)
-            ack(pair, k)
+            pair = store.updatePair { it.copy(lastSeen = maxOf(it.lastSeen, env.seq)) }
+            try { ack(pair, k) } catch (e: Exception) { /* relay keeps it; after=lastSeen skips it next poll */ }
             out += Received(env.seq, msg["type"]?.takeIf { it.isJsonPrimitive }?.asString,
                 msg["ack"]?.takeIf { it.isJsonPrimitive }?.asString, msg)
         }

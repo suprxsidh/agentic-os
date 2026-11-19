@@ -70,6 +70,9 @@ def cmd_pair(a):
     if r.status_code != 200:
         sys.exit(f"pair failed: {r.status_code} {r.text}")
     mac = r.json()
+    # The QR is scanned in person; the relay is not trusted. Its Mac keys must equal the QR's.
+    if (mac.get("mac_sign"), mac.get("mac_box")) != (p.get("sign"), p.get("box")):
+        sys.exit("pair refused: relay returned different Mac keys than the pairing code")
     save("pair.json", {"relay": p["relay"], "pair_id": p["pair_id"], "mac_sign": mac["mac_sign"],
                        "mac_box": mac["mac_box"], "send_seq": 0, "last_seen": 0})
     print(f"paired. phone fingerprint: {fp(my_sign, my_box)}  mac fingerprint: {fp(mac['mac_sign'], mac['mac_box'])}")

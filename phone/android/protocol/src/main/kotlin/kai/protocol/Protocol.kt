@@ -31,6 +31,20 @@ interface StateStore {
     fun loadPair(): PairState?
     fun savePair(pair: PairState)
     fun clear()
+
+    /** Read, change and save the pair in one step, so a ping and a poll never undo each other. */
+    fun updatePair(change: (PairState) -> PairState): PairState = synchronized(this) {
+        val pair = loadPair() ?: throw ProtocolException("not paired")
+        change(pair).also { savePair(it) }
+    }
+}
+
+/** Write a file through a temp file and a rename, so a crash never leaves half a file. */
+fun writeAtomic(f: java.io.File, bytes: ByteArray) {
+    f.parentFile?.mkdirs()
+    val tmp = java.io.File(f.parentFile, f.name + ".tmp")
+    tmp.writeBytes(bytes)
+    if (!tmp.renameTo(f)) { f.delete(); check(tmp.renameTo(f)) { "cannot replace ${f.name}" } }
 }
 
 /** In-memory store, for tests. */

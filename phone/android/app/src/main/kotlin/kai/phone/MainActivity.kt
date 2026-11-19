@@ -62,6 +62,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // No screenshots or recents thumbnails of Kai screens.
+        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE)
         store = AppStore(filesDir, vault)
         phone = PhoneClient(store)
         paired = store.loadPair() != null
@@ -74,7 +77,14 @@ class MainActivity : FragmentActivity() {
             try {
                 unlock()
                 phoneFp = withContext(Dispatchers.IO) { phone.phoneFingerprint() }
+                macFp = withContext(Dispatchers.IO) { phone.macFingerprint() } ?: ""
                 if (paired) startPolling()
+            } catch (e: InvalidatedException) {
+                // Android dropped the key (fingerprints changed). Old keys are unreadable: start over.
+                withContext(Dispatchers.IO) { store.clear(); vault.reset() }
+                paired = false
+                macFp = ""
+                status = "Phone key was reset by Android. Run `agentic phone revoke` on the Mac, then pair again."
             } catch (e: Exception) {
                 status = "Locked: ${e.message}"
             }
