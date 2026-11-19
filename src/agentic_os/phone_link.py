@@ -1,0 +1,382 @@
+"""Mac side of the Kai phone link (block 1a).
+
+Keys: Ed25519 (signing) and X25519 (sealed box) via PyNaCl. They live in
+~/.config/agentic-os/phone/ (mode 0600), never in ~/brain. The relay sees
+sealed bytes only. Message text is data: nothing here runs a shell.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+
+import httpx
+from nacl.public import PrivateKey, PublicKey, SealedBox
+from nacl.signing import SigningKey, VerifyKey
+from nacl.exceptions import BadSignatureError, CryptoError
+
+from .config import brain_root, state_dir
+
+DEFAULT_TTL_S = 7 * 24 * 3600
+POLL_URL_TIMEOUT_S = 35
+
+
+class PhoneError(Exception):
+    pass
+
+
+# ---------- paths and files ----------
+
+def phone_dir() -> Path:
+    env = os.environ.get("AGENTIC_PHONE_DIR")
+    d = Path(env).expanduser() if env else state_dir() / "phone"
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    return d
+
+
+def log_path() -> Path:
+    env = os.environ.get("PHONE_LOG_PATH")
+    return Path(env).expanduser() if env else brain_root() / "kai" / "phone_log.jsonl"
+
+
+def relay_url() -> str:
+    url = os.environ.get("PHONE_RELAY_URL", "").rstrip("/")
+    if not url:
+        raise PhoneError("PHONE_RELAY_URL is not set")
+    return url
+
+
+def _write_private(path: Path, data: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(data)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def log_event(kind: str, **fields) -> None:
+    """Append one row to the phone log (mode 0600)."""
+    p = log_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    row = {"ts": int(time.time()), "kind": kind, **fields}
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, (json.dumps(row, ensure_ascii=False) + "\n").encode())
+    finally:
+        os.close(fd)
+    os.chmod(p, 0o600)
+
+
+# ---------- keys ----------
+
+def _b64(b: bytes) -> str:
+    return base64.b64encode(b).decode()
+
+
+def _unb64(s: str) -> bytes:
+    return base64.b64decode(s)
+
+
+def load_keys() -> tuple[SigningKey, PrivateKey]:
+    """Load the Mac keys, creating them on first use."""
+    p = phone_dir() / "keys.json"
+    if not p.exists():
+        data = {"sign": _b64(bytes(SigningKey.generate())), "box": _b64(bytes(PrivateKey.generate()))}
+        _write_private(p, json.dumps(data))
+    data = json.loads(p.read_text())
+    return SigningKey(_unb64(data["sign"])), PrivateKey(_unb64(data["box"]))
+
+
+def public_keys() -> tuple[str, str]:
+    sk, bk = load_keys()
+    return _b64(bytes(sk.verify_key)), _b64(bytes(bk.public_key))
+
+
+def fingerprint(sign_pk: str, box_pk: str) -> str:
+    h = hashlib.sha256(_unb64(sign_pk) + _unb64(box_pk)).hexdigest()[:20]
+    return "-".join(h[i:i + 4] for i in range(0, 20, 4))
+
+
+# ---------- pair state ----------
+
+def _pair_file() -> Path:
+    return phone_dir() / "pair.json"
+
+
+def load_pair() -> dict | None:
+    p = _pair_file()
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text())
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_pair(pair: dict) -> None:
+    _write_private(_pair_file(), json.dumps(pair))
+
+
+def _paired() -> dict:
+    pair = load_pair()
+    if not pair or pair.get("state") != "paired":
+        raise PhoneError("not paired; run `agentic phone pair`")
+    return pair
+
+
+# ---------- envelope ----------
+
+def _canon(env: dict) -> bytes:
+    return "|".join(str(env[k]) for k in ("pair_id", "from", "seq", "expires", "nonce", "ciphertext")).encode()
+
+
+def seal(pair: dict, message: dict, seq: int, ttl: int = DEFAULT_TTL_S) -> dict:
+    """Seal a message to the phone and sign the envelope."""
+    sk, _ = load_keys()
+    box = SealedBox(PublicKey(_unb64(pair["phone_box"])))
+    env = {
+        "pair_id": pair["pair_id"], "from": "mac", "seq": seq,
+        "expires": int(time.time()) + ttl,
+        "nonce": secrets.token_hex(12),
+        "ciphertext": _b64(box.encrypt(json.dumps(message).encode())),
+    }
+    env["sig"] = _b64(sk.sign(_canon(env)).signature)
+    return env
+
+
+def verify_envelope(pair: dict, env: dict) -> bool:
+    try:
+        if env.get("from") != "phone" or env.get("pair_id") != pair["pair_id"]:
+            return False
+        VerifyKey(_unb64(pair["phone_sign"])).verify(_canon(env), _unb64(env["sig"]))
+        return True
+    except (BadSignatureError, KeyError, ValueError, TypeError):
+        return False
+
+
+def open_envelope(pair: dict, env: dict) -> dict:
+    """Verify the signature, then decrypt. Raises PhoneError on any failure."""
+    if not verify_envelope(pair, env):
+        raise PhoneError("bad signature")
+    _, bk = load_keys()
+    try:
+        plain = SealedBox(bk).decrypt(_unb64(env["ciphertext"]))
+        msg = json.loads(plain)
+    except (CryptoError, ValueError) as e:
+        raise PhoneError("cannot decrypt") from e
+    if not isinstance(msg, dict):
+        raise PhoneError("bad payload")
+    return msg
+
+
+# ---------- relay calls ----------
+
+def _post(path: str, body: dict, timeout: float = 15) -> dict:
+    r = httpx.post(relay_url() + path, json=body, timeout=timeout)
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code != 200:
+        raise PhoneError(f"relay {path} refused: {r.status_code} {data.get('error', '')}".strip())
+    return data
+
+
+def _signed(label: str, *parts) -> str:
+    sk, _ = load_keys()
+    return _b64(sk.sign("|".join([label, *map(str, parts)]).encode()).signature)
+
+
+# ---------- pairing ----------
+
+def pair_begin(url: str | None = None) -> dict:
+    """Register a pending pair. Returns the QR payload (includes the one-time token)."""
+    relay = (url or relay_url()).rstrip("/")
+    os.environ.setdefault("PHONE_RELAY_URL", relay)
+    sign_pk, box_pk = public_keys()
+    pair_id = secrets.token_hex(16)
+    token = secrets.token_urlsafe(24)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    sig = _signed("pair-start", pair_id, sign_pk, box_pk, token_hash)
+    _post("/pair/start", {"pair_id": pair_id, "op": "create", "mac_sign": sign_pk, "mac_box": box_pk,
+                          "token_hash": token_hash, "sig": sig})
+    _save_pair({"relay": relay, "pair_id": pair_id, "state": "pending",
+                "send_seq": 0, "last_seen_seq": 0})
+    return {"relay": relay, "pair_id": pair_id, "token": token, "sign": sign_pk, "box": box_pk}
+
+
+def pair_wait(timeout: float = 120, interval: float = 2) -> tuple[str, str] | None:
+    """Wait for the phone to finish pairing. Returns its public keys, or None on timeout."""
+    pair = load_pair()
+    if not pair or pair.get("state") != "pending":
+        raise PhoneError("no pending pair")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        ts = int(time.time())
+        data = _post("/pair/start", {"pair_id": pair["pair_id"], "op": "check", "ts": ts,
+                                      "sig": _signed("pair-check", pair["pair_id"], ts)})
+        if data.get("state") == "paired" and data.get("phone_sign"):
+            return data["phone_sign"], data["phone_box"]
+        time.sleep(interval)
+    return None
+
+
+def pair_confirm(phone_sign: str, phone_box: str) -> None:
+    pair = load_pair()
+    if not pair or pair.get("state") != "pending":
+        raise PhoneError("no pending pair")
+    pair.update(state="paired", phone_sign=phone_sign, phone_box=phone_box)
+    _save_pair(pair)
+    log_event("paired", pair_id=pair["pair_id"], phone_fp=fingerprint(phone_sign, phone_box))
+
+
+# ---------- send, drain, revoke ----------
+
+def send(message: dict, ttl: int = DEFAULT_TTL_S) -> int:
+    pair = _paired()
+    pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
+    _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
+    env = seal(pair, message, pair["send_seq"], ttl)
+    _post("/send", env)
+    log_event("sent", seq=pair["send_seq"], type=message.get("type"), message=message)
+    return pair["send_seq"]
+
+
+def _poll(pair: dict, after: int, wait: int) -> list[dict]:
+    ts = int(time.time())
+    sig = _signed("poll", pair["pair_id"], "mac", after, ts)
+    r = httpx.get(pair["relay"] + "/poll", timeout=POLL_URL_TIMEOUT_S, params={
+        "pair": pair["pair_id"], "from": "mac", "after": after, "ts": ts, "wait": wait, "sig": sig})
+    if r.status_code != 200:
+        raise PhoneError(f"relay /poll refused: {r.status_code}")
+    return r.json().get("messages", [])
+
+
+def _ack(pair: dict, upto: int) -> None:
+    ts = int(time.time())
+    _post("/ack", {"pair_id": pair["pair_id"], "from": "mac", "upto": upto, "ts": ts,
+                   "sig": _signed("ack", pair["pair_id"], "mac", upto, ts)})
+
+
+def drain(wait: int = 0) -> dict:
+    """Fetch queued phone messages, check them, answer pings, ack the relay."""
+    retry_pending_revoke()
+    pair = _paired()
+    last = int(pair.get("last_seen_seq", 0))
+    result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0}
+    envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
+    top = last
+    for env in envs:
+        seq = env.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            result["rejected"] += 1
+            continue
+        top = max(top, seq)
+        if not verify_envelope(pair, env):
+            result["rejected"] += 1
+            log_event("rejected", seq=seq, reason="bad signature")
+            continue
+        if seq <= last:
+            result["rejected"] += 1
+            log_event("rejected", seq=seq, reason="replay")
+            continue
+        if seq > last + 1:
+            alert = f"sequence gap: expected {last + 1}, got {seq}"
+            result["alerts"].append(alert)
+            log_event("alert", reason=alert)
+        last = seq
+        if int(env.get("expires", 0)) <= time.time():
+            result["expired"] += 1
+            log_event("expired", seq=seq)
+            continue
+        try:
+            msg = open_envelope(pair, env)
+        except PhoneError as e:
+            result["rejected"] += 1
+            log_event("rejected", seq=seq, reason=str(e))
+            continue
+        result["received"] += 1
+        log_event("received", seq=seq, type=msg.get("type"), message=msg)
+        if msg.get("type") == "ping":
+            fresh = _paired()
+            fresh["last_seen_seq"] = last
+            _save_pair(fresh)
+            send({"type": "pong", "ack": seq, "ts": int(time.time())})
+            result["pongs"] += 1
+    pair = _paired()
+    pair["last_seen_seq"] = max(int(pair.get("last_seen_seq", 0)), last)
+    _save_pair(pair)
+    if top > 0 and envs:
+        _ack(pair, top)
+    return result
+
+
+def _pending_file() -> Path:
+    return phone_dir() / "revoke_pending.json"
+
+
+def _post_revoke(pair_id: str, relay: str) -> bool:
+    """Ask the relay to forget one pair. True when the relay confirms (or no longer knows it)."""
+    ts = int(time.time())
+    try:
+        r = httpx.post(relay + "/pair/start", timeout=15, json={
+            "pair_id": pair_id, "op": "revoke", "ts": ts,
+            "sig": _signed("pair-revoke", pair_id, ts)})
+    except (httpx.HTTPError, PhoneError):
+        return False
+    return r.status_code in (200, 404)
+
+
+def retry_pending_revoke() -> bool:
+    """Retry a saved revoke. True when none is pending or the relay now confirms."""
+    p = _pending_file()
+    if not p.exists():
+        return True
+    try:
+        note = json.loads(p.read_text())
+        pair_id, relay = note["pair_id"], note["relay"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not _post_revoke(pair_id, relay):
+        return False
+    p.unlink(missing_ok=True)
+    log_event("revoke_confirmed", pair_id=pair_id)
+    return True
+
+
+def revoke() -> bool:
+    """Tell the relay to forget the pair, then delete the local pair file. Returns relay success.
+
+    If the relay is unreachable, a 0600 marker keeps the revoke pending; drain and status retry it."""
+    pair = load_pair()
+    if not pair:
+        return False
+    relay = pair.get("relay") or relay_url()
+    ok = _post_revoke(pair["pair_id"], relay)
+    if not ok:
+        _write_private(_pending_file(), json.dumps({"pair_id": pair["pair_id"], "relay": relay}))
+    _pair_file().unlink(missing_ok=True)
+    log_event("revoked", pair_id=pair["pair_id"], relay_ok=ok)
+    return ok
+
+
+def status() -> dict:
+    retry_pending_revoke()
+    pending = _pending_file().exists()
+    pair = load_pair()
+    if not pair:
+        return {"state": "unpaired", "revoke": "revoke pending"} if pending else {"state": "unpaired"}
+    out = {"state": pair.get("state"), "relay": pair.get("relay"), "pair_id": pair.get("pair_id"),
+           "sent": pair.get("send_seq", 0), "last_seen_seq": pair.get("last_seen_seq", 0)}
+    if pending:
+        out["revoke"] = "revoke pending"
+    if pair.get("phone_sign"):
+        out["phone_fp"] = fingerprint(pair["phone_sign"], pair["phone_box"])
+    return out

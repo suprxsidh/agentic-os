@@ -1,0 +1,11 @@
+name = "agentic-phone-relay"
+main = "src/index.js"
+compatibility_date = "2026-05-01"
+
+[[durable_objects.bindings]]
+name = "PAIR"
+class_name = "PairDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PairDO"]

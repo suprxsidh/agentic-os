@@ -474,6 +474,9 @@ def main(argv: list[str] | None = None) -> int:
     p_led.add_argument("action", choices=["list", "undo", "check"])
     p_led.add_argument("id", nargs="?")
 
+    p_phone = sub.add_parser("phone", help="Kai phone link: pair, status, drain, revoke")
+    p_phone.add_argument("action", choices=["pair", "status", "drain", "revoke"])
+
     p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
     p_hands.add_argument("text", nargs="*")
     p_hands.add_argument("--dry-run", action="store_true",
@@ -485,6 +488,10 @@ def main(argv: list[str] | None = None) -> int:
 
         text = " ".join(args.text)
         return hands.run_dry(text) if args.dry_run else hands.run(text)
+    if args.cmd == "phone":
+        from . import phone_cli
+
+        return phone_cli.run(args)
     if args.cmd == "release":
         from . import release
 
