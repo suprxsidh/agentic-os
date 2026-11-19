@@ -38,7 +38,7 @@ Written by a different agent from this plan.
 3. Fingerprint string equals Python's for the same keys.
 4. End to end on JVM against local relay: pair, ping, Mac drain, pong verified.
 5. Replay: Kotlin phone refuses a pong whose seq is not above `last_seen`.
-6. App build: `./gradlew assembleDebug` succeeds; the debug APK is under 15 MB.
+6. App build: `./gradlew assembleDebug` succeeds; the debug APK is under 25 MB (ML Kit keep rules).
 
 ## Human steps (you)
 

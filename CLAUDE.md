@@ -243,7 +243,7 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 
 - Relay: Cloudflare Worker `agentic-phone-relay` at `https://agentic-phone-relay.suprasidh-das.workers.dev` (personal account, free plan). Code: `phone/relay/`; deploy with `npx wrangler deploy` there. `PHONE_RELAY_URL` is in `.env`.
 - Mac side: `phone_link.py`, CLI `agentic phone pair|status|drain|revoke`. Spec: `docs/superpowers/specs/2026-11-19-kai-phone-app.md`.
-- `agentd` (`PhoneScheduler`) drains every 60 s and 15 s and 45 s after wake. Zero LLM. Log lines only on messages or error changes.
+- `agentd` (`PhoneScheduler`) drains every 10 s and 15 s and 45 s after wake. Zero LLM. Log lines only on messages or error changes.
 - One drain at a time: a file lock (`drain.lock`) stops duplicate pongs. Relay calls use the pair file's relay, not env.
 - Stand-in phone: `scripts/fake_phone.py`, state in `~/.config/agentic-os/fake_phone`. Log: `~/brain/kai/phone_log.jsonl`.
 - Phone tests (`tests/phone/`) start `wrangler dev`; about 2 min.

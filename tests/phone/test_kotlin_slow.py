@@ -36,7 +36,7 @@ def test_kotlin_phone_end_to_end_against_local_relay():
     assert "PASS" in r.stdout
 
 
-def test_debug_apk_builds_and_is_under_15mb():
+def test_debug_apk_builds_and_is_under_25mb():
     _need_java()
     if not Path(_env()["ANDROID_HOME"]).exists():
         pytest.skip("Android SDK missing")
@@ -45,4 +45,5 @@ def test_debug_apk_builds_and_is_under_15mb():
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     assert APK.exists(), f"missing {APK}"
     size = APK.stat().st_size
-    assert 0 < size < 15 * 1024 * 1024, f"APK is {size} bytes"
+    # 25 MB: ML Kit keep rules (scan crash fix, 2026-11-19) took it from 11.8 to 21.8 MB
+    assert 0 < size < 25 * 1024 * 1024, f"APK is {size} bytes"

@@ -403,7 +403,7 @@ class ManagerScheduler(NSObject):
             self._busy = False
 
 
-PHONE_DRAIN_SECONDS = 60.0
+PHONE_DRAIN_SECONDS = 10.0  # pong latency while awake; ~8.6k relay requests a day (free plan: 100k)
 PHONE_WAKE_DELAYS = (15.0, 45.0)  # Wi-Fi can take a while after wake; try twice
 
 
@@ -423,7 +423,7 @@ def phone_tick_line(result, last_line):
 
 
 class PhoneScheduler(NSObject):
-    """Drains the phone relay every 60 s and shortly after wake (zero LLM)."""
+    """Drains the phone relay every 10 s and shortly after wake (zero LLM)."""
 
     def start(self) -> None:
         from AppKit import NSWorkspace
@@ -436,7 +436,7 @@ class PhoneScheduler(NSObject):
         NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
             self, "phoneDidWake:", "NSWorkspaceDidWakeNotification", None
         )
-        print("phone: drain every 60 s and on wake", flush=True)
+        print("phone: drain every 10 s and on wake", flush=True)
         self.checkPhone_(None)
 
     def phoneDidWake_(self, note) -> None:
