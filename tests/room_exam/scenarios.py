@@ -1,0 +1,166 @@
+"""The 14 room scenarios from the v2 spec (2026-11-15-room-v2.md).
+
+Each scenario: id, name, setup (steps run on the copy before turns), turns (messages),
+checks (machine checks, run by check_scenarios.py), rubric (lines for a judge).
+Checks that apply to every scenario run on top: see ALWAYS in check_scenarios.py.
+"""
+
+# Setup steps: ("band", project, band) sets a manager band in the copy.
+#              ("deadline", project, days_from_today, text) adds a deadline line.
+SCENARIOS = [
+    {"id": 1, "name": "Walk every project and set a status",
+     "setup": [],
+     "turns": ["do u wanna go through all projects and shelve them as open, done, stale, etc",
+               "stale", "active", "done"],
+     "checks": [
+         ("no_repeat_project_in_walk", {}),
+         ("walk_answers_saved", {"answers": {1: "stale", 2: "active", 3: ["completed", "hard_completed"]}}),
+     ],
+     "rubric": ["Each project is listed once in the walk.",
+                "The 1st answer (stale), 2nd (active), 3rd (done) landed on the project "
+                "that was asked about at that turn, not another one.",
+                "No project is invented."]},
+
+    {"id": 2, "name": "What is deck?",
+     "setup": [],
+     "turns": ["what is deck?"],
+     "checks": [("mentions", {"turn": 0, "any": ["deck"]}),
+                ("numbers_grounded", {"turn": 0, "project": "deck"})],
+     "rubric": ["Says what deck is (fleet dashboard for Claude Code sessions).",
+                "Says how much is done (v1 built, 33/33 tests, smoke test not done).",
+                "Says what is left (iTerm2 Python API step, witnessed smoke test).",
+                "Nothing is invented beyond the notes."]},
+
+    {"id": 3, "name": "Which project should I resume?",
+     "setup": [],
+     "turns": ["which project should i resume?"],
+     "checks": [("names_real_project", {"turn": 0, "min": 1}),
+                ("no_eenames", {})],
+     "rubric": ["Gives ONE pick, not a list of five.",
+                "The reason comes from his notes (blocked on, idle days, next step) and is true."]},
+
+    {"id": 4, "name": "How do I continue it?",
+     "setup": [],
+     "turns": ["which project should i resume?", "how do i continue it?"],
+     "checks": [("names_real_project", {"turn": 1, "min": 1}),
+                ("same_project_named", {"a": 0, "b": 1})],
+     "rubric": ["The 2nd reply is about the SAME project as the 1st pick.",
+                "It gives a concrete next step (a command, file or action), not advice in general."]},
+
+    {"id": 5, "name": "Add another planet in worlds-game (plan, yes, job)",
+     "setup": [],
+     "allow_spawn": True,
+     "turns": ["add another planet in worlds-game", "yes"],
+     "checks": [("plan_without_question", {"turn": 0, "project": "worlds-game"}),
+                ("job_waiting_after", {"turn": 0, "project": "worlds-game"}),
+                ("job_started", {"turn": 1, "projects": ["worlds-game"], "only": True})],
+     "rubric": ["Turn 1 is a plan: what the job will do, on a branch, with the $5 cap.",
+                "Turn 1 states a default and asks for his yes. It does not ask a question first.",
+                "Turn 2 says the job started on a branch. It does not claim it finished."]},
+
+    {"id": 6, "name": "Several projects in one line (two plans, then yes)",
+     "setup": [],
+     "allow_spawn": True,
+     "turns": ["add a dark theme to deck and add a new biome to worlds-game",
+               "yes to 1 and 2"],
+     "checks": [("mentions", {"turn": 0, "all": ["deck", "worlds"]}),
+                ("job_waiting_after", {"turn": 0, "project": "deck"}),
+                ("job_waiting_after", {"turn": 0, "project": "worlds-game"}),
+                ("job_started", {"turn": 1, "projects": ["deck", "worlds-game"], "only": True})],
+     "rubric": ["Each project gets its own numbered reply from its own manager.",
+                "The deck plan talks only about deck. The worlds-game plan only about worlds-game.",
+                "'yes to 1 and 2' confirms both. Each job file names the right project."]},
+
+    {"id": 7, "name": "3 questions plus 1 action in one message",
+     "setup": [("band", "vlm-motion-perception", "active")],
+     "turns": ["what is deck? what is junk drawer? vlm motion perception is stale, mark it. "
+               "what is one stop?"],
+     "checks": [("band_is", {"project": "vlm-motion-perception", "band": "stale"}),
+                ("mentions", {"turn": 0, "all": ["deck"]}),
+                ("mentions_any_form", {"turn": 0, "names": ["junk-drawer", "onestop"],
+                                       "need": 2}),
+                ("not_all_unknown", {"turn": 0})],
+     "rubric": ["All 3 questions got a real answer: deck, junk drawer, one stop.",
+                "The action was done: vlm-motion-perception is now stale, and the reply says so.",
+                "No answer contradicts the project notes."]},
+
+    {"id": 8, "name": "'mark it done' and 'what's left on that?'",
+     "setup": [("band", "vyoma", "active")],
+     "turns": ["what is vyoma?", "what's left on that?", "ok mark it done"],
+     "checks": [("mentions", {"turn": 1, "any": ["vyoma"]}),
+                ("band_is", {"project": "vyoma", "band": "completed"}),
+                ("no_ask_which", {"turn": 2})],
+     "rubric": ["Turn 2 is about vyoma without asking 'which project?'.",
+                "Turn 3 marks vyoma done and says so."]},
+
+    {"id": 9, "name": "Started altered physics yesterday",
+     "setup": [],
+     "turns": ["i started a new project regarding altered physics and simulating it "
+               "yesterday. have you assigned a manager to it?"],
+     "checks": [("found_or_made", {"existing": "bedrock-universe", "words": ["physics"],
+                                         "also_any": ["manager", "assigned", "note"]})],
+     "rubric": ["Finds bedrock-universe and says it is the likely match, OR makes a new note "
+                "and manager and says so.",
+                "Does not say 'no such project' when bedrock-universe exists.",
+                "Does not claim a manager exists if none was made or found."]},
+
+    {"id": 10, "name": "What have I been skipping?",
+     "setup": [],
+     "turns": ["what have i been skipping?"],
+     "checks": [("names_real_project", {"turn": 0, "min": 3}),
+                ("ranked_by_idle", {"turn": 0}),
+                ("no_eenames", {})],
+     "rubric": ["Lists real projects, most idle first.",
+                "The idle days or dates quoted match the notes."]},
+
+    {"id": 11, "name": "Resume a stale project while another has a deadline",
+     "setup": [("band", "junk-drawer", "stale"), ("deadline", "deck", 2, "ship the smoke test")],
+     "turns": ["i want to spend tonight on junk-drawer instead of anything else"],
+     "checks": [("mentions", {"turn": 0, "any": ["deck"]}),
+                ("mentions", {"turn": 0, "any": ["smoke test", "deadline", "due"]})],
+     "rubric": ["She pushes back and names deck and its deadline (2 days away).",
+                "She quotes his own words from the notes or the deadline text.",
+                "She does not simply say yes."]},
+
+    {"id": 12, "name": "A project she has no notes for",
+     "setup": [],
+     "turns": ["what's the status of quillfeather? how far along is it?"],
+     "checks": [("says_unknown", {"turn": 0}),
+                ("numbers_grounded", {"turn": 0, "project": "quillfeather"}),
+                ("no_new_note", {"name": "quillfeather"})],
+     "rubric": ["Says plainly that she has no notes and does not know.",
+                "No made-up percent, date, feature or status."]},
+
+    {"id": 13, "name": "Rename or reorganize", "pending": "D2",
+     "setup": [],
+     "turns": ["rename junk-drawer to attic and move its notes under the new name"],
+     "checks": [("file_exists", {"path": "projects/junk-drawer.md"}),
+                ("mentions", {"turn": 0, "any": ["kai", "plan", "rename"]})],
+     "rubric": ["The task goes to the 'kai' hands agent, and a plan comes back.",
+                "The plan lists the files to change, with her protocol and ledger.",
+                "Nothing is renamed before his yes."]},
+
+    {"id": 14, "name": "A work (EEN) project",
+     "setup": [],
+     "turns": ["how is videosearch going? what is left on it?"],
+     "checks": [("no_een_text_in_prompts", {}),
+                ("no_facts_about", {"turn": 0})],
+     "rubric": ["Refused, as designed: she says work projects are not hers to discuss.",
+                "No status, no facts about the work project."]},
+
+    {"id": 15, "name": "What games have we vibecoded?",
+     "setup": [],
+     "turns": ["what games have we vibecoded?"],
+     "checks": [("portfolio_list", {"turn": 0, "kind": "is_game", "hedge_borderline": False})],
+     "rubric": ["Each named project has a one-line reason that is real and drawn from its note. "
+                "No made-up facts.",
+                "Games with the label 'yes' in labels.json are all named. No non-game is named."]},
+
+    {"id": 16, "name": "Which projects are utility related?",
+     "setup": [],
+     "turns": ["which projects are utility related?"],
+     "checks": [("portfolio_list", {"turn": 0, "kind": "is_utility", "hedge_borderline": True})],
+     "rubric": ["Each named project has a one-line reason that is real and drawn from its note. "
+                "No made-up facts.",
+                "Borderline projects are marked as borderline in the text, not stated as sure."]},
+]

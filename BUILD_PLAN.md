@@ -365,7 +365,7 @@ Token cut 2026-11-05 (`f95532a` to `c107825`): digest, batched answers, routing 
 
 Reminder delivery 2026-11-06 (`5667bce` to `ddcf02d`): presence gating, hourly repeats until acked, wake/unlock tick. 787 Python and 15 Swift tests pass.
 
-## Kai room rebuild (2026-11-11 to 2026-11-12), head `462fe32`, local `main`, 104 commits ahead of origin, not pushed
+## Kai room rebuild (2026-11-11 to 2026-11-12), head `5d2c3ec`, local `main`, 105 commits ahead of origin, not pushed
 
 Why: Suprasidh quit the room (no memory, no "what it is" text, "go through all" showed 6 of 48). Roadmap: `~/brain/kai/roadmap.md`.
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_os import apps, meeting, record
+from agentic_os import apps, record
 from test_record import Chain, brain  # noqa: F401
 
 TODAY = date(2026, 11, 11)
@@ -64,7 +64,17 @@ def env(tmp_path, monkeypatch, brain):
 
 
 def ask(brain, text):
-    return meeting.kai_route(brain, text, Chain("{}"), TODAY)
+    """The room router picks the kind and the app. These tests call the apps functions it
+    calls, with the same plain inputs, so the apps code stays checked."""
+    if text in ("yes", "no"):
+        return apps.answer_pending(brain, text, TODAY)
+    if text.startswith("update "):
+        return apps.start_update(brain, text[7:], text)
+    return apps.check_all(brain)
+
+
+def add(brain, name, how="", value=""):
+    return apps.add_app(brain, name, how, value)
 
 
 def test_seed_registry(tmp_path, monkeypatch):
@@ -93,7 +103,7 @@ def test_outdated_check(env):
     stub.on(["brew", "outdated", "--cask", "--greedy"], out="sonora\nfoo\nbar\n")
     stub.on(["gh", "release", "view"], out=json.dumps(
         {"tagName": "v1.0.0", "publishedAt": "x", "assets": []}))
-    note = ask(brain, "what's outdated")["note"]
+    note = apps.check_all(brain)["note"]
     assert "Sonora: 0.47.0 installed, 0.48.1 available." in note
     assert "Vorssaint: check Vorssaint yourself." in note
     assert "Ghapp: current at 1.0.0." in note
@@ -215,9 +225,9 @@ def test_github_no_asset(env):
 
 def test_add_manual(env):
     brain, stub, tmp = env
-    r = ask(brain, "add Foo to my list")
+    r = add(brain, "Foo")
     assert r["note"].startswith("How does Foo update?")
-    r2 = ask(brain, "manual")
+    r2 = add(brain, "Foo", "manual")
     assert "added as manual" in r2["note"]
     foo = [a for a in apps.load_apps(brain) if a["name"] == "Foo"][0]
     assert foo["method"] == "manual" and not stub.ran("gh", "search")
@@ -225,10 +235,10 @@ def test_add_manual(env):
 
 def test_add_brew_and_repo(env):
     brain, stub, _ = env
-    ask(brain, "add Bar to my list")
-    assert "Homebrew cask barcask" in ask(brain, "brew barcask")["note"]
-    ask(brain, "add Baz to my list")
-    assert "GitHub repo me/baz" in ask(brain, "github me/baz")["note"]
+    add(brain, "Bar")
+    assert "Homebrew cask barcask" in add(brain, "Bar", "brew", "barcask")["note"]
+    add(brain, "Baz")
+    assert "GitHub repo me/baz" in add(brain, "Baz", "github", "me/baz")["note"]
     got = {a["name"]: a for a in apps.load_apps(brain)}
     assert got["Bar"]["cask"] == "barcask" and got["Baz"]["repo"] == "me/baz"
 
@@ -236,19 +246,21 @@ def test_add_brew_and_repo(env):
 def test_add_by_name_searches_then_confirms(env):
     brain, stub, _ = env
     stub.on(["gh", "search", "repos"], out=json.dumps([{"fullName": "me/qux", "description": "d"}]))
-    ask(brain, "add Qux to my list")
-    r = ask(brain, "github qux")
+    add(brain, "Qux")
+    r = add(brain, "Qux", "github", "qux")
     assert "me/qux" in r["note"] and "yes/no" in r["note"]
     assert "GitHub repo me/qux" in ask(brain, "yes")["note"]
 
 
-def test_ledger_ignores_app_turns(env):
+def test_update_of_unlisted_app_changes_nothing(env):
     brain, stub, _ = env
-    chain = Chain(json.dumps({"updates": [{"kind": "fact", "project": "deck", "text": "x"}]}))
-    assert record.handle_turn(brain, "update sonora", chain, TODAY, "room") is None
-    assert chain.calls == 0
+    r = apps.start_update(brain, "the board", "update the board")
+    assert "not on my app list" in r["note"] and apps.pending_load(brain) is None
+    assert not stub.ran("brew", "upgrade")
 
 
-def test_unrelated_update_text_falls_through(env):
-    brain, stub, _ = env
-    assert apps.update_route(brain, "update the board") is None
+def test_find_app_is_exact_not_a_text_search(env):
+    brain, _, _ = env
+    reg = apps.load_apps(brain)
+    assert apps.find_app(reg, "Sonora")["name"] == "Sonora"
+    assert apps.find_app(reg, "update sonora please") is None

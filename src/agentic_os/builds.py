@@ -17,7 +17,8 @@ from pathlib import Path
 from agentic_os import dispatch, managers
 from agentic_os.managers import _check_name
 
-STATUSES = ("running", "finished", "failed", "ready", "stopped")
+WAITING = "waiting for you"  # a plan he has not said yes to; no branch, no process
+STATUSES = ("running", "finished", "failed", "ready", "stopped", WAITING)
 OPEN_STATUSES = ("running", "finished", "failed")
 _BUILD = re.compile(r"^\s*BUILD(?:\s+(sonnet|opus))?\s*:\s*(\S.*?)\s*$", re.I | re.S)
 
@@ -163,7 +164,15 @@ DENIED_TOOLS = ("Bash(git push*)", "Bash(git checkout main*)", "Bash(git switch 
                 "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
                 "Bash(rm -rf*)")
 RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
-         "Commit your work. Never push. End with a 3-line summary.")
+         "Commit your work. Never push. If a doubt blocks you, stop and make your last line "
+         "`DOUBT: <your question>`. End with a 3-line summary.")
+_DOUBT = re.compile(r"^\s*DOUBT:\s*(\S.*?)\s*$", re.M)
+
+
+def doubt_of(text: str) -> str:
+    """The question in the last `DOUBT:` line of a job's final text, or ''."""
+    found = _DOUBT.findall(text or "")
+    return _one_line(found[-1])[:300] if found else ""
 
 
 def _claude_binary() -> str:
@@ -204,13 +213,13 @@ def _slug(request: str) -> str:
 
 
 def start_job(brain_root: Path, project: str, request: str, model: str, now: str,
-              spawn=subprocess.Popen) -> Job:
+              spawn=subprocess.Popen, folder: str | None = None) -> Job:
     _check_name(project)
     if model not in CAPS:
         raise ValueError(f"unknown model {model!r}")
     if managers.is_een(brain_root, project):
         raise PermissionError(f"{project} is a work project; Kai does not build it")
-    path = managers.project_paths(brain_root).get(project)
+    path = folder or managers.project_paths(brain_root).get(project)
     if not path:
         raise ValueError(f"no folder known for project {project}")
     if not dispatch.is_allowed_project_path(Path(path)):
@@ -276,6 +285,7 @@ def _find(brain_root: Path, project: str, job_id: str) -> Job:
 
 def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
     job = _find(brain_root, project, job_id)
+    doubt = ""
     try:
         r = subprocess.run(build_command(job, _brief(job.request)), cwd=job.worktree,
                            capture_output=True, text=True, env=_job_env())
@@ -291,6 +301,7 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
             text = str(data.get("result", out)) if isinstance(data, dict) else out
         except ValueError:
             text = out
+        doubt = doubt_of(text)
         text = _one_line(text)[-300:]
         if code == 0:
             job.status, job.summary = "finished", text
@@ -298,11 +309,63 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
             job.status = "failed"
             job.summary = _one_line(f"claude exited with code {code}: {text}")[-300:]
     save_job(brain_root, job)
+    if doubt:  # the job has a question: it comes back as the manager's ask, in the room
+        try:
+            managers.set_ask(brain_root, project, f"My build has a doubt: {doubt}")
+        except (OSError, ValueError):
+            pass
     try:
-        notify(f"Kai: {project}", f"Build {job.status}: {job.request[:80]}")
+        notify(f"Kai: {project}", f"Build needs you: {doubt}" if doubt
+               else f"Build {job.status}: {job.request[:80]}")
     except Exception:
         pass
     return code
+
+
+# ---- room v2: a plan waits for his yes, then it becomes a real job --------------
+def waiting_jobs(brain_root: Path, project: str | None = None) -> list[Job]:
+    return [j for j in list_jobs(brain_root, project) if j.status == WAITING]
+
+
+def propose_job(brain_root: Path, project: str, change: str, plan: str, now: str) -> Job:
+    """Save a plan as a job file with status "waiting for you". Nothing runs. An older
+    waiting plan of the same project is replaced. The request holds the change and the plan."""
+    _check_name(project)
+    for old in waiting_jobs(brain_root, project):
+        old.status, old.summary = "stopped", "replaced by a newer plan"
+        save_job(brain_root, old)
+    job = Job(id=uuid.uuid4().hex[:8], project=project,
+              request=_one_line(f"{change} | Plan: {plan}")[:1500], status=WAITING,
+              model="sonnet", cap_usd=float(CAPS["sonnet"]), started=now)
+    save_job(brain_root, job)
+    return job
+
+
+def drop_proposal(brain_root: Path, project: str) -> bool:
+    jobs = waiting_jobs(brain_root, project)
+    for j in jobs:
+        j.status, j.summary = "stopped", "he said no"
+        save_job(brain_root, j)
+    return bool(jobs)
+
+
+def start_waiting(brain_root: Path, project: str, now: str, spawn=None,
+                  folder: str | None = None) -> Job:
+    """He said yes: start the waiting plan through start_job (branch only, $5 cap, all its
+    checks). Raises what start_job raises, and then the plan stays waiting."""
+    jobs = waiting_jobs(brain_root, project)
+    if not jobs:
+        raise ValueError(f"no plan is waiting for {project}")
+    plan = jobs[-1]
+    if spawn is None:
+        spawn = lambda *a, **k: subprocess.Popen(*a, **k)  # looked up at call time
+    job = start_job(brain_root, project, plan.request, "sonnet", now, spawn=spawn, folder=folder)
+    for j in jobs:  # the proposal file is spent
+        try:
+            _path(brain_root, j.project, j.id).unlink()
+        except OSError:
+            pass
+    return job
 
 
 def _open_one(brain_root: Path, project: str, status: str) -> Job | None:

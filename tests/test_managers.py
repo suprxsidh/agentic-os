@@ -757,3 +757,35 @@ def test_is_een_work_names_and_note_text(tmp_path):
     assert managers.is_een(tmp_path, "z")
     _note(tmp_path, "ok", "# OK\n\nPersonal toy.\n")
     assert not managers.is_een(tmp_path, "ok")
+
+
+# --- heartbeat seeds new project notes -------------------------------------------
+
+def test_tick_seeds_new_project_note(tmp_path, capsys):
+    root = _brain(tmp_path, {"newproj": None})
+    assert not (root / "kai" / "managers" / "newproj.md").exists()
+    _tick(root)
+    assert (root / "kai" / "managers" / "newproj.md").exists()
+    assert "new manager for newproj" in capsys.readouterr().out
+
+
+def test_tick_seed_keeps_existing_manager(tmp_path):
+    root = _brain(tmp_path, {"a": None})
+    _stale(root, "a", date(2026, 11, 4))
+    path = root / "kai" / "managers" / "a.md"
+    before = path.read_text()
+    _tick(root)
+    assert path.read_text() == before
+
+
+def test_tick_survives_failing_seed(tmp_path, monkeypatch, capsys):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+
+    def boom(*a, **k):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(managers, "seed", boom)
+    notes = _tick(root)
+    assert [t for t, _ in notes.sent] == ["Kai: a"]
+    assert "seed failed: disk gone" in capsys.readouterr().out

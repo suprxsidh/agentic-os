@@ -112,3 +112,13 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 - **Jev** (TypeSafe AI, launched 2026-09-15) is a new model category: a fast, cheap, non-autoregressive classifier that answers typed yes/no/score/choice questions in 70-500ms instead of routing every small judgment through a full LLM call. Good architectural fit for Kai's constant stream of cheap gating decisions ("is this worth interrupting him for," "does this fit today's plan," "is this the same task he mentioned last week") — a Jev-style decision layer instead of full LLM calls for those judgments would keep Kai fast/cheap/ambient.
 - **Blocker:** hosted-API-only from a brand-new company, no self-host option, no disclosed weights/architecture — a dependency risk for something meant to be low-maintenance/ambient.
 - **Decision:** wait for a credible FOSS/self-hostable equivalent (OpenJev, Laya, kev, decider, or similar clones seen circulating shortly after launch — none evaluated/verified as production-ready yet) before integrating, then revisit. Do not integrate hosted Jev now.
+
+## Voice hands, not built (2026-11-18)
+
+- Replay a log of past model answers as a cache (needs a yes; respects no-rule-routing).
+- Shortcuts-based WhatsApp send (no Return keypress; safer if he switches apps).
+- Peekaboo as a fallback for apps with no script hooks; time it first.
+- Stream the first clause while he speaks (saves under 1 s; skip).
+- Read unread WhatsApp aloud; group chats; photos.
+- Few-shot examples from `hands_log.jsonl` in the prompt.
+- Revisit CLI-Anything only for open-source apps (GIMP, OBS, LibreOffice).

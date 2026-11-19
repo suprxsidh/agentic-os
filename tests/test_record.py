@@ -61,7 +61,7 @@ def test_state_updates_every_file(brain):
     assert "**Status:** done (2026-11-11)" in note
     assert "**Last touched:** 2026-11-11. Smoke test pending." in note
     assert "A dashboard." in note  # prose untouched
-    assert managers.load_manager(brain, "deck", TODAY).band == "hard_completed"
+    assert managers.load_manager(brain, "deck", TODAY).band == "completed"  # done is not closed
     assert "State: done (2026-11-11)" in (brain / "kai" / "about" / "deck.md").read_text()
     assert "[x] deck untouched" in (brain / "kai" / "loops.md").read_text()
     assert (brain / "ledger" / "_ledger-backup" / "2026-11-11" / "projects__deck.md").read_text().count("v1 built") == 1
@@ -156,9 +156,6 @@ def test_een_never_touched(brain):
     assert record.read_ledger(brain) == []
     ups, asks = record.validate(brain, [{"kind": "state", "project": "videosearch", "status": "done"}], TODAY)
     assert ups == [] and "work project" in asks[0]
-    chain = Chain(json.dumps({"updates": [{"kind": "state", "project": "videosearch", "status": "done"}]}))
-    r = record.handle_turn(brain, "videosearch is done", chain, TODAY, "room")
-    assert "work project" in r["note"] and not r["applied"]
     assert (brain / "projects" / "videosearch.md").read_text() == before
     assert managers.load_manager(brain, "videosearch", TODAY).band == "active"
 
@@ -180,47 +177,6 @@ def test_validate_fuzzy_and_alias(brain):
     (brain / "kai" / "aliases.json").write_text('{"laziness": "binge-butler"}')
     ups, _ = record.validate(brain, [{"kind": "state", "project": "laziness", "status": "done"}], TODAY)
     assert ups[0]["project"] == "binge-butler"
-
-
-def test_handle_turn_applies_and_skips_questions(brain):
-    chain = Chain(json.dumps({"updates": [{"kind": "state", "project": "deck", "status": "done"}]}))
-    assert record.handle_turn(brain, "what is deck?", chain, TODAY, "room") is None
-    assert record.handle_turn(brain, "is deck done", chain, TODAY, "room") is None
-    assert chain.calls == 0
-    r = record.handle_turn(brain, "deck is done", chain, TODAY, "room")
-    assert chain.calls == 1 and r["applied"]
-    assert r["note"].endswith("Updated: deck note, deck manager, deck about, loops. Undo?")
-    assert record.handle_turn(brain, "undo", chain, TODAY, "room")["note"].startswith("Undone")
-    assert chain.calls == 1
-
-
-def test_handle_turn_ambiguous_asks(brain):
-    chain = Chain(json.dumps({"updates": [{"kind": "state", "project": None, "status": "done"}]}))
-    r = record.handle_turn(brain, "its done", chain, TODAY, "room")
-    assert (r["note"], r["applied"]) == ("Which project is done?", False)
-    assert record.read_ledger(brain) == []
-    assert (brain / "projects" / "deck.md").read_text().count("v1 built") == 1
-
-
-def test_manager_chat_default_project(brain):
-    chain = Chain(json.dumps({"updates": [{"kind": "decision", "project": None, "text": "Use SQLite"}]}))
-    chain.reply = json.dumps({"updates": [{"kind": "decision", "project": None, "text": "Use SQLite"}]})
-    r = record.handle_turn(brain, "we will use sqlite", chain, TODAY, "manager:stride", "stride")
-    assert r["applied"] and "Use SQLite" in (brain / "projects" / "stride.md").read_text()
-
-
-def test_outward_becomes_ask(brain):
-    chain = Chain("{}")
-    r = record.handle_turn(brain, "delete the deck repo and git push", chain, TODAY, "room")
-    assert not r["applied"] and chain.calls == 0
-
-
-def test_idea_turn(brain):
-    r = record.handle_turn(brain, "remember: gym roast bot idea", Chain("{}"), TODAY, "room")
-    assert "ideas.md" in r["note"] and r["note"].endswith("Undo?")
-    assert "gym roast bot" in (brain / "ideas.md").read_text()
-    record.undo(brain, TODAY)
-    assert "gym roast" not in (brain / "ideas.md").read_text()
 
 
 def test_check_drift(brain):
@@ -251,7 +207,7 @@ def test_log_event_kinds_and_check_ignores_them(brain):
                      cost=0.9, result="green", used=["ab12"])
     assert record.used_by_loop(brain, "ab12") == "kai/loop-1"
     assert record.used_by_loop(brain, "zz99") is None
-    assert "answer" not in record.KINDS and record.LOG_KINDS == ("answer", "loop", "push")
+    assert "answer" not in record.KINDS and record.LOG_KINDS == ("answer", "loop", "push", "build", "new_project")
     with pytest.raises(ValueError):
         record.log_event(brain, "state", "stride", "q", "x")
     (brain / "projects" / "stride.md").write_text("# stride\n**Last touched:** 2099-01-01\n")

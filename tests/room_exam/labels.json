@@ -1,0 +1,327 @@
+{
+ "agentic-os": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Spotify (`operate_spotify`) and iTerm (`operate_terminal`) integrations are now real `actions.py` registry entries"
+  }
+ },
+ "ai-upscaler": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Math-only image upscaler"
+  }
+ },
+ "air-drums": {
+  "is_game": "borderline",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Webcam hand-tracking drum kit"
+  }
+ },
+ "anilist-continue": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Unified anime/manga tracker synced via AniList"
+  }
+ },
+ "ariana-world": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "A solo birthday web game"
+  },
+  "vibecoded_note": "AI-built, but with Gemini Argon, not Claude Code: fires parallel Gemini 4 Argon calls"
+ },
+ "batterylab": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Self-hosted, ambient Android battery analytics app"
+  }
+ },
+ "bedrock-universe": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "binge-butler": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Auto Skip Chrome extension"
+  }
+ },
+ "blue-ocean": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "boardom": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Collaborative whiteboard"
+  }
+ },
+ "brain": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "claude-code-setup": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "statusline / hooks / MCP tooling"
+  },
+  "user_decided": "Suprasidh set is_utility = yes on 2026-11-15 (was borderline)"
+ },
+ "coding-projects": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "deck": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Fleet dashboard for all Claude Code sessions on the machine"
+  },
+  "user_decided": "Suprasidh set is_utility = yes on 2026-11-15 (was borderline)"
+ },
+ "dictation-agent": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Wispr-Flow-style system-wide dictation tool for macOS"
+  }
+ },
+ "emergein-ainvcf-app": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "FinTrack": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "ICICI SMS -> notification -> FOOD tap -> categorized txn"
+  }
+ },
+ "gesturejam": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "ghost-town": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "you walk first-person (Three.js, no bundler, vendored + import-mapped) through a murder"
+  }
+ },
+ "gravbox": {
+  "is_game": "borderline",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Universe Sandbox-lite (browser N-body + deep-time baking)"
+  }
+ },
+ "guitar-app": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "React/TypeScript/Vite guitar tab learner"
+  }
+ },
+ "house-party": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "QR-join party games, 3js"
+  }
+ },
+ "interviewer": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Local voice-based AI interview coach"
+  }
+ },
+ "junk-drawer": {
+  "is_game": "borderline",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "File-cleanup tool disguised as a 3D physics toy",
+   "utility": "Real filesystem tool, not a pure toy"
+  }
+ },
+ "kai": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Rule: Kai is his hands"
+  }
+ },
+ "masters-27": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "nasa-space-apps": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "onestop": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "All-in-one Android power-user utility app"
+  }
+ },
+ "opencode-portfolio": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "opencode-projects": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "outlier": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Offline Android party game (social deduction, undercover style)"
+  }
+ },
+ "pokemon-tcg": {
+  "is_game": "borderline",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Pokemon TCG Kaggle Competition"
+  }
+ },
+ "poketokenbar-mod": {
+  "is_game": "borderline",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "shiny and non-shiny versions of a species should count as two separate",
+   "utility": "PokeTokenBar token-scaling mod"
+  }
+ },
+ "portfolio-website": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "receipts": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Party quiz game that turns a friend group's"
+  }
+ },
+ "stride": {
+  "is_game": "no",
+  "is_utility": "borderline",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "Stride — weight-loss tracker (Android)"
+  }
+ },
+ "the-legend-of": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Terminal RPG, 5 characters"
+  }
+ },
+ "vault-logic": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Daily noir-heist logic-deduction game (zebra-puzzle)"
+  }
+ },
+ "vlm-motion-perception": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "vyoma": {
+  "is_game": "no",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {}
+ },
+ "worlds-game": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "sphere game at ~/coding-projects/worlds-game"
+  },
+  "vibecoded_note": "AI-built, but with Gemini Argon, not Claude Code: Argon wrote all code"
+ },
+ "yt-automator-2-0": {
+  "is_game": "no",
+  "is_utility": "yes",
+  "vibecoded": "yes",
+  "evidence": {
+   "utility": "active hobby: AI channel tool"
+  },
+  "user_decided": "Suprasidh set is_utility = yes on 2026-11-15 (was borderline)"
+ },
+ "zoomed": {
+  "is_game": "yes",
+  "is_utility": "no",
+  "vibecoded": "yes",
+  "evidence": {
+   "game": "Party game: extreme close-up photo un-zooms over 20s"
+  }
+ }
+}

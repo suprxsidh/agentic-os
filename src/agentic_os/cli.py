@@ -178,10 +178,10 @@ def _failure_text(chain, answered: bool) -> str:
 
 
 def _real_answer(line: str) -> bool:
-    from . import meeting
+    from . import meeting, room_router
 
     return bool(line) and line not in (meeting.FALLBACK_LINE, meeting.NO_ANSWER_LINE) \
-        and not meeting.is_een_line(line)
+        and not meeting.is_een_line(line) and not line.startswith(room_router.MODEL_FAIL)
 
 
 _MEETING_VERBS = ("list", "say", "broadcast", "kai", "green", "deadline", "ack",
@@ -195,43 +195,6 @@ def _build_field(root, project: str) -> dict | None:
     if not jobs:
         return None
     return {"id": jobs[0].id, "status": jobs[0].status, "request": jobs[0].request}
-
-
-def _ledger_turn(root, project: str, text: str, chain, today, source: str, default_project,
-                 focus: str | None = None):
-    """Record what he stated in every relevant file. None: not a statement, route as usual.
-    A ledger failure never blocks the chat."""
-    try:
-        from . import managers, record
-
-        if project and managers.is_een(root, project):
-            return None
-        from . import meeting
-
-        if meeting.is_inbox_turn(root, text):
-            return None  # "a1b2 A", "A", "later": the inbox owns this line, no model call
-        from . import evening
-
-        if evening.is_evening_turn(root, text, today):
-            return None  # "what's tonight", "Revive": the evening card owns it, no model call
-        return record.handle_turn(root, text, chain, today, source, default_project, focus)
-    except Exception:
-        return None
-
-
-def _log_ledger_turn(root, text: str, led: dict) -> None:
-    """The ledger answers some turns by itself. Log them, so "it" still has a project next turn."""
-    try:
-        from datetime import datetime
-
-        from . import meeting
-
-        meeting._write_turn({"t": datetime.now().isoformat(timespec="seconds"),
-                             "project": led.get("project"), "user": text, "reply": led.get("note"),
-                             "error": None, "ms": 0, "provider": None, "model": None,
-                             "context_chars": 0, "matched_project": None})
-    except Exception:
-        pass
 
 
 def _inbox_cmd(args) -> int:
@@ -291,7 +254,7 @@ def _meeting_verb(args) -> dict:
 
     from datetime import datetime
 
-    from . import kai_actions, managers, meeting
+    from . import managers, meeting
 
     root, today = brain_root(), date.today()
     parts = ([args.project] if args.project is not None else []) + list(args.word)
@@ -315,30 +278,14 @@ def _meeting_verb(args) -> dict:
     if args.action == "say":
         if len(parts) < 2:
             raise ValueError("usage: agentic managers say -- <project> <text...>")
+        managers._known(root, parts[0])  # an unknown project is an error, before any model call
         chain = _LazyChain()
         said = " ".join(parts[1:])
-        led = _ledger_turn(root, parts[0], said, chain, today, f"manager:{parts[0]}", parts[0])
-        if led is not None and not led.get("continue"):
-            return {"project": parts[0], "text": led["note"], "build": _build_field(root, parts[0]),
-                    "error": _failure_text(chain, True)}
-        acted = kai_actions.action_layer(root, said, chain, today, parts[0]) \
-            if (kai_actions.looks_like_request(said) or kai_actions.is_push_turn(root, said)
-                or meeting._pending_load(root)) else None
-        if acted is not None:  # an action request: Kai's code answers, the manager never sees it
-            meeting._write_turn({"t": datetime.now().isoformat(timespec="seconds"),
-                                 "project": parts[0], "user": said, "reply": acted.get("note"),
-                                 "error": None, "ms": 0, "provider": None, "model": None,
-                                 "context_chars": 0, "matched_project": None})
-            return {"project": parts[0], "text": acted["note"], "build": _build_field(root, parts[0]),
-                    "error": "", "choices": acted.get("choices") or []}
-        first = not meeting.recent_turns(root)
-        text = meeting.say(root, parts[0], said, chain, today)
-        if led is not None:
-            text = f"{text} {led['note']}".strip()
-        if first and (hint := meeting.inbox_hint(root)):
-            text = f"{text} {hint}".strip()
+        # one reader: the model router reads this line, with this project as the chat focus
+        res = meeting.kai_route(root, said, chain, today, focus_hint=parts[0])
+        text = " ".join(x for x in [*res.get("answers", {}).values(), res.get("note", "")] if x)
         return {"project": parts[0], "text": text, "build": _build_field(root, parts[0]),
-                "error": _failure_text(chain, _real_answer(text))}
+                "error": _failure_text(chain, _real_answer(text)), "choices": res.get("choices") or []}
     if args.action in ("ready", "stopbuild"):
         from . import builds
 
@@ -357,27 +304,8 @@ def _meeting_verb(args) -> dict:
         if not parts:
             raise ValueError("usage: agentic managers kai <text>")
         chain = _LazyChain()
-        said = " ".join(parts)
-        led = _ledger_turn(root, "", said, chain, today, "room", None, meeting.last_project(root))
-        if led is not None and not led.get("continue"):
-            _log_ledger_turn(root, said, led)
-            return {"picked": [], "answers": {}, "ranked": [], "actions": [], "note": led["note"],
-                    "error": _failure_text(chain, True)}
-        res = meeting.kai_route(root, said, chain, today,
-                                focus_hint=(led or {}).get("project") or "")
+        res = meeting.kai_route(root, " ".join(parts), chain, today)
         res.setdefault("actions", [])
-        if led is not None:  # the ledger spoke first (applied), or asks "Save that?" after the answer
-            res["note"] = (f"{led['note']} {res.get('note', '')}" if led.get("applied")
-                           else f"{res.get('note', '')} {led['note']}").strip()
-        if res["actions"]:
-            try:
-                from . import record
-
-                line = record.after_actions(root, said, res["actions"], today, "room")
-                if line:
-                    res["note"] = f"{res.get('note', '')} {line}".strip()
-            except Exception:
-                pass
         answered = any(_real_answer(a) for a in res.get("answers", {}).values()) \
             or bool(res.get("actions"))
         res["error"] = _failure_text(chain, answered)
@@ -474,17 +402,7 @@ def _routines_run(args) -> int:
                        "Opens OpenVPN Connect and Antigravity IDE and starts /good-morning. Press Cancel to stop it.",
                        seconds, done)
 
-    p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
-    p_hands.add_argument("text", nargs="*")
-    p_hands.add_argument("--dry-run", action="store_true",
-                         help="call the model and print the steps; run nothing, no banner")
-
     from datetime import datetime
-    if args.cmd == "hands":
-        from . import hands
-
-        text = " ".join(args.text)
-        return hands.run_dry(text) if args.dry_run else hands.run(text)
 
     env = routines.build_env(
         brain_root(), state_dir(), show, dry_run=dry,
@@ -556,7 +474,17 @@ def main(argv: list[str] | None = None) -> int:
     p_led.add_argument("action", choices=["list", "undo", "check"])
     p_led.add_argument("id", nargs="?")
 
+    p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
+    p_hands.add_argument("text", nargs="*")
+    p_hands.add_argument("--dry-run", action="store_true",
+                         help="call the model and print the steps; run nothing, no banner")
+
     args = ap.parse_args(argv)
+    if args.cmd == "hands":
+        from . import hands
+
+        text = " ".join(args.text)
+        return hands.run_dry(text) if args.dry_run else hands.run(text)
     if args.cmd == "release":
         from . import release
 

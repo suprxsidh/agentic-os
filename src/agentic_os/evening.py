@@ -11,8 +11,7 @@ Files (all under ~/brain/kai, env overrides for tests):
 
 Public API:
   opening(root, now=None, force=False) -> dict   the card; show=False when already shown
-  route(root, text, today) -> dict | None         "what's tonight" and the stale-project buttons
-  is_evening_turn(root, text, today) -> bool      True when route() would take this line
+  open_card(root) / mark_answered(root, project)  the open stale question, for the room router
   nudge(root, now=None, notify=None, is_room_open=None) -> bool   one ping, shares the inbox budget
   next_step(note_lines) -> str                    first step from the note's "Next 3" block, or ""
 Nothing is invented: every pick step comes from the notes. Nothing is deleted: Kill closes."""
@@ -27,7 +26,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import inbox, kai_actions, managers, meeting, radar, record
+from . import inbox, managers, meeting, radar, record
 
 CHOICES = ["Revive", "Park", "Done", "Kill"]
 _WORD = {"revive": "active", "park": "stale", "done": "done", "kill": "closed"}
@@ -544,13 +543,6 @@ def opening(root: Path, t: datetime | None = None, force: bool = False) -> dict:
     return {"show": True, **card}
 
 
-# ---- explicit ask and the stale-project buttons ---------------------------------------------------------
-_TONIGHT = re.compile(
-    r"^\W*(?:kai\W+)?(?:so\W+)?(?:what(?:'s|s| is)\s+(?:on\s+)?tonight|tonight|"
-    r"(?:show\s+(?:me\s+)?)?(?:the\s+)?tonight(?:'s)?\s+(?:picks|list|card)|my\s+picks)\W*$", re.I)
-_BUTTON = re.compile(r"^\W*(revive|park|done|kill)\W*$", re.I)
-
-
 def _open_stale(root: Path, t: datetime) -> dict | None:
     s = load_state(root).get("stale") or {}
     try:
@@ -562,57 +554,19 @@ def _open_stale(root: Path, t: datetime) -> dict | None:
     return s
 
 
-def is_evening_turn(root: Path, text: str, today: date) -> bool:
-    t = meeting._one_line(text)
-    if _TONIGHT.match(t):
-        return True
-    return bool(_BUTTON.match(t)) and meeting.walk_load(root) is None and _open_stale(root, now()) is not None
+def open_card(root: Path) -> dict | None:
+    """The stale-project question on the evening card that he has not answered yet, or None.
+    The room router shows it to the model. Code reads no word of his message here."""
+    return _open_stale(root, now())
 
 
-def _apply_button(root: Path, project: str, word: str, today: date) -> dict:
-    status = _WORD[word]
-    res = kai_actions.run_actions(root, [(project, status)], today)
-    if not res[0]["ok"]:
-        return {"ok": False, "message": res[0]["message"]}
-    note = {"active": f"active ({today.isoformat()}), revived from the evening card",
-            "stale": f"stale, parked on purpose ({today.isoformat()})",
-            "done": f"done ({today.isoformat()})",
-            "closed": f"killed ({today.isoformat()}), notes kept"}[status]
-    try:
-        record.record(root, [{"kind": "state", "project": project, "status": status, "text": "",
-                              "status_text": note}], f"Kai's evening card: {word} {project}", "room", today)
-    except record.Refused as exc:
-        return {"ok": False, "message": str(exc)}
-    say = {"revive": f"{project} is active again. Do not make me regret this.",
-           "park": f"Parked {project} on purpose. I stop asking about it.",
-           "done": f"{project} is done. Good run.",
-           "kill": f"{project} is killed. Closed, with the notes kept. Nothing deleted."}[word]
-    return {"ok": True, "message": say}
-
-
-def route(root: Path, text: str, today: date) -> dict | None:
-    """kai_route-shaped dict, or None when the line is not for the evening card."""
-    root, t = Path(root), meeting._one_line(text)
-    base = {"picked": [], "answers": {}, "ranked": [], "actions": [], "inbox": [], "choices": []}
-    if _TONIGHT.match(t):
-        card = opening(root, now(), force=True)
-        return {**base, "note": card["text"], "choices": card["choices"]}
-    m = _BUTTON.match(t)
-    if not m or meeting.walk_load(root) is not None:
-        return None
-    stale = _open_stale(root, now())
-    if not stale:
-        return None
-    word = m.group(1).lower()
-    r = _apply_button(root, stale["project"], word, today)
-    if r["ok"]:
-        with _lock(root):
-            st = load_state(root)
-            if (st.get("stale") or {}).get("project") == stale["project"]:
-                st["stale"]["answered"] = True
-                save_state(root, st)
-        return {**base, "note": r["message"]}
-    return {**base, "note": f"{r['message']} Say skip, or pick another word.", "choices": list(CHOICES)}
+def mark_answered(root: Path, project: str) -> None:
+    """He changed this project's state in the room: the evening card question is answered."""
+    with _lock(root):
+        st = load_state(root)
+        if (st.get("stale") or {}).get("project") == project:
+            st["stale"]["answered"] = True
+            save_state(root, st)
 
 
 # ---- the nudge ---------------------------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
-"""Kai app updater: "what's outdated", "update sonora", "add <app> to my list".
-Code decides and runs everything; no model call and no model wording. Replies are fixed
+"""Kai app updater: check outdated apps, update one, add one to the list, open one.
+The room router (room_router.py) picks the app and the kind. This file only checks the app
+name against the registry and runs it. No code here reads his message. No model wording. Replies are fixed
 strings built from what brew, gh and the app's Info.plist said. Success is claimed only
 when the command exit code is 0 AND the installed version changed. Nothing runs without
 his yes. No `brew update` unless he asks. The old app is moved to a backup folder, never
@@ -23,14 +24,9 @@ SEED = [
      "app_path": "/Applications/Vorssaint.app", "bundle_id": "com.vorssaint.utils"},
 ]
 PENDING_MAX_MIN = 30
-_YES = re.compile(r"^(yes|yeah|yep|y|sure|ok|okay|do it)$", re.I)
-_NO = re.compile(r"^(no|nope|n|nah)$", re.I)
-_CHECK = re.compile(r"\bwhat(?:'?s|\s+is|\s+are)\s+outdated\b|\boutdated\s+apps?\b|"
-                    r"\bany\s+app\s+updates?\b|\bapp\s+updates?\b|\bcheck\s+(?:my\s+)?apps?\b", re.I)
-_UPDATE = re.compile(r"^\W*(?:kai\b[,\s]*)?(?:(?:please|pls|can you|could you)\s+)?"
-                     r"(?:update|upgrade)\s+(.+?)\W*$", re.I)
-_ADD = re.compile(r"\badd\s+(.+?)\s+to\s+my\s+(?:app\s+)?list\b", re.I)
-_REPO = re.compile(r"\b([\w.-]+/[\w.-]+)\b")
+_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+APP_DIRS = ("/Applications", "~/Applications", "/System/Applications",
+            "/System/Applications/Utilities")
 
 
 # ---- running commands (tests replace RUN) ----------------------------------------------------
@@ -84,13 +80,43 @@ def save_apps(root: Path, apps: list[dict]) -> None:
     p.write_text(json.dumps(apps, indent=2) + "\n", encoding="utf-8")
 
 
-def find_app(apps: list[dict], text: str) -> dict | None:
-    low = text.lower()
+def find_app(apps: list[dict], name: str) -> dict | None:
+    """The registry entry whose name or alias is exactly this name (the router gives the name)."""
+    low = (name or "").strip().lower()
+    if not low:
+        return None
     for a in apps:
-        for n in [a["name"], *a.get("aliases", [])]:
-            if re.search(rf"(?<![a-z0-9]){re.escape(n.lower())}(?![a-z0-9])", low):
-                return a
+        if low in [a["name"].lower(), *[str(x).lower() for x in a.get("aliases", [])]]:
+            return a
     return None
+
+
+def installed_path(root: Path, name: str) -> str:
+    """The .app folder for this name: the registry path, else an app of that exact name in the
+    app folders. "" when none exists."""
+    low = (name or "").strip().lower()
+    if not low or "/" in low:
+        return ""
+    if (a := find_app(load_apps(root), low)) and a.get("app_path") and Path(a["app_path"]).is_dir():
+        return a["app_path"]
+    for d in APP_DIRS:
+        try:
+            for f in sorted(Path(d).expanduser().glob("*.app")):
+                if f.stem.lower() == low:
+                    return str(f)
+        except OSError:
+            continue
+    return ""
+
+
+def open_app(root: Path, name: str) -> dict:
+    """Open an installed app with macOS `open -a`. Nothing else runs."""
+    path = installed_path(root, name)
+    if not path:
+        return _reply(f"I do not find an app called {name}. I opened nothing.")
+    rc, _, e = RUN(["open", "-a", path])
+    label = Path(path).stem
+    return _reply(f"Opened {label}." if rc == 0 else f"Could not open {label} (exit {rc}): {_first_line(e)}.")
 
 
 # ---- versions --------------------------------------------------------------------------------
@@ -214,17 +240,6 @@ def pending_set(root: Path, d: dict | None) -> None:
         pass
 
 
-def is_apps_turn(root: Path, text: str) -> bool:
-    """True when this line belongs to the app updater (the ledger must not also save it)."""
-    if pending_load(root) is not None:
-        return True
-    t = re.sub(r"\s+", " ", text or "").strip()
-    if _CHECK.search(t) or _ADD.search(t):
-        return True
-    m = _UPDATE.match(t)
-    return bool(m and find_app(load_apps(root), m.group(1)))
-
-
 def _reply(note: str, **kw) -> dict:
     return {"picked": [], "answers": {}, "ranked": [], "actions": [], "note": note, **kw}
 
@@ -245,46 +260,12 @@ def log_update(root: Path, app: dict, old: str, new: str, quote: str, today: dat
 
 
 # ---- routes ----------------------------------------------------------------------------------
-def check_route(root: Path, text: str) -> dict | None:
-    if not _CHECK.search(text):
-        return None
-    apps = load_apps(root)
-    lines = [check_app(a)["line"] for a in apps]
-    n = other_casks(apps)
-    if n:
-        lines.append(f"{n} other casks are outdated. I leave them alone.")
-    return _reply(" ".join(lines) or "Your app list is empty.")
-
-
 def _is_running(app: dict) -> bool:
     p = app.get("app_path")
     if not p:
         return False
     rc, out, _ = RUN(["pgrep", "-f", f"{p}/Contents/MacOS"])
     return rc == 0 and bool(out.strip())
-
-
-def update_route(root: Path, text: str) -> dict | None:
-    m = _UPDATE.match(re.sub(r"\s+", " ", text).strip())
-    if not m:
-        return None
-    app = find_app(load_apps(root), m.group(1))
-    if not app:
-        return None
-    r = check_app(app)
-    name = app["name"]
-    if app.get("method") not in ("brew", "github") or not (app.get("cask") or app.get("repo")):
-        return _reply(r["line"])
-    if not r["new"]:
-        return _reply(r["line"])
-    run_note = " It is running now, and the update replaces it." if _is_running(app) else ""
-    if app["method"] == "github" and not r["asset"]:
-        return _reply(f"{name}: {r['installed']} installed, {r['new']} available, but the "
-                      f"release has no .dmg or .zip file. Update {name} yourself.")
-    pending_set(root, {"stage": "update", "name": name, "from": r["installed"], "to": r["new"],
-                       "tag": r["tag"], "quote": text})
-    return _reply(f"{name}: {r['installed']} installed, {r['new']} available.{run_note} "
-                  "Update now? yes/no", choices=["Yes", "No"])
 
 
 def _finish(root: Path, app: dict, old: str, new: str, quote: str, today: date, rc: int,
@@ -374,13 +355,54 @@ def _replace(root: Path, app: dict, pend: dict, today: date) -> dict:
     return res
 
 
-def _add_method(root: Path, text: str, pend: dict) -> dict:
-    name = pend["name"]
-    t = text.strip()
-    low = t.lower()
-    app_path = f"/Applications/{name}.app"
-    if not Path(app_path).exists():
-        app_path = ""
+def check_all(root: Path) -> dict:
+    """What is outdated: one line per listed app. Nothing runs but the version checks."""
+    apps = load_apps(root)
+    lines = [check_app(a)["line"] for a in apps]
+    n = other_casks(apps)
+    if n:
+        lines.append(f"{n} other casks are outdated. I leave them alone.")
+    return _reply(" ".join(lines) or "Your app list is empty.")
+
+
+def start_update(root: Path, name: str, quote: str) -> dict:
+    """Check one listed app. If an update exists, ask yes/no. Nothing is installed here."""
+    app = find_app(load_apps(root), name)
+    if not app:
+        return _reply(f"{name} is not on my app list. Say add {name} to my list first.")
+    r = check_app(app)
+    name = app["name"]
+    if app.get("method") not in ("brew", "github") or not (app.get("cask") or app.get("repo")):
+        return _reply(r["line"])
+    if not r["new"]:
+        return _reply(r["line"])
+    run_note = " It is running now, and the update replaces it." if _is_running(app) else ""
+    if app["method"] == "github" and not r["asset"]:
+        return _reply(f"{name}: {r['installed']} installed, {r['new']} available, but the "
+                      f"release has no .dmg or .zip file. Update {name} yourself.")
+    pending_set(root, {"stage": "update", "name": name, "from": r["installed"], "to": r["new"],
+                       "tag": r["tag"], "quote": quote})
+    return _reply(f"{name}: {r['installed']} installed, {r['new']} available.{run_note} "
+                  "Update now? yes/no", choices=["Yes", "No"])
+
+
+def waiting_row(root: Path) -> str:
+    """One line for the router prompt: what the app updater waits for, or ""."""
+    pend = pending_load(root)
+    if not pend:
+        return ""
+    st, name = pend["stage"], pend.get("name") or (pend.get("entry") or {}).get("name", "")
+    if st == "add_method":
+        return (f"- [app] add {name} to the list: waiting for how it updates "
+                "(brew + cask name, github + repo or app name, or manual)")
+    what = {"update": f"update {name} {pend.get('from', '?')} to {pend.get('to', '?')}",
+            "replace": f"replace {name} with the downloaded file (old app goes to backup)",
+            "reopen": f"reopen {name}", "add_repo": f"use repo {pend.get('repo')} for {name}"}
+    return f"- [app] {what.get(st, st)}"
+
+
+def _add_entry(root: Path, name: str) -> dict:
+    app_path = installed_path(root, name)
     entry = {"name": name, "aliases": [name.lower()], "method": "manual", "repo": "",
              "app_path": app_path, "bundle_id": ""}
     if app_path:
@@ -389,20 +411,34 @@ def _add_method(root: Path, text: str, pend: dict) -> dict:
                 entry["bundle_id"] = str(plistlib.load(fh).get("CFBundleIdentifier") or "")
         except (OSError, ValueError, plistlib.InvalidFileException):
             pass
+    return entry
+
+
+def add_app(root: Path, name: str, how: str = "", value: str = "") -> dict:
+    """Add an app in two turns. Turn 1 (no pending add for this app): ask how it updates, save
+    nothing. Turn 2 (how = brew, github or manual, plus value): save it. Same ask-first rule
+    as the old flow."""
+    name = (name or "").strip(" \"'")
+    if not name or "/" in name:
+        return _reply("Which app should I add? Give me its name.")
     apps = load_apps(root)
-    if find_app(apps, name) and any(a["name"].lower() == name.lower() for a in apps):
+    if any(a["name"].lower() == name.lower() for a in apps):
         pending_set(root, None)
         return _reply(f"{name} is already on the list.")
-    m = re.match(r"^(?:brew|cask|homebrew)\s+(?:cask\s+)?([\w@.+-]+)$", low)
-    if m:
-        entry.update(method="brew", cask=m.group(1))
-    elif re.match(r"^(?:github|gh|repo)\b", low) or _REPO.search(t):
-        rm = _REPO.search(t)
-        if rm:
-            entry.update(method="github", repo=rm.group(1))
+    pend = pending_load(root)
+    if not (pend and pend.get("stage") == "add_method" and pend.get("name", "").lower() == name.lower()):
+        pending_set(root, {"stage": "add_method", "name": name})
+        return _reply(f"How does {name} update? Say: brew <cask name>, github <owner/repo or app name>, "
+                      "or manual.")
+    how, value = (how or "").strip().lower(), (value or "").strip()
+    entry = _add_entry(root, name)
+    if how == "brew" and re.fullmatch(r"[\w@.+-]+", value):
+        entry.update(method="brew", cask=value)
+    elif how == "github" and value:
+        if _REPO.match(value):
+            entry.update(method="github", repo=value)
         else:
-            q = re.sub(r"^(?:github|gh|repo)\s*", "", t, flags=re.I).strip() or name
-            rc, out, _ = RUN(["gh", "search", "repos", q, "--limit", "1", "--json", "fullName,description"])
+            rc, out, _ = RUN(["gh", "search", "repos", value, "--limit", "1", "--json", "fullName,description"])
             try:
                 hit = json.loads(out)[0] if rc == 0 else None
             except (ValueError, IndexError, TypeError):
@@ -411,11 +447,13 @@ def _add_method(root: Path, text: str, pend: dict) -> dict:
                 pending_set(root, None)
                 apps.append(entry)
                 save_apps(root, apps)
-                return _reply(f"I found no repo for {q}. I added {name} as manual: check it yourself.")
+                return _reply(f"I found no repo for {value}. I added {name} as manual: check it yourself.")
             pending_set(root, {"stage": "add_repo", "entry": entry, "repo": hit["fullName"]})
             return _reply(f"Top match: {hit['fullName']} ({str(hit.get('description') or '')[:80]}). "
                           "Is that the repo? yes/no", choices=["Yes", "No"])
-    # anything else (manual, no, skip, unclear) stores manual
+    elif how != "manual":
+        return _reply(f"I did not get how {name} updates. Say: brew <cask name>, "
+                      "github <owner/repo or app name>, or manual.")
     apps.append(entry)
     save_apps(root, apps)
     pending_set(root, None)
@@ -425,19 +463,18 @@ def _add_method(root: Path, text: str, pend: dict) -> dict:
     return _reply(msg)
 
 
-def confirm_route(root: Path, text: str, today: date) -> dict | None:
+def answer_pending(root: Path, answer: str, today: date) -> dict:
+    """His yes or no (the router gives exactly yes or no) to the one waiting app step."""
     pend = pending_load(root)
     if not pend:
-        return None
-    bare = re.sub(r"[^\w\s]", "", re.sub(r"\s+", " ", text)).strip()
+        return _reply("Nothing was waiting for your yes on apps.")
     stage = pend["stage"]
     if stage == "add_method":
-        return _add_method(root, text, pend)
+        return _reply(f"I still need to know how {pend['name']} updates: brew <cask>, github "
+                      "<repo or app name>, or manual.")
     pending_set(root, None)
-    if _NO.match(bare):
+    if answer != "yes":
         return _reply("Okay, I leave it.")
-    if not _YES.match(bare):
-        return None
     if stage == "add_repo":
         entry = {**pend["entry"], "method": "github", "repo": pend["repo"]}
         apps = load_apps(root)
@@ -459,27 +496,4 @@ def confirm_route(root: Path, text: str, today: date) -> dict | None:
             return _download(root, app, pend, today)
     if stage == "replace":
         return _replace(root, app, pend, today)
-    return None
-
-
-def add_route(root: Path, text: str) -> dict | None:
-    m = _ADD.search(text)
-    if not m:
-        return None
-    name = re.sub(r"^(?:the\s+)?", "", m.group(1).strip(" \"'"), flags=re.I).strip()
-    if not name:
-        return None
-    if any(a["name"].lower() == name.lower() for a in load_apps(root)):
-        return _reply(f"{name} is already on the list.")
-    pending_set(root, {"stage": "add_method", "name": name})
-    return _reply(f"How does {name} update? Say: brew <cask name>, github <owner/repo or app name>, "
-                  "or manual.")
-
-
-def route(root: Path, text: str, today: date) -> dict | None:
-    """Early route for the room. The confirm turn comes first."""
-    got = confirm_route(root, text, today)
-    if got is not None:
-        return got
-    t = re.sub(r"\s+", " ", text or "").strip()
-    return add_route(root, t) or update_route(root, t) or check_route(root, t)
+    return _reply("I did not know that step, so I did nothing.")

@@ -42,6 +42,7 @@ class Manager:
     deadlines: list[str] = field(default_factory=list)  # "YYYY-MM-DD text"
     last_notified: datetime | None = None  # when the ask last reached his screen
     acked: bool = False  # he has seen the ask: repeats stop (the ask stays in the window)
+    status_set: date | None = None  # the day he last gave this project a status (room v2 walk)
 
 
 def default_character(project: str) -> str:
@@ -105,6 +106,7 @@ def render(m: Manager) -> str:
            f"green_light: {m.green_light}",
            f"last_notified: {m.last_notified.isoformat(timespec='seconds') if m.last_notified else 'never'}",
            f"acked: {'yes' if m.acked else 'no'}",
+           f"status_set: {_fmt_d(m.status_set)}",
            "", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
     out += ["", "## Notes"]
@@ -166,6 +168,8 @@ def parse(project: str, text: str, today: date) -> Manager | None:
                 m.last_notified = _dt(val)
             elif key == "acked":
                 m.acked = val == "yes"
+            elif key == "status_set":
+                m.status_set = _d(val)
     return m if seen_band else None
 
 
@@ -695,6 +699,11 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
     if not present_fn():
         return []
     today = now.date()
+    try:
+        for project, band, _touched in seed(brain_root, today):
+            _log(f"new manager for {project} ({band})")
+    except Exception as exc:
+        _log(f"seed failed: {exc}")
     ingest_markers(brain_root, today)
     items = list_managers(brain_root, today)
     sent_before = load_usage(brain_root, today)[1]
@@ -953,6 +962,7 @@ def reply(brain_root: Path, project: str, word: str, today: date) -> str:
     band = {"active": "active", "stale": "stale", "blocked": "blocked",
             "done": "completed", "closed": "hard_completed"}[word]
     m.band = band
+    m.status_set = today
     m.pending, m.session_pending, m.ask, m.ask_since = [], False, "", None
     m.acked = True
     m.deferred, m.deferred_text, m.deferred_since = False, "", None

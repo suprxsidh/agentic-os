@@ -207,77 +207,6 @@ def test_last_night_line(brain):
 
 
 # ---- stale-project buttons ----
-def reply(brain, word, t=THU_EVE, monkeypatch=None):
-    return meeting.kai_route(brain, word, None, TODAY)
-
-
-@pytest.mark.parametrize("word,band,status_bit", [
-    ("Revive", "active", "revived"), ("Park", "stale", "parked on purpose"),
-    ("Done", "hard_completed", "done"), ("Kill", "hard_completed", "killed")])
-def test_buttons_go_through_record(brain, monkeypatch, word, band, status_bit):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    evening.opening(brain, THU_EVE)
-    assert evening.is_evening_turn(brain, word, TODAY)
-    res = meeting.kai_route(brain, word, None, TODAY)
-    assert res["actions"] == [] and res["choices"] == [] and res["note"]
-    assert managers.load_manager(brain, "vault-logic", TODAY).band == band
-    note = (brain / "projects" / "vault-logic.md").read_text()
-    assert status_bit in note.split("**Status:**")[1].splitlines()[0]
-    rows = [r for r in record.read_ledger(brain) if r["project"] == "vault-logic"]
-    assert len(rows) == 1 and rows[0]["kind"] == "state" and word.lower() in rows[0]["quote"]
-    assert (brain / "projects" / "vault-logic.md").exists()  # nothing is ever deleted
-    assert not evening.is_evening_turn(brain, word, TODAY)  # answered: the button is spent
-    assert meeting.walk_load(brain) is None
-
-
-def test_kill_note_and_undo(brain, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    evening.opening(brain, THU_EVE)
-    res = meeting.kai_route(brain, "kill", None, TODAY)
-    assert "Nothing deleted" in res["note"]
-    assert managers.load_manager(brain, "vault-logic", TODAY).band == "hard_completed"
-    record.undo(brain, TODAY)
-    assert "killed" not in (brain / "projects" / "vault-logic.md").read_text()
-
-
-def test_parked_project_is_not_offered_again(brain, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    evening.opening(brain, THU_EVE)
-    meeting.kai_route(brain, "Park", None, TODAY)
-    assert card(brain)["stale"] == "newer-stale"
-
-
-def test_button_needs_an_open_offer_and_no_walk(brain, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    assert not evening.is_evening_turn(brain, "Kill", TODAY)  # nothing offered yet
-    evening.opening(brain, THU_EVE)
-    monkeypatch.setenv("KAI_NOW", datetime(2026, 11, 13, 12, 0).isoformat())
-    assert not evening.is_evening_turn(brain, "Kill", TODAY)  # offer is over 12 h old
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    meeting._walk_save(brain, {"phase": "stale", "queue": [["vault-logic", ""]], "pos": 0, "marked": 0,
-                               "skipped": 0, "seen": [], "finished": False})
-    assert not evening.is_evening_turn(brain, "Done", TODAY)  # the walk-through owns the word
-
-
-def test_open_build_job_blocks_the_button(brain, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    evening.opening(brain, THU_EVE)
-    from agentic_os import builds
-    monkeypatch.setattr(builds, "open_jobs", lambda root, p: [type("J", (), {"request": "x", "status": "running"})()])
-    res = meeting.kai_route(brain, "Done", None, TODAY)
-    assert "build job" in res["note"] and res["choices"] == ["Revive", "Park", "Done", "Kill"]
-    assert managers.load_manager(brain, "vault-logic", TODAY).band == "stale"
-
-
-def test_whats_tonight_is_explicit(brain, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    evening.opening(brain, THU_EVE)
-    for q in ("what's tonight", "What is tonight?", "tonight", "show me tonight's picks"):
-        res = meeting.kai_route(brain, q, None, TODAY)
-        assert "Tonight:" in res["note"] and res["choices"] and "inbox" in res
-    assert evening.opening(brain, THU_EVE)["show"] is False  # the one showing was already used
-
-
 # ---- the nudge ----
 FRI_NIGHT = datetime(2026, 11, 13, 21, 30)
 
@@ -386,23 +315,6 @@ def test_cli_opening_includes_inbox_cards(brain, capsys, monkeypatch):
     cli.main(["kai", "opening", "--json"])
     d = json.loads(capsys.readouterr().out)
     assert d["inbox_count"] == 1 and d["inbox"][0]["id"] == i and "1 thing needs you." in d["text"]
-
-
-def test_cli_button_makes_no_model_call(brain, capsys, monkeypatch):
-    monkeypatch.setenv("KAI_NOW", THU_EVE.isoformat())
-    cli.main(["kai", "opening", "--json"]); capsys.readouterr()
-
-    class Boom:
-        failures: list = []
-
-        def complete(self, *a):
-            raise AssertionError("model touched")
-
-    monkeypatch.setattr(cli, "_LazyChain", lambda: Boom())
-    assert cli.main(["managers", "kai", "--", "Kill"]) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert "Nothing deleted" in out["note"]
-    assert managers.load_manager(brain, "vault-logic", TODAY).band == "hard_completed"
 
 
 def test_cli_error_never_traceback(brain, capsys, monkeypatch):

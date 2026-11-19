@@ -13,8 +13,8 @@ class Chain:
 
     def complete(self, tier, system, messages):
         self.calls.append(system)
-        if system.startswith("You are Kai"):
-            return json.dumps({"picked": ["alpha"], "note": "Green-light it?"})
+        if system.startswith("You are Kai, Suprasidh's companion"):  # the one router call
+            return json.dumps([{"project": "alpha", "kind": "answer", "text": "how is alpha?"}])
         if system.startswith("You voice several"):
             return json.dumps({n: "Fine." for n in re.findall(r"^## (\S+)", messages[0].content, re.M)})
         return "Fine."
@@ -56,15 +56,16 @@ def test_list_json_shape(room, capsys):
 def test_say_prints_one_json_object(room, capsys):
     _, chain = room
     code, data = _run(capsys, "say", "alpha", "how", "is", "it")
-    assert code == 0 and data == {"project": "alpha", "text": "Fine.", "build": None, "error": ""}
-    assert len(chain.calls) == 1
+    assert code == 0 and data == {"project": "alpha", "text": "alpha: Fine.", "build": None,
+                                  "error": "", "choices": []}
+    assert sum(c.startswith("You are Kai, Suprasidh's companion") for c in chain.calls) == 1
 
 
 def test_broadcast_and_kai(room, capsys):
     code, data = _run(capsys, "broadcast", "ideas?")
     assert code == 0 and data["answers"] == {"alpha": "Fine.", "beta": "Fine."}
     code, data = _run(capsys, "kai", "party tonight")
-    assert code == 0 and data["picked"] == ["alpha"] and data["answers"]["alpha"] == "Fine."
+    assert code == 0 and data["picked"] == ["alpha"] and data["answers"]["alpha"] == "alpha: Fine."
     assert data["actions"] == []
 
 
@@ -94,7 +95,7 @@ def test_chain_noise_never_reaches_stdout(room, capsys, monkeypatch):
         return Chain()
     monkeypatch.setattr(cli, "_build_chain", noisy)
     code, data = _run(capsys, "say", "alpha", "hi")
-    assert code == 0 and data["text"] == "Fine."
+    assert code == 0 and data["text"] == "alpha: Fine."
 
 
 def test_een_say_builds_no_chain(room, capsys, monkeypatch):
@@ -137,7 +138,7 @@ def dash(room):
 
 def test_dash_project_say(dash, capsys):
     code, data = _run(capsys, "say", "--", "-x", "hello", "there")
-    assert code == 0 and data["project"] == "-x" and data["text"] == "Fine."
+    assert code == 0 and data["project"] == "-x" and data["text"] == "alpha: Fine."  # fake router picks alpha
 
 
 def test_dash_project_green(dash, capsys):
