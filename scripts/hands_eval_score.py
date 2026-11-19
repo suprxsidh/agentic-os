@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 from collections import defaultdict
@@ -103,6 +104,7 @@ def main() -> int:
     for c in cases:
         reply, err = {}, ""
         signal.alarm(TIMEOUT_S)
+        os.environ["HANDS_RECENT"] = json.dumps(c.get("recent") or [])  # empty list: no history for this case
         try:
             reply = hands.dry_run(c["say"])
             verdict = score(c["expect"], reply)

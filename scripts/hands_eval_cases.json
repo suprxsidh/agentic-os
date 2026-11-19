@@ -972,5 +972,28 @@
     }
    }
   }
+ },
+ {
+  "id": "h71",
+  "say": "play",
+  "group": "filler",
+  "split": "frozen",
+  "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "resume"}}}
+ },
+ {
+  "id": "h72",
+  "say": "do the same for work",
+  "group": "pronoun",
+  "split": "frozen",
+  "recent": [{"said": "open my mail", "did": ["arc_open {\"space\": \"\", \"item\": \"mail\"}"]}],
+  "expect": {"tools": ["arc_open"], "args_contain": {"arc_open": {"space": "EEN"}}}
+ },
+ {
+  "id": "h73",
+  "say": "again",
+  "group": "pronoun",
+  "split": "tune",
+  "recent": [{"said": "set a timer for five minutes", "did": ["timer {\"minutes\": 5}"]}],
+  "expect": {"tools": ["timer"], "args_contain": {"timer": {"minutes": "5"}}}
  }
 ]

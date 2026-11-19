@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_whatsapp
@@ -189,12 +190,50 @@ def model_call(tier: str, system: str, user: str) -> str:
     return stubbed if stubbed is not None else _real_model(tier, system, user)
 
 
+def recent_commands(limit: int = 4, max_age_s: int = 900) -> list[dict]:
+    """The last few commands that ran, so "that", "again" and "the same" have something to point at.
+    WhatsApp rows keep the tool name only: no names, no text. Env HANDS_RECENT (JSON list) overrides, for the eval."""
+    override = os.environ.get("HANDS_RECENT")
+    if override:
+        try:
+            return json.loads(override)[-limit:]
+        except ValueError:
+            return []
+    path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 65536))
+            lines = fh.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return []
+    now, out = time.time(), []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("kind") != "result" or row.get("rc") != 0 or now - float(row.get("ts", 0)) > max_age_s:
+            continue
+        did = []
+        for s in row.get("steps") or []:
+            tool = s.get("tool", "")
+            args = "" if tool.startswith("whatsapp") else json.dumps(s.get("args", {}), ensure_ascii=False)[:80]
+            did.append(f"{tool} {args}".strip())
+        text = row.get("text", "")
+        texted = any(d.startswith("whatsapp") for d in did)  # never let a message text reach the prompt
+        if did and not text.startswith("[whatsapp"):
+            out.append({"said": "[message]" if texted else text[:80], "did": did})
+    return out[-limit:]
+
+
 def build_context() -> dict:
     """Data for the prompt. These lists are also the allowlists the tools check."""
     spaces, top = hands_tools.arc_context()
     from datetime import datetime
     return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
-            "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders())}
+            "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders()),
+            "recent": recent_commands()}
 
 
 RULES = (
@@ -244,6 +283,11 @@ RULES = (
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
     "Filler or a half sentence with no request (uh, hmm, okay) is the single step none with actions_heard 0, never a question. "
     "A bare play, resume or continue with nothing named means transport resume: never ask what to play. "
+    "recent in Data lists the last commands that ran. Words like that, it, again, the same and the same for X "
+    "point at recent: repeat or adapt the last command. If recent is empty or does not settle it, ask. "
+    "next, skip and previous mean transport next or prev. "
+    "whatsapp_send text must be words the user said. If the user names only a thing or topic "
+    "(the doc, the photo) and not the words to send, ask what to say. "
     "Ask a question only when two answers are both likely."
 )
 
@@ -451,6 +495,15 @@ def _waiter_file() -> Path:
     return Path(os.environ.get("HANDS_WAITER_FILE") or Path(brain_root()) / "kai" / "hands_waiter.pid").expanduser()
 
 
+def _is_our_waiter(pid: int) -> bool:
+    """A saved process ID can be reused by an unrelated process. Stop only a Kai waiter or its notifier."""
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(word in out for word in ("agentic", "terminal-notifier", "agentic_os"))
+
+
 def _become_the_only_waiter() -> None:
     """Only the newest confirmation waits for a click. An older one is stopped, so notifications never pile up."""
     import signal
@@ -458,7 +511,7 @@ def _become_the_only_waiter() -> None:
     path = _waiter_file()
     try:
         for pid in [int(x) for x in path.read_text().split()]:  # the older waiter and its notifier
-            if pid != os.getpid():
+            if pid != os.getpid() and _is_our_waiter(pid):
                 try:
                     os.kill(pid, signal.SIGTERM)
                 except OSError:
