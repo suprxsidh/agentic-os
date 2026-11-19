@@ -109,9 +109,20 @@ def parse_reply(raw: str) -> dict:
 
 
 # ---- banner ----
+# Tier 2 (spec 2026-11-19-kai-phone-app): these need a signed tap on the phone (block 3). Until then the
+# phone cannot run them, and a phone command never answers a question the Mac is holding.
+PHONE_HELD_TOOLS = ("whatsapp_send", "confirm", "claude_in_wezterm")
+
+
+def from_phone() -> bool:
+    return os.environ.get("HANDS_SOURCE") == "phone"
+
+
 def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5,
            sound: bool = False, on_start=None) -> str | None:
     """Post a notification. With actions, wait and return the clicked title, "@CLOSED" if dismissed, else None."""
+    if from_phone():  # the reply goes back to the phone; no Mac banner while he is away
+        return None
     stub = os.environ.get("KAI_STUB_BIN", "")  # tests: a stub terminal-notifier
     exe = shutil.which("terminal-notifier", path=stub) if stub else shutil.which("terminal-notifier")
     if not exe:  # a stub dir without a notifier never falls back to the real one
@@ -431,8 +442,8 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="no_speech")
         return _fail("No speech heard.")
     try:
-        taken = take_pending_full()
-        hands_trace.note(answered_pending=bool(taken))
+        taken = None if from_phone() else take_pending_full()
+        hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
         try:
             t_model = _time.monotonic()
             reply = decide(text, taken[0] if taken else None)
@@ -442,8 +453,14 @@ def _run(text: str) -> int:
             if taken:  # the model call failed: keep the question for a retry
                 set_pending(taken[0], now=taken[1])
             raise
+        held = [s["tool"] for s in reply["steps"] if s["tool"] in PHONE_HELD_TOOLS] if from_phone() else []
+        if held:  # checked in code before any step runs; names only, never message text
+            hands_trace.note(outcome="phone_held")
+            print(f"Needs a tap on the phone, not built yet: {', '.join(sorted(set(held)))}. Nothing done.")
+            return 0
         if reply["ask"]:
-            set_pending(reply["ask"])
+            if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
+                set_pending(reply["ask"])
             line = reply["ask"]
             hands_trace.note(outcome="ask")
         else:

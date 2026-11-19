@@ -56,6 +56,7 @@ class MainActivity : FragmentActivity() {
     private var macFp by mutableStateOf("")
     private var status by mutableStateOf("")
     private var pasteText by mutableStateOf("")
+    private var commandText by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private val inbox = mutableStateListOf<String>()
     private var pollJob: Job? = null
@@ -130,7 +131,11 @@ class MainActivity : FragmentActivity() {
             while (isActive) {
                 try {
                     for (r in phone.poll(25)) {
-                        val line = if (r.type == "pong") "pong (signature ok)" else "${r.type} (signature ok)"
+                        val line = when (r.type) {
+                            "pong" -> "pong (signature ok)"
+                            "reply" -> (if (r.ok) "Kai: " else "Kai (failed): ") + (r.text ?: "")
+                            else -> "${r.type} (signature ok)"
+                        }
                         withContext(Dispatchers.Main) { inbox.add(0, "#${r.seq} $line") }
                     }
                 } catch (e: Exception) {
@@ -174,6 +179,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun doCommand() {
+        val text = commandText.trim()
+        if (text.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val seq = phone.command(text)
+                withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text"); commandText = "" }
+                status = "Sent. The reply arrives when the Mac is awake."
+            } catch (e: Exception) { status = "Send failed: ${e.message}" }
+        }
+    }
+
     @androidx.compose.runtime.Composable
     private fun PairScreen() {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +212,11 @@ class MainActivity : FragmentActivity() {
             Text("Phone fingerprint: $phoneFp")
             if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { doPing() }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
+            OutlinedTextField(commandText, { commandText = it.take(PhoneClient.MAX_COMMAND_CHARS) },
+                label = { Text("Tell Kai (for example: volume 30)") }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { doCommand() }, enabled = commandText.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()) { Text("Send to Kai") }
+            OutlinedButton(onClick = { doPing() }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
             Text(status, modifier = Modifier.padding(vertical = 8.dp))
             Text("Received", style = MaterialTheme.typography.titleMedium)
             LazyColumn { items(inbox) { Text(it, modifier = Modifier.padding(vertical = 4.dp)) } }

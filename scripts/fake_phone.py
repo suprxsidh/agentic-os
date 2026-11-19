@@ -3,7 +3,8 @@
 
   fake_phone.py pair --payload '<json from `agentic phone pair`>'
   fake_phone.py ping [--text TEXT] [--expires SECONDS]
-  fake_phone.py wait [--timeout 60]      # long-poll for the pong
+  fake_phone.py command --text TEXT [--expires SECONDS]
+  fake_phone.py wait [--timeout 60]      # long-poll for the pong or a reply
 State: $FAKE_PHONE_DIR (default ~/.config/agentic-os/fake_phone), files mode 0600.
 """
 import argparse
@@ -78,20 +79,28 @@ def cmd_pair(a):
     print(f"paired. phone fingerprint: {fp(my_sign, my_box)}  mac fingerprint: {fp(mac['mac_sign'], mac['mac_box'])}")
 
 
-def cmd_ping(a):
+def _send_msg(a, message, label):
     pr = load("pair.json") or sys.exit("not paired")
     sk, _ = keys()
     pr["send_seq"] = a.seq if a.seq else pr["send_seq"] + 1  # --seq forces a value, for tests
     env = {"pair_id": pr["pair_id"], "from": "phone", "seq": pr["send_seq"],
            "expires": int(time.time()) + a.expires, "nonce": secrets.token_hex(12),
            "ciphertext": b64(SealedBox(PublicKey(unb64(pr["mac_box"]))).encrypt(
-               json.dumps({"type": "ping", "text": a.text}).encode()))}
+               json.dumps(message).encode()))}
     env["sig"] = b64(sk.sign(canon(env)).signature)
     save("pair.json", pr)
     r = httpx.post(pr["relay"] + "/send", json=env, timeout=15)
-    print(f"ping sent seq={env['seq']} status={r.status_code}")
+    print(f"{label} sent seq={env['seq']} status={r.status_code}")
     if r.status_code != 200:
         sys.exit(r.text)
+
+
+def cmd_ping(a):
+    _send_msg(a, {"type": "ping", "text": a.text}, "ping")
+
+
+def cmd_command(a):
+    _send_msg(a, {"type": "command", "text": a.text}, "command")
 
 
 def cmd_wait(a):
@@ -115,16 +124,18 @@ def cmd_wait(a):
             httpx.post(pr["relay"] + "/ack", timeout=15, json={
                 "pair_id": pr["pair_id"], "from": "phone", "upto": pr["last_seen"], "ts": ts,
                 "sig": sign("ack", pr["pair_id"], "phone", pr["last_seen"], ts)})
-            print(f"received seq={e['seq']} type={msg.get('type')} ack={msg.get('ack')} (signature ok)")
-            if msg.get("type") == "pong":
+            extra = f" ok={msg.get('ok')} text={msg.get('text')}" if msg.get("type") == "reply" else ""
+            print(f"received seq={e['seq']} type={msg.get('type')} ack={msg.get('ack')}{extra} (signature ok)")
+            if msg.get("type") in ("pong", "reply"):
                 return
-    sys.exit("no pong before timeout")
+    sys.exit("no pong or reply before timeout")
 
 
 ap = argparse.ArgumentParser()
 sub = ap.add_subparsers(dest="c", required=True)
 s = sub.add_parser("pair"); s.add_argument("--payload", required=True); s.set_defaults(f=cmd_pair)
 s = sub.add_parser("ping"); s.add_argument("--text", default="ping"); s.add_argument("--expires", type=int, default=7 * 86400); s.add_argument("--seq", type=int, default=0); s.set_defaults(f=cmd_ping)
+s = sub.add_parser("command"); s.add_argument("--text", required=True); s.add_argument("--expires", type=int, default=7 * 86400); s.add_argument("--seq", type=int, default=0); s.set_defaults(f=cmd_command)
 s = sub.add_parser("wait"); s.add_argument("--timeout", type=int, default=60); s.set_defaults(f=cmd_wait)
 a = ap.parse_args()
 a.f(a)

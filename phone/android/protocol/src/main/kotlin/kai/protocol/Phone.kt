@@ -2,7 +2,11 @@ package kai.protocol
 
 import com.google.gson.JsonObject
 
-data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject)
+data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {
+    /** Reply text from the Mac, if this is a reply. */
+    val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
+    val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
+}
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
 
 /**
@@ -49,15 +53,25 @@ class PhoneClient(
     fun isPaired() = store.loadPair() != null
 
     /** Sends a ping. `forceSeq` > 0 overrides the counter (tests only). Returns the seq used. */
-    fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long {
+    fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long =
+        send(mapOf("type" to "ping", "text" to text), expiresIn, forceSeq)
+
+    /** Sends typed text to Kai hands on the Mac. The reply comes back as type "reply" with the same ack. */
+    fun command(text: String, expiresIn: Long = 7 * 86400): Long {
+        val t = text.trim()
+        if (t.isEmpty() || t.length > MAX_COMMAND_CHARS) throw ProtocolException("command must be 1-$MAX_COMMAND_CHARS characters")
+        return send(mapOf("type" to "command", "text" to t), expiresIn)
+    }
+
+    private fun send(message: Map<String, String>, expiresIn: Long, forceSeq: Long = 0): Long {
         val pair = store.updatePair { it.copy(sendSeq = if (forceSeq > 0) forceSeq else it.sendSeq + 1) }
         val seq = pair.sendSeq
-        val env = Protocol.buildEnvelope(
-            keys(), pair, seq, mapOf("type" to "ping", "text" to text), now() + expiresIn,
-        )
+        val env = Protocol.buildEnvelope(keys(), pair, seq, message, now() + expiresIn)
         relay.post(pair.relay, "/send", env.toJson())
         return seq
     }
+
+    companion object { const val MAX_COMMAND_CHARS = 500 }
 
     /**
      * One long poll. Verifies, decrypts, advances last_seen and acks.
@@ -96,13 +110,16 @@ class PhoneClient(
     }
 
     /** Polls until a pong arrives or the timeout ends. Returns everything received. */
-    fun waitForPong(timeoutSeconds: Int): List<Received> {
+    fun waitForPong(timeoutSeconds: Int): List<Received> = waitFor("pong", timeoutSeconds)
+
+    /** Polls until a message of [type] arrives or the timeout ends. Returns everything received. */
+    fun waitFor(type: String, timeoutSeconds: Int): List<Received> {
         val deadline = now() + timeoutSeconds
         val all = mutableListOf<Received>()
         while (now() < deadline) {
             val got = poll(minOf(25L, deadline - now() + 1).toInt())
             all += got
-            if (got.any { it.type == "pong" }) return all
+            if (got.any { it.type == type }) return all
         }
         return all
     }

@@ -39,7 +39,7 @@ def test_tick_returns_error_and_never_raises(mac_dir, monkeypatch):
 def test_second_drain_is_busy_while_first_holds_lock(mac_dir, monkeypatch):
     _paired(mac_dir)
     inside, release = threading.Event(), threading.Event()
-    def slow(wait):
+    def slow(wait, runner=None):
         inside.set()
         release.wait(5)
         return {"received": 0}

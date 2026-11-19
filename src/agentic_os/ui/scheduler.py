@@ -417,6 +417,7 @@ def phone_tick_line(result, last_line):
         return None if line == last_line else line
     if result.get("received") or result.get("rejected") or result.get("alerts"):
         return (f"phone: received {result['received']}, pongs {result['pongs']}, "
+                f"commands {result.get('commands', 0)}, "
                 f"rejected {result['rejected']}, expired {result['expired']}"
                 + (f", alerts {result['alerts']}" if result.get("alerts") else ""))
     return "phone: ok" if last_line and last_line.startswith("phone: drain failed") else None

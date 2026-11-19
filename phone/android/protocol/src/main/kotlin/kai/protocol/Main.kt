@@ -66,6 +66,15 @@ fun main(argv: Array<String>) {
                 got.forEach { println("received seq=${it.seq} type=${it.type} ack=${it.ack} (signature ok)") }
                 if (got.none { it.type == "pong" }) { System.err.println("no pong before timeout"); exitProcess(1) }
             }
+            "command" -> {
+                val seq = phone.command(opt(args, "--text") ?: error("--text required"))
+                println("command sent seq=$seq")
+            }
+            "wait-reply" -> {
+                val got = phone.waitFor("reply", opt(args, "--timeout", "120")!!.toInt())
+                got.filter { it.type == "reply" }.forEach { println("reply ack=${it.ack} ok=${it.ok} text=${it.text}") }
+                if (got.none { it.type == "reply" }) { System.err.println("no reply before timeout"); exitProcess(1) }
+            }
             "fingerprint" -> println(phone.phoneFingerprint())
             // Interop helpers: seal-open with raw keys, for the one-off PyNaCl check.
             "seal" -> println(b64(Crypto.seal(unb64(opt(args, "--pk")!!), (opt(args, "--msg")!!).toByteArray())))

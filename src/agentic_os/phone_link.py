@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import secrets
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -23,6 +25,8 @@ from nacl.exceptions import BadSignatureError, CryptoError
 from .config import brain_root, state_dir
 
 DEFAULT_TTL_S = 7 * 24 * 3600
+COMMAND_TIMEOUT_S = 90
+MAX_COMMAND_CHARS = 500
 POLL_URL_TIMEOUT_S = 35
 
 
@@ -272,7 +276,7 @@ class DrainBusy(PhoneError):
     """Another drain holds the lock."""
 
 
-def drain(wait: int = 0, block: bool = True) -> dict:
+def drain(wait: int = 0, block: bool = True, runner=None) -> dict:
     """Fetch queued phone messages, check them, answer pings, ack the relay.
 
     One drain at a time (agentd and the CLI share a file lock), so a message
@@ -283,7 +287,7 @@ def drain(wait: int = 0, block: bool = True) -> dict:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
         except BlockingIOError as e:
             raise DrainBusy("another drain is running") from e
-        return _drain_locked(wait)
+        return _drain_locked(wait, runner)
     finally:
         os.close(fd)  # closing releases the lock
 
@@ -303,11 +307,29 @@ def tick() -> dict | None:
         return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 
-def _drain_locked(wait: int) -> dict:
+def run_command(text: str) -> tuple[bool, str]:
+    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line).
+
+    HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
+    exe = Path(sys.executable).with_name("agentic")
+    argv = [str(exe) if exe.exists() else "agentic", "hands", "--", text]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
+                           env={**os.environ, "HANDS_SOURCE": "phone"}, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return False, f"Timed out after {COMMAND_TIMEOUT_S} s."
+    except OSError as e:
+        return False, f"Could not start Kai hands: {type(e).__name__}"
+    lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
+    return r.returncode == 0, (lines[-1] if lines else "No reply.")[:1000]
+
+
+def _drain_locked(wait: int, runner=None) -> dict:
     retry_pending_revoke()
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))
-    result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0}
+    result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0, "commands": 0}
+    runner = runner or run_command
     envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
     top = last
     for env in envs:
@@ -347,6 +369,20 @@ def _drain_locked(wait: int) -> dict:
             _save_pair(fresh)
             send({"type": "pong", "ack": seq, "ts": int(time.time())})
             result["pongs"] += 1
+        elif msg.get("type") == "command":
+            fresh = _paired()
+            fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice
+            _save_pair(fresh)
+            text = msg.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
+                ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
+            else:
+                try:
+                    ok, line = runner(text.strip())
+                except Exception as e:  # never lose the reply
+                    ok, line = False, f"Kai hands failed: {type(e).__name__}"
+            send({"type": "reply", "ack": seq, "ok": ok, "text": line, "ts": int(time.time())})
+            result["commands"] += 1
     pair = _paired()
     pair["last_seen_seq"] = max(int(pair.get("last_seen_seq", 0)), last)
     _save_pair(pair)
