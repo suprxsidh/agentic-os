@@ -124,7 +124,7 @@ def cmd_wait(a):
             httpx.post(pr["relay"] + "/ack", timeout=15, json={
                 "pair_id": pr["pair_id"], "from": "phone", "upto": pr["last_seen"], "ts": ts,
                 "sig": sign("ack", pr["pair_id"], "phone", pr["last_seen"], ts)})
-            extra = f" ok={msg.get('ok')} text={msg.get('text')}" if msg.get("type") == "reply" else ""
+            extra = f" ok={msg.get('ok')} text={msg.get('text')}" + (f" say={msg['say']}" if msg.get("say") else "") if msg.get("type") == "reply" else ""
             print(f"received seq={e['seq']} type={msg.get('type')} ack={msg.get('ack')}{extra} (signature ok)")
             if msg.get("type") in ("pong", "reply"):
                 return

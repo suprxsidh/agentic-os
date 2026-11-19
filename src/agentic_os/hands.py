@@ -118,6 +118,29 @@ def from_phone() -> bool:
     return os.environ.get("HANDS_SOURCE") == "phone"
 
 
+def phone_say(say: str) -> None:
+    """Phone only: the last stdout line is the spoken reply (run_command parses it)."""
+    if from_phone():
+        print("PHONE_SAY: " + " ".join(str(say).split())[:300], flush=True)
+
+
+def short_say(steps: list[dict]) -> str:
+    """A short spoken form built in code from the steps, e.g. "volume 30, done". Never message text."""
+    bits = []
+    for s in steps:
+        if s["tool"] == "none":
+            continue
+        if s["tool"] in ("whatsapp_send", "confirm"):
+            bits.append("whatsapp")
+            continue
+        words = [s["tool"].replace("_", " ")]
+        for v in (s.get("args") or {}).values():
+            if isinstance(v, (int, float)) or (isinstance(v, str) and len(v) <= 24):
+                words.append(str(v))
+        bits.append(" ".join(words))
+    return (", ".join(bits) + ", done") if bits else "Done."
+
+
 def banner(text: str, title: str = "Kai", actions: list[str] | None = None, timeout: int = 5,
            sound: bool = False, on_start=None) -> str | None:
     """Post a notification. With actions, wait and return the clicked title, "@CLOSED" if dismissed, else None."""
@@ -457,6 +480,7 @@ def _run(text: str) -> int:
         if held:  # checked in code before any step runs; names only, never message text
             hands_trace.note(outcome="phone_held")
             print(f"Needs a tap on the phone, not built yet: {', '.join(sorted(set(held)))}. Nothing done.")
+            phone_say("That needs a tap on the phone. Nothing done.")
             return 0
         if reply["ask"]:
             if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
@@ -501,6 +525,12 @@ def _run(text: str) -> int:
     print("Heard: [hidden]. Did: whatsapp [hidden]" if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
+    if reply["ask"]:
+        phone_say(reply["ask"])
+    elif wa:
+        phone_say("whatsapp, done")
+    else:
+        phone_say((reply["say"] or "").strip() or short_say(reply["steps"]))
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
         return _ask_with_buttons(question)
@@ -581,5 +611,6 @@ def _model_failed_line() -> str:
 
 def _fail(line: str) -> int:
     print(line)
+    phone_say(line)
     banner(line)
     return 1

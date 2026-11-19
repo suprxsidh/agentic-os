@@ -7,6 +7,7 @@ const KEEP_S = 7 * 24 * 3600;
 const TOKEN_S = 120;
 const MAX_WAIT_S = 25;
 const SKEW_S = 600;
+const LISTEN_SKEW_S = 60; // plan: a /listen signature is valid for 60 s, and only once
 const MAX_SEQ_JUMP = 10000;
 const CREATE_LIMIT = 10;          // pair creates allowed per IP per window
 const CREATE_WINDOW_S = 3600;
@@ -43,7 +44,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const route = `${request.method} ${url.pathname}`;
-    const routes = ["POST /pair/start", "POST /pair/finish", "POST /send", "GET /poll", "POST /ack"];
+    const routes = ["POST /pair/start", "POST /pair/finish", "POST /send", "GET /poll", "POST /ack", "GET /listen"];
     if (!routes.includes(route)) return bad(404, "not found");
     let pairId, body = null;
     if (request.method === "POST") {
@@ -57,6 +58,10 @@ export default {
     }
     if (typeof pairId !== "string" || !PAIR_RE.test(pairId)) return bad(400, "bad pair id");
     const stub = env.PAIR.get(env.PAIR.idFromName(pairId));
+    if (route === "GET /listen") {
+      if (request.headers.get("Upgrade") !== "websocket") return bad(426, "websocket required");
+      return stub.fetch(request);   // keep the upgrade headers; the object answers 101
+    }
     if (route === "POST /pair/start" && (body.op || "create") === "create") {
       const ip = request.headers.get("cf-connecting-ip") || "unknown";
       if (!(await env.PAIR.get(env.PAIR.idFromName("ratelimit")).fetch(new Request(request.url, {
@@ -79,6 +84,46 @@ export class PairDO extends DurableObject {
     this.sql = ctx.storage.sql;
     this.tables();
     this.waiters = { mac: [], phone: [] };
+    // Answered by the runtime without waking the object, so idle sockets stay hibernated.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  // Hibernation API: the object may sleep while sockets stay open. Mac sends nothing we need.
+  async webSocketMessage(ws, message) {}
+  async webSocketClose(ws, code, reason, wasClean) {
+    try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "bye"); } catch {}
+  }
+  async webSocketError(ws) {
+    try { ws.close(1011, "error"); } catch {}
+  }
+
+  async listen(url) {
+    if (this.get("state") !== "paired") return bad(404, "unknown pair");
+    const q = Object.fromEntries(url.searchParams);
+    const ts = Number.parseInt(q.ts ?? "", 10);
+    if (q.from !== "mac" || !this.fresh(ts, LISTEN_SKEW_S) || !q.sig) return bad(400, "bad request");
+    if (!(await verify(this.get("mac_sign"), `listen|${q.pair}|mac|${ts}`, q.sig))) return bad(401, "bad signature");
+    // Each signed URL works once: ts must rise. A captured URL cannot be replayed.
+    const last = Number.parseInt(this.get("listen_ts") ?? "0", 10);
+    if (ts <= last) return bad(409, "listen signature already used");
+    this.set("listen_ts", String(ts));
+    // One Mac listener per pair: a new socket replaces older ones.
+    for (const old of this.ctx.getWebSockets()) { try { old.close(4000, "replaced"); } catch {} }
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  nudge() {
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.send('{"t":"new"}'); } catch {}
+    }
+  }
+
+  closeSockets() {
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(1008, "revoked"); } catch {}
+    }
   }
 
   // deleteAll() drops the tables, so re-create them on every request.
@@ -101,6 +146,7 @@ export class PairDO extends DurableObject {
 
   async fetch(request) {
     this.tables();
+    if (request.headers.get("Upgrade") === "websocket") return this.listen(new URL(request.url));
     const { body, query } = await request.json();
     switch (request.headers.get("x-route")) {
       case "RATE": return this.rate(request.headers.get("x-ip"));
@@ -124,8 +170,8 @@ export class PairDO extends DurableObject {
     return json({ ok: true });
   }
 
-  fresh(ts) {
-    return Number.isInteger(ts) && Math.abs(now() - ts) <= SKEW_S;
+  fresh(ts, skew = SKEW_S) {
+    return Number.isInteger(ts) && Math.abs(now() - ts) <= skew;
   }
 
   async pairStart(b) {
@@ -159,6 +205,7 @@ export class PairDO extends DurableObject {
     if (op === "revoke") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      this.closeSockets();
       this.waiters.mac.concat(this.waiters.phone).forEach((r) => r());
       return json({ ok: true });
     }
@@ -201,6 +248,7 @@ export class PairDO extends DurableObject {
       dest, e.seq, e.expires, now(), JSON.stringify(e));
     this.set(`last_seq_${e.from}`, e.seq);
     this.waiters[dest].splice(0).forEach((r) => r());
+    if (dest === "mac") this.nudge();
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 3600 * 1000);
     return json({ ok: true, seq: e.seq });
   }

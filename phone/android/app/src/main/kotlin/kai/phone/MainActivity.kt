@@ -1,6 +1,14 @@
 package kai.phone
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.Alignment
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
@@ -61,6 +69,16 @@ class MainActivity : FragmentActivity() {
     private val inbox = mutableStateListOf<String>()
     private var pollJob: Job? = null
 
+    private var listening by mutableStateOf(false)
+    private var partial by mutableStateOf("")
+    private var voiceNote by mutableStateOf("")
+    private var speechIn: SpeechInput? = null
+    private var speechOut: SpeechOutput? = null
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening()
+        else voiceNote = "Microphone permission denied. Turn it on in Settings > Apps > Kai > Permissions, or type below."
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // No screenshots or recents thumbnails of Kai screens.
@@ -69,6 +87,8 @@ class MainActivity : FragmentActivity() {
         store = AppStore(filesDir, vault)
         phone = PhoneClient(store)
         paired = store.loadPair() != null
+        speechIn = Voice.input(this)
+        speechOut = Voice.output(this)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { if (paired) Home() else PairScreen() } } }
     }
 
@@ -92,7 +112,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        speechIn?.stop()
+        speechOut?.shutdown()
+        super.onDestroy()
+    }
+
     override fun onStop() {
+        speechIn?.stop()
+        listening = false
+        speechOut?.stop()
         pollJob?.cancel()
         pollJob = null
         store.lock()
@@ -136,7 +165,10 @@ class MainActivity : FragmentActivity() {
                             "reply" -> (if (r.ok) "Kai: " else "Kai (failed): ") + (r.text ?: "")
                             else -> "${r.type} (signature ok)"
                         }
-                        withContext(Dispatchers.Main) { inbox.add(0, "#${r.seq} $line") }
+                        withContext(Dispatchers.Main) {
+                            inbox.add(0, "#${r.seq} $line")
+                            if (r.type == "reply") speechOut?.speak(r.say?.takeIf { it.isNotBlank() } ?: r.text ?: "")
+                        }
                     }
                 } catch (e: Exception) {
                     status = "Poll error: ${e.message}"
@@ -179,13 +211,47 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun onMicTap() {
+        if (listening) { speechIn?.stop(); return }  // the final text arrives through the listener
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            startListening()
+        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun startListening() {
+        speechOut?.stop()
+        partial = ""
+        voiceNote = ""
+        listening = true
+        speechIn?.start(object : SpeechInput.Listener {
+            override fun onPartial(text: String) { partial = text }
+            override fun onFinal(text: String) {
+                listening = false
+                partial = ""
+                sendCommand(text)
+            }
+            override fun onError(message: String) {
+                listening = false
+                partial = ""
+                voiceNote = message
+            }
+        })
+    }
+
     private fun doCommand() {
         val text = commandText.trim()
+        if (text.isEmpty()) return
+        commandText = ""
+        sendCommand(text)
+    }
+
+    private fun sendCommand(raw: String) {
+        val text = raw.trim().take(PhoneClient.MAX_COMMAND_CHARS)
         if (text.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val seq = phone.command(text)
-                withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text"); commandText = "" }
+                withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) { status = "Send failed: ${e.message}" }
         }
@@ -212,8 +278,19 @@ class MainActivity : FragmentActivity() {
             Text("Phone fingerprint: $phoneFp")
             if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")
             Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Button(onClick = { onMicTap() }, shape = CircleShape, modifier = Modifier.size(144.dp),
+                    colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                             else ButtonDefaults.buttonColors()) {
+                    Text(if (listening) "Tap to send" else "Tap to talk")
+                }
+            }
+            Text(if (listening && partial.isEmpty()) "Listening..." else partial,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
             OutlinedTextField(commandText, { commandText = it.take(PhoneClient.MAX_COMMAND_CHARS) },
-                label = { Text("Tell Kai (for example: volume 30)") }, modifier = Modifier.fillMaxWidth())
+                label = { Text("Or type (for example: volume 30)") }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true)
             Button(onClick = { doCommand() }, enabled = commandText.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()) { Text("Send to Kai") }
             OutlinedButton(onClick = { doPing() }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }

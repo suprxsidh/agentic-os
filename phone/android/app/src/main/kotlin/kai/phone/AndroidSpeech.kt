@@ -1,0 +1,89 @@
+package kai.phone
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import java.util.Locale
+
+/** Android's own recogniser. Prefers on-device; no paid service. Call from the main thread. */
+class AndroidSpeechInput(private val context: Context) : SpeechInput {
+    private var recognizer: SpeechRecognizer? = null
+
+    override fun start(listener: SpeechInput.Listener) {
+        stop()
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            listener.onError("No speech recogniser on this phone.")
+            return
+        }
+        val r = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onPartialResults(partialResults: Bundle?) {
+                first(partialResults)?.let { listener.onPartial(it) }
+            }
+            override fun onResults(results: Bundle?) {
+                val t = first(results)
+                if (t.isNullOrBlank()) listener.onError("Heard nothing.") else listener.onFinal(t)
+            }
+            override fun onError(error: Int) {
+                listener.onError(when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is off."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Speech needs a network on this phone (no offline pack)."
+                    else -> "Speech error $error."
+                })
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        })
+    }
+
+    /** Ends listening; the recogniser then delivers the final text. */
+    override fun stop() {
+        val r = recognizer ?: return
+        recognizer = null
+        r.stopListening()
+        r.destroy()
+    }
+
+    private fun first(b: Bundle?): String? =
+        b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+}
+
+/** Android's own text to speech. Lines said before the engine is ready wait in a queue. */
+class AndroidSpeechOutput(context: Context) : SpeechOutput {
+    private var ready = false
+    private val waiting = ArrayDeque<String>()
+    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
+        if (status == TextToSpeech.SUCCESS) {
+            ready = true
+            while (waiting.isNotEmpty()) say(waiting.removeFirst())
+        }
+    }.apply { language = Locale.getDefault() }
+
+    override fun speak(text: String) {
+        if (ready) say(text) else waiting.addLast(text)
+    }
+
+    private fun say(text: String) {
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kai")
+    }
+
+    override fun stop() { waiting.clear(); tts.stop() }
+    override fun shutdown() { waiting.clear(); tts.shutdown() }
+}

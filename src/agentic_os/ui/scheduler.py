@@ -437,8 +437,21 @@ class PhoneScheduler(NSObject):
         NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
             self, "phoneDidWake:", "NSWorkspaceDidWakeNotification", None
         )
-        print("phone: drain every 10 s and on wake", flush=True)
+        print("phone: drain every 10 s, on wake and on relay nudge", flush=True)
         self.checkPhone_(None)
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self) -> None:
+        """Relay nudge: drain at once. State changes are logged; the 10 s timer stays as fallback."""
+        try:
+            from .. import phone_link
+
+            config.load_env()
+            phone_link.listen_forever(
+                lambda: self.checkPhone_(None),
+                on_state=lambda s: print(f"{datetime.now():%Y-%m-%d %H:%M:%S} phone listen: {s}", flush=True))
+        except Exception as exc:  # never fatal to agentd
+            print(f"phone listen error: {exc}", flush=True)
 
     def phoneDidWake_(self, note) -> None:
         for delay in PHONE_WAKE_DELAYS:

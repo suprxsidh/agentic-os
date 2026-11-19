@@ -5,6 +5,8 @@ import com.google.gson.JsonObject
 data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {
     /** Reply text from the Mac, if this is a reply. */
     val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
+    /** Short line to speak aloud, if the Mac sent one. */
+    val say: String? get() = message["say"]?.takeIf { it.isJsonPrimitive }?.asString
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)

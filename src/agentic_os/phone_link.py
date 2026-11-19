@@ -14,8 +14,11 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+from urllib.parse import urlencode
 
 import httpx
 from nacl.public import PrivateKey, PublicKey, SealedBox
@@ -307,8 +310,75 @@ def tick() -> dict | None:
         return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 
+SAY_PREFIX = "PHONE_SAY: "
+
+
+def _listen_url(pair: dict) -> str:
+    ts = int(time.time())
+    sig = _signed("listen", pair["pair_id"], "mac", ts)
+    base = pair["relay"].rstrip("/")
+    ws = "wss://" + base[8:] if base.startswith("https://") else "ws://" + base.removeprefix("http://")
+    return f"{ws}/listen?" + urlencode({"pair": pair["pair_id"], "from": "mac", "ts": ts, "sig": sig})
+
+
+def listen_forever(on_nudge, on_state=None, stop: threading.Event | None = None) -> None:
+    """Hold a WebSocket to the relay; call on_nudge() for each {"t":"new"}. Never raises.
+
+    Reconnects with backoff (1 s up to 60 s) and re-signs each connect.
+    on_state(str) is called only when the state changes: "connected", "down: <why>", "unpaired"."""
+    import websocket  # websocket-client
+
+    stop = stop or threading.Event()
+    last = [None]
+
+    def state(s: str) -> None:
+        if s != last[0]:
+            last[0] = s
+            if on_state:
+                try:
+                    on_state(s)
+                except Exception:
+                    pass
+
+    delay = 1.0
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            pair = load_pair()
+            if not pair or pair.get("state") != "paired":
+                state("unpaired")
+                stop.wait(10)
+                continue
+
+            def on_open(ws):
+                state("connected")
+
+            def on_message(ws, msg):
+                try:
+                    if json.loads(msg).get("t") == "new":
+                        on_nudge()
+                except Exception:
+                    pass
+
+            app = websocket.WebSocketApp(_listen_url(pair), on_open=on_open, on_message=on_message)
+            app.run_forever(ping_interval=30, ping_timeout=10)
+            state("down: closed")
+        except Exception as e:  # never fatal
+            state(f"down: {type(e).__name__}")
+        if time.monotonic() - started > 30:
+            delay = 1.0  # it was healthy for a while
+        stop.wait(delay)
+        delay = min(delay * 2, 60.0)
+
+
 def run_command(text: str) -> tuple[bool, str]:
-    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line).
+    """Two-value form of run_command_full (kept for older callers)."""
+    ok, line, _ = run_command_full(text)
+    return ok, line
+
+
+def run_command_full(text: str) -> tuple[bool, str, str]:
+    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line, say).
 
     HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
     exe = Path(sys.executable).with_name("agentic")
@@ -317,11 +387,14 @@ def run_command(text: str) -> tuple[bool, str]:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
                            env={**os.environ, "HANDS_SOURCE": "phone"}, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return False, f"Timed out after {COMMAND_TIMEOUT_S} s."
+        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out."
     except OSError as e:
-        return False, f"Could not start Kai hands: {type(e).__name__}"
+        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start."
     lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
-    return r.returncode == 0, (lines[-1] if lines else "No reply.")[:1000]
+    say = ""
+    if lines and lines[-1].startswith(SAY_PREFIX):
+        say = lines.pop()[len(SAY_PREFIX):].strip()
+    return r.returncode == 0, (lines[-1] if lines else "No reply.")[:1000], say[:300]
 
 
 def _drain_locked(wait: int, runner=None) -> dict:
@@ -329,7 +402,7 @@ def _drain_locked(wait: int, runner=None) -> dict:
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))
     result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0, "commands": 0}
-    runner = runner or run_command
+    runner = runner or run_command_full
     envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
     top = last
     for env in envs:
@@ -374,14 +447,18 @@ def _drain_locked(wait: int, runner=None) -> dict:
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice
             _save_pair(fresh)
             text = msg.get("text")
+            say = ""
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
                 try:
-                    ok, line = runner(text.strip())
+                    out = runner(text.strip())
+                    ok, line = out[0], out[1]
+                    say = out[2] if len(out) > 2 else ""  # old two-value runners still work
                 except Exception as e:  # never lose the reply
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
-            send({"type": "reply", "ack": seq, "ok": ok, "text": line, "ts": int(time.time())})
+            send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
+                  "ts": int(time.time())})
             result["commands"] += 1
     pair = _paired()
     pair["last_seen_seq"] = max(int(pair.get("last_seen_seq", 0)), last)
