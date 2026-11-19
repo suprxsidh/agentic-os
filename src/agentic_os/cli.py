@@ -491,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "phone":
         from . import phone_cli
 
+        load_env()  # PHONE_RELAY_URL lives in .env; real env vars still win
         return phone_cli.run(args)
     if args.cmd == "release":
         from . import release
