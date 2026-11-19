@@ -246,4 +246,8 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - `agentd` (`PhoneScheduler`) drains every 10 s and 15 s and 45 s after wake. Zero LLM. Log lines only on messages or error changes.
 - One drain at a time: a file lock (`drain.lock`) stops duplicate pongs. Relay calls use the pair file's relay, not env.
 - Stand-in phone: `scripts/fake_phone.py`, state in `~/.config/agentic-os/fake_phone`. Log: `~/brain/kai/phone_log.jsonl`.
-- Phone tests (`tests/phone/`) start `wrangler dev`; about 2 min.
+- Phone tests (`tests/phone/`) start `wrangler dev`; about 4 min.
+- Block 2/3: phone `command` runs `agentic hands` with `HANDS_SOURCE=phone`. Code refuses `whatsapp_send`, `confirm`, `claude_in_wezterm` from the phone (needs block 4 signed taps). Reply carries `say` (hands' `PHONE_SAY:` last line).
+- Relay `GET /listen` is a hibernating WebSocket: one Mac listener per pair, single-use 60 s signature. A phone send nudges `{"t":"new"}`; `agentd` drains at once.
+- Android: speech engines only via `Voice.kt` (swap point). Gradle daemon is off (memory). R8 needs ML Kit keep rules.
+- Remote Control (official Claude sessions on the phone) is off while `ANTHROPIC_BASE_URL` points at the rolling-context proxy.
