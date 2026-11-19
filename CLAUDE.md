@@ -238,3 +238,12 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - WhatsApp: presses the Send button first, Return as fallback; checks `ChatStorage.sqlite` for the message. Needs Full Disk Access for DictationAgent. Mac Contacts fallback is off (`HANDS_CONTACTS_FALLBACK=1` turns it on).
 - A Claude request that pushes, deletes, sends, deploys or pays is held until a spoken yes.
 - Run the tests with `scripts/safe_pytest.sh` (caps: 2 GB memory, 300 s). On 2026-11-18 a runaway test grew to 26 GB; Activity Monitor showed it under WezTerm, because everything started from a terminal window is counted under that app.
+
+## Kai phone link (block 1a + wake hook, 2026-11-19)
+
+- Relay: Cloudflare Worker `agentic-phone-relay` at `https://agentic-phone-relay.suprasidh-das.workers.dev` (personal account, free plan). Code: `phone/relay/`; deploy with `npx wrangler deploy` there. `PHONE_RELAY_URL` is in `.env`.
+- Mac side: `phone_link.py`, CLI `agentic phone pair|status|drain|revoke`. Spec: `docs/superpowers/specs/2026-11-19-kai-phone-app.md`.
+- `agentd` (`PhoneScheduler`) drains every 60 s and 15 s and 45 s after wake. Zero LLM. Log lines only on messages or error changes.
+- One drain at a time: a file lock (`drain.lock`) stops duplicate pongs. Relay calls use the pair file's relay, not env.
+- Stand-in phone: `scripts/fake_phone.py`, state in `~/.config/agentic-os/fake_phone`. Log: `~/brain/kai/phone_log.jsonl`.
+- Phone tests (`tests/phone/`) start `wrangler dev`; about 2 min.

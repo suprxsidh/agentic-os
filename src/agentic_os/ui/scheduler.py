@@ -401,3 +401,65 @@ class ManagerScheduler(NSObject):
             print(f"managers error: {exc}", flush=True)
         finally:
             self._busy = False
+
+
+PHONE_DRAIN_SECONDS = 60.0
+PHONE_WAKE_DELAYS = (15.0, 45.0)  # Wi-Fi can take a while after wake; try twice
+
+
+def phone_tick_line(result, last_line):
+    """Log text for one phone tick, or None when there is nothing new to say.
+    Errors print once per change; a received message always prints."""
+    if result is None:
+        return None
+    if "error" in result:
+        line = f"phone: drain failed: {result['error']}"
+        return None if line == last_line else line
+    if result.get("received") or result.get("rejected") or result.get("alerts"):
+        return (f"phone: received {result['received']}, pongs {result['pongs']}, "
+                f"rejected {result['rejected']}, expired {result['expired']}"
+                + (f", alerts {result['alerts']}" if result.get("alerts") else ""))
+    return "phone: ok" if last_line and last_line.startswith("phone: drain failed") else None
+
+
+class PhoneScheduler(NSObject):
+    """Drains the phone relay every 60 s and shortly after wake (zero LLM)."""
+
+    def start(self) -> None:
+        from AppKit import NSWorkspace
+
+        self._last_line = None
+        self._lock = threading.Lock()
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            PHONE_DRAIN_SECONDS, self, "checkPhone:", None, True
+        )
+        NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
+            self, "phoneDidWake:", "NSWorkspaceDidWakeNotification", None
+        )
+        print("phone: drain every 60 s and on wake", flush=True)
+        self.checkPhone_(None)
+
+    def phoneDidWake_(self, note) -> None:
+        for delay in PHONE_WAKE_DELAYS:
+            NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                delay, self, "checkPhone:", None, False
+            )
+
+    def checkPhone_(self, timer) -> None:
+        threading.Thread(target=self._drain_once, daemon=True).start()
+
+    def _drain_once(self) -> None:
+        from .. import phone_link
+
+        if not self._lock.acquire(blocking=False):
+            return  # a tick is still running (slow network)
+        try:
+            config.load_env()
+            line = phone_tick_line(phone_link.tick(), self._last_line)
+            if line:
+                self._last_line = line
+                print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}", flush=True)
+        except Exception as exc:  # never fatal to agentd
+            print(f"phone error: {exc}", flush=True)
+        finally:
+            self._lock.release()

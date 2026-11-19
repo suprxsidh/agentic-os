@@ -7,6 +7,7 @@ sealed bytes only. Message text is data: nothing here runs a shell.
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -178,8 +179,9 @@ def open_envelope(pair: dict, env: dict) -> dict:
 
 # ---------- relay calls ----------
 
-def _post(path: str, body: dict, timeout: float = 15) -> dict:
-    r = httpx.post(relay_url() + path, json=body, timeout=timeout)
+def _post(path: str, body: dict, timeout: float = 15, relay: str | None = None) -> dict:
+    """POST to the relay. Paired calls pass the pair's own relay, so a stale env never wins."""
+    r = httpx.post((relay or relay_url()).rstrip("/") + path, json=body, timeout=timeout)
     try:
         data = r.json()
     except ValueError:
@@ -206,7 +208,7 @@ def pair_begin(url: str | None = None) -> dict:
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     sig = _signed("pair-start", pair_id, sign_pk, box_pk, token_hash)
     _post("/pair/start", {"pair_id": pair_id, "op": "create", "mac_sign": sign_pk, "mac_box": box_pk,
-                          "token_hash": token_hash, "sig": sig})
+                          "token_hash": token_hash, "sig": sig}, relay=relay)
     _save_pair({"relay": relay, "pair_id": pair_id, "state": "pending",
                 "send_seq": 0, "last_seen_seq": 0})
     return {"relay": relay, "pair_id": pair_id, "token": token, "sign": sign_pk, "box": box_pk}
@@ -221,7 +223,8 @@ def pair_wait(timeout: float = 120, interval: float = 2) -> tuple[str, str] | No
     while time.time() < deadline:
         ts = int(time.time())
         data = _post("/pair/start", {"pair_id": pair["pair_id"], "op": "check", "ts": ts,
-                                      "sig": _signed("pair-check", pair["pair_id"], ts)})
+                                      "sig": _signed("pair-check", pair["pair_id"], ts)},
+                     relay=pair.get("relay"))
         if data.get("state") == "paired" and data.get("phone_sign"):
             return data["phone_sign"], data["phone_box"]
         time.sleep(interval)
@@ -244,7 +247,7 @@ def send(message: dict, ttl: int = DEFAULT_TTL_S) -> int:
     pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
     _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
     env = seal(pair, message, pair["send_seq"], ttl)
-    _post("/send", env)
+    _post("/send", env, relay=pair.get("relay"))
     log_event("sent", seq=pair["send_seq"], type=message.get("type"), message=message)
     return pair["send_seq"]
 
@@ -262,11 +265,45 @@ def _poll(pair: dict, after: int, wait: int) -> list[dict]:
 def _ack(pair: dict, upto: int) -> None:
     ts = int(time.time())
     _post("/ack", {"pair_id": pair["pair_id"], "from": "mac", "upto": upto, "ts": ts,
-                   "sig": _signed("ack", pair["pair_id"], "mac", upto, ts)})
+                   "sig": _signed("ack", pair["pair_id"], "mac", upto, ts)}, relay=pair.get("relay"))
 
 
-def drain(wait: int = 0) -> dict:
-    """Fetch queued phone messages, check them, answer pings, ack the relay."""
+class DrainBusy(PhoneError):
+    """Another drain holds the lock."""
+
+
+def drain(wait: int = 0, block: bool = True) -> dict:
+    """Fetch queued phone messages, check them, answer pings, ack the relay.
+
+    One drain at a time (agentd and the CLI share a file lock), so a message
+    is never answered twice. block=False raises DrainBusy instead of waiting."""
+    fd = os.open(phone_dir() / "drain.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
+        except BlockingIOError as e:
+            raise DrainBusy("another drain is running") from e
+        return _drain_locked(wait)
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def tick() -> dict | None:
+    """agentd's drain. None when unpaired or another drain is running.
+    Network and relay failures come back as {"error": ...}; nothing raises."""
+    pair = load_pair()
+    if not pair or pair.get("state") != "paired":
+        retry_pending_revoke()
+        return None
+    try:
+        return drain(wait=0, block=False)
+    except DrainBusy:
+        return None
+    except (PhoneError, httpx.HTTPError, OSError, ValueError) as e:
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def _drain_locked(wait: int) -> dict:
     retry_pending_revoke()
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))

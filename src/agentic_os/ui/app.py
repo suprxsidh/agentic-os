@@ -22,6 +22,7 @@ from .scheduler import (
     DigestScheduler,
     KaiScheduler,
     ManagerScheduler,
+    PhoneScheduler,
     RoutineScheduler,
 )
 
@@ -87,6 +88,9 @@ class AppDelegate(NSObject):
 
         self.manager_scheduler = ManagerScheduler.alloc().init()
         self.manager_scheduler.start()
+
+        self.phone_scheduler = PhoneScheduler.alloc().init()
+        self.phone_scheduler.start()
 
     def togglePanel_(self, sender):
         # Menu-bar click opens the meeting room; capture_panel.toggle() still works if wired back.
