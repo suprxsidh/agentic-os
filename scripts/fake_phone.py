@@ -4,6 +4,9 @@
   fake_phone.py pair --payload '<json from `agentic phone pair`>'
   fake_phone.py ping [--text TEXT] [--expires SECONDS]
   fake_phone.py command --text TEXT [--expires SECONDS]
+  fake_phone.py sessions
+  fake_phone.py tail --pane ID [--n 60]
+  fake_phone.py say --pane ID (--text TEXT | --key 1|2|3|Enter|Esc) [--tap]
   fake_phone.py wait [--timeout 60]      # long-poll for the pong or a reply
 State: $FAKE_PHONE_DIR (default ~/.config/agentic-os/fake_phone), files mode 0600.
 """
@@ -103,6 +106,22 @@ def cmd_command(a):
     _send_msg(a, {"type": "command", "text": a.text}, "command")
 
 
+def cmd_sessions(a):
+    _send_msg(a, {"type": "sessions"}, "sessions")
+
+
+def cmd_tail(a):
+    _send_msg(a, {"type": "tail", "pane": a.pane, "n": a.n}, "tail")
+
+
+def cmd_say(a):
+    m = {"type": "say", "pane": a.pane}
+    m["text" if a.text is not None else "key"] = a.text if a.text is not None else a.key
+    if a.tap:
+        m["tap"] = True
+    _send_msg(a, m, "say")
+
+
 def cmd_wait(a):
     pr = load("pair.json") or sys.exit("not paired")
     _, bk = keys()
@@ -125,8 +144,10 @@ def cmd_wait(a):
                 "pair_id": pr["pair_id"], "from": "phone", "upto": pr["last_seen"], "ts": ts,
                 "sig": sign("ack", pr["pair_id"], "phone", pr["last_seen"], ts)})
             extra = f" ok={msg.get('ok')} text={msg.get('text')}" + (f" say={msg['say']}" if msg.get("say") else "") if msg.get("type") == "reply" else ""
+            if msg.get("type") in ("sessions_reply", "tail_reply", "say_reply"):
+                print(json.dumps(msg, ensure_ascii=False))
             print(f"received seq={e['seq']} type={msg.get('type')} ack={msg.get('ack')}{extra} (signature ok)")
-            if msg.get("type") in ("pong", "reply"):
+            if msg.get("type") in ("pong", "reply", "sessions_reply", "tail_reply", "say_reply"):
                 return
     sys.exit("no pong or reply before timeout")
 
@@ -136,6 +157,10 @@ sub = ap.add_subparsers(dest="c", required=True)
 s = sub.add_parser("pair"); s.add_argument("--payload", required=True); s.set_defaults(f=cmd_pair)
 s = sub.add_parser("ping"); s.add_argument("--text", default="ping"); s.add_argument("--expires", type=int, default=7 * 86400); s.add_argument("--seq", type=int, default=0); s.set_defaults(f=cmd_ping)
 s = sub.add_parser("command"); s.add_argument("--text", required=True); s.add_argument("--expires", type=int, default=7 * 86400); s.add_argument("--seq", type=int, default=0); s.set_defaults(f=cmd_command)
+common = lambda s: (s.add_argument("--expires", type=int, default=7 * 86400), s.add_argument("--seq", type=int, default=0))
+s = sub.add_parser("sessions"); common(s); s.set_defaults(f=cmd_sessions)
+s = sub.add_parser("tail"); common(s); s.add_argument("--pane", type=int, required=True); s.add_argument("--n", type=int, default=60); s.set_defaults(f=cmd_tail)
+s = sub.add_parser("say"); common(s); s.add_argument("--pane", type=int, required=True); g = s.add_mutually_exclusive_group(required=True); g.add_argument("--text"); g.add_argument("--key"); s.add_argument("--tap", action="store_true"); s.set_defaults(f=cmd_say)
 s = sub.add_parser("wait"); s.add_argument("--timeout", type=int, default=60); s.set_defaults(f=cmd_wait)
 a = ap.parse_args()
 a.f(a)

@@ -249,13 +249,28 @@ def pair_confirm(phone_sign: str, phone_box: str) -> None:
 
 # ---------- send, drain, revoke ----------
 
+def _loggable(message: dict) -> dict:
+    """Copy of a message for the log: pane text cut to 200 chars per line, secret text hidden."""
+    out = dict(message)
+    cut = lambda x: x[:200] if isinstance(x, str) else x
+    if isinstance(out.get("lines"), list):
+        out["lines"] = [cut(x) for x in out["lines"]]
+    if isinstance(out.get("sessions"), list):
+        out["sessions"] = [{**r, "last": cut(r.get("last")), "title": cut(r.get("title"))}
+                           if isinstance(r, dict) else r for r in out["sessions"]]
+    if out.get("type") == "say" and isinstance(out.get("text"), str):
+        from . import claude_sessions as cs
+        out["text"] = "[redacted]" if cs._SECRET.search(out["text"]) else cut(out["text"])
+    return out
+
+
 def send(message: dict, ttl: int = DEFAULT_TTL_S) -> int:
     pair = _paired()
     pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
     _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
     env = seal(pair, message, pair["send_seq"], ttl)
     _post("/send", env, relay=pair.get("relay"))
-    log_event("sent", seq=pair["send_seq"], type=message.get("type"), message=message)
+    log_event("sent", seq=pair["send_seq"], type=message.get("type"), message=_loggable(message))
     return pair["send_seq"]
 
 
@@ -435,7 +450,7 @@ def _drain_locked(wait: int, runner=None) -> dict:
             log_event("rejected", seq=seq, reason=str(e))
             continue
         result["received"] += 1
-        log_event("received", seq=seq, type=msg.get("type"), message=msg)
+        log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg))
         if msg.get("type") == "ping":
             fresh = _paired()
             fresh["last_seen_seq"] = last
@@ -460,6 +475,15 @@ def _drain_locked(wait: int, runner=None) -> dict:
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
                   "ts": int(time.time())})
             result["commands"] += 1
+        elif msg.get("type") in ("sessions", "tail", "say"):
+            fresh = _paired()
+            fresh["last_seen_seq"] = last  # saved first: a crash mid-say never types twice
+            _save_pair(fresh)
+            from . import claude_sessions as cs
+            body = cs.handle_phone_message(msg) or {"type": "reply", "ok": False, "text": "unhandled"}
+            ttl = cs.READ_REPLY_TTL_S if msg.get("type") != "say" else DEFAULT_TTL_S
+            send({**body, "ack": seq, "ts": int(time.time())}, ttl=ttl)
+            result["claude"] = result.get("claude", 0) + 1
     pair = _paired()
     pair["last_seen_seq"] = max(int(pair.get("last_seen_seq", 0)), last)
     _save_pair(pair)

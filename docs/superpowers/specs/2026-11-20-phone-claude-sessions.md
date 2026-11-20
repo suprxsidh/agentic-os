@@ -27,6 +27,17 @@ Facts checked 2026-11-20: `wezterm cli list` returns every pane with its title. 
 4. **Push on events.** A `Notification` event (Claude waits for you) sends a nudge through the existing `/listen` socket. The phone shows a notification.
 5. **Phone screen.** A "Sessions" tab. Each row shows folder, state (working, waiting, idle) and the last line. A tap opens the session: the last 60 lines, plus a voice button and approval buttons.
 
+## Message shapes (step 2)
+
+| Phone sends | Mac replies |
+|---|---|
+| `{"type":"sessions"}` | `sessions_reply`: ok, list of pane_id, title, folder, state (waiting, idle, working, unknown), last, is_work |
+| `{"type":"tail","pane":7,"n":60}` | `tail_reply`: ok, pane_id, lines. `n` max 60 |
+| `{"type":"say","pane":7,"text":"hi"}` | `say_reply`: ok, text ("sent" or the refusal reason) |
+| `{"type":"say","pane":7,"key":"1","tap":true}` | same |
+
+Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1", "2", "3" or "Enter" counts as a key. Text plus key, or neither, is refused. A bad `n` or pane is refused. A refusal never crashes the drain.
+
 ## Safety rules
 
 - Tier 1 (read): list and tail. No tap needed.

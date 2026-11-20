@@ -212,3 +212,91 @@ def say(pane_id: int, text_or_key: str) -> str:
         raise
     pl.log_event("claude_say", ok=True, pane=pane_id, work=work, text=text_or_key[:LOG_LINE_CHARS], screen=snap)
     return "sent"
+
+
+# ---------- phone messages (block 4, step 2) ----------
+
+TAIL_MAX_LINES = 60
+REPLY_LINE_CHARS = 400
+REPLY_MAX_CHARS = 20000          # the relay refuses ciphertext over 40000 characters
+READ_REPLY_TTL_S = 3600          # pane text lives 1 hour on the relay, not 7 days
+APPROVAL_KEYS = {"1", "2", "3", "Enter"}   # Enter picks the highlighted option, so it needs a tap too
+
+
+def _state_and_last(screen: str) -> tuple[str, str]:
+    block = "\n".join([ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:])
+    if _APPROVAL.search(block):
+        state = "waiting"
+    elif looks_like_claude_prompt(screen):
+        state = "idle"
+    else:
+        state = "working"
+    last = ""
+    for ln in reversed(screen.splitlines()):
+        if re.search(r"[A-Za-z0-9]", ln) and not ln.strip().startswith(("─", "╭", "╰", "│")):
+            last = ln.strip()[:LOG_LINE_CHARS]
+            break
+    return state, last
+
+
+def _home_short(cwd: str) -> str:
+    home = str(Path.home())
+    return "~" + cwd[len(home):] if cwd.startswith(home) else cwd
+
+
+def phone_sessions() -> list[dict]:
+    rows = []
+    for s in list_sessions():
+        try:
+            state, last = _state_and_last(_get_text(s["pane_id"], 15))
+        except SessionError:
+            state, last = "unknown", ""
+        rows.append({"pane_id": s["pane_id"], "title": s["title"], "folder": _home_short(s["cwd"]),
+                     "state": state, "last": last, "is_work": s["is_work"]})
+    return rows
+
+
+def _pane_arg(msg: dict) -> int:
+    pane = msg.get("pane")
+    if not isinstance(pane, int) or isinstance(pane, bool):
+        raise SessionError("bad pane id")
+    return pane
+
+
+def handle_phone_message(msg: dict) -> dict | None:
+    """Answer a signed `sessions`, `tail` or `say` message. Returns the reply body
+    (the drain adds `ack` and `ts`), or None for another type. Never raises."""
+    kind = msg.get("type")
+    if kind not in ("sessions", "tail", "say"):
+        return None
+    reply_type = f"{kind}_reply"
+    try:
+        if kind == "sessions":
+            return {"type": reply_type, "ok": True, "sessions": phone_sessions()}
+        if kind == "tail":
+            pane = _pane_arg(msg)
+            n = msg.get("n", TAIL_MAX_LINES)
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+                raise SessionError("bad n")
+            lines = [ln[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
+            while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
+                lines.pop(0)
+            return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines}
+        # say
+        pane = _pane_arg(msg)
+        text, key = msg.get("text"), msg.get("key")
+        if (text is None) == (key is None):
+            raise SessionError("send exactly one of text or key")
+        value = text if text is not None else key
+        if not isinstance(value, str):
+            raise SessionError("bad text")
+        if key is not None and value not in KEYS:
+            raise SessionError("unknown key")
+        if value in APPROVAL_KEYS and msg.get("tap") is not True:   # text "1" counts as the key
+            pl.log_event("claude_say", ok=False, pane=pane, text=value, why="approval key needs a tap")
+            raise SessionError("approval key needs a tap")
+        return {"type": reply_type, "ok": True, "pane_id": pane, "text": say(pane, value)}
+    except SessionError as e:
+        return {"type": reply_type, "ok": False, "text": str(e)[:300]}
+    except Exception as e:  # the drain must never die on a pane
+        return {"type": reply_type, "ok": False, "text": f"error: {type(e).__name__}"}
