@@ -3,6 +3,8 @@ package kai.phone
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -113,13 +115,13 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        speechIn?.stop()
+        speechIn?.cancel()
         speechOut?.shutdown()
         super.onDestroy()
     }
 
     override fun onStop() {
-        speechIn?.stop()
+        speechIn?.cancel()
         listening = false
         speechOut?.stop()
         pollJob?.cancel()
@@ -212,7 +214,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun onMicTap() {
-        if (listening) { speechIn?.stop(); return }  // the final text arrives through the listener
+        if (listening) {
+            speechIn?.stop()  // the final text arrives through the listener
+            // Safety: if the engine never answers, free the button after 5 s.
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (listening) { speechIn?.cancel(); listening = false; partial = ""; voiceNote = "Heard nothing." }
+            }, 5000)
+            return
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
             startListening()
         else micPermission.launch(Manifest.permission.RECORD_AUDIO)

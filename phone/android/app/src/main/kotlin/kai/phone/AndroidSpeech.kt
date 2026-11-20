@@ -14,7 +14,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
     private var recognizer: SpeechRecognizer? = null
 
     override fun start(listener: SpeechInput.Listener) {
-        stop()
+        cancel()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             listener.onError("No speech recogniser on this phone.")
             return
@@ -26,10 +26,12 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
                 first(partialResults)?.let { listener.onPartial(it) }
             }
             override fun onResults(results: Bundle?) {
+                release(r)
                 val t = first(results)
                 if (t.isNullOrBlank()) listener.onError("Heard nothing.") else listener.onFinal(t)
             }
             override fun onError(error: Int) {
+                release(r)
                 listener.onError(when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is off."
@@ -53,11 +55,19 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
         })
     }
 
-    /** Ends listening; the recogniser then delivers the final text. */
+    /** Ends listening. The recogniser stays alive until it delivers the final text or an error. */
     override fun stop() {
+        recognizer?.stopListening()
+    }
+
+    override fun cancel() {
         val r = recognizer ?: return
         recognizer = null
-        r.stopListening()
+        r.destroy()
+    }
+
+    private fun release(r: SpeechRecognizer) {
+        if (recognizer === r) recognizer = null
         r.destroy()
     }
 

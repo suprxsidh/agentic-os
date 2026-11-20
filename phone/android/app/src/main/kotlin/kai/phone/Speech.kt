@@ -3,7 +3,10 @@ package kai.phone
 /** Hears the user. One implementation per engine; `Voice` picks which. */
 interface SpeechInput {
     fun start(listener: Listener)
+    /** Ends listening and lets the engine deliver the final text. */
     fun stop()
+    /** Drops everything now. No final text arrives. */
+    fun cancel() = stop()
 
     interface Listener {
         fun onPartial(text: String)
