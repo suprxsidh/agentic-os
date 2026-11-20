@@ -23,6 +23,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(hands.subprocess, "run", lambda *a, **k: pytest.fail("subprocess in hands"))
     monkeypatch.setattr(hands.shutil, "which", lambda *a, **k: "/nonexistent/terminal-notifier")
     monkeypatch.setattr(hands, "_wait_for_click", lambda *a, **k: None)
+    monkeypatch.setattr(hands, "VERIFY", {})  # effect checks are tested in test_hands_verify.py
     return calls
 
 
@@ -37,11 +38,13 @@ def _run(capsys, text="do it"):
     return [x for x in capsys.readouterr().out.splitlines() if x.strip()]
 
 
-def test_phone_say_uses_model_say_as_last_line(env, monkeypatch, capsys):
+def test_phone_say_is_built_from_tool_results_never_the_model_say(env, monkeypatch, capsys):
+    # Kai generic fixes step 1.4: the spoken reply comes from what ran, not from the model's say.
     monkeypatch.setenv("HANDS_SOURCE", "phone")
     _decide(monkeypatch, [("open_app", {"name": "Arc"})], say="Opened Arc for you.")
     lines = _run(capsys)
-    assert lines[-1] == "PHONE_SAY: Opened Arc for you."
+    assert lines[-1] == "PHONE_SAY: " + hands.short_say([{"tool": "open_app", "args": {"name": "Arc"}}])
+    assert "Opened Arc for you" not in "\n".join(lines)
     assert sum(l.startswith("PHONE_SAY") for l in lines) == 1
 
 
@@ -55,10 +58,12 @@ def test_phone_say_falls_back_to_code_built_line(env, monkeypatch, capsys):
 
 
 def test_phone_say_is_one_line_and_capped(env, monkeypatch, capsys):
+    # a long, multi-line model say is ignored; the code-built line is one line and at most 300 characters
     monkeypatch.setenv("HANDS_SOURCE", "phone")
     _decide(monkeypatch, [("open_app", {"name": "Arc"})], say="line one\nline two " + "x" * 600)
     lines = _run(capsys)
-    assert lines[-1].startswith("PHONE_SAY: line one line two")
+    assert sum(l.startswith("PHONE_SAY") for l in lines) == 1
+    assert "line two" not in lines[-1] and "xxxx" not in "\n".join(lines)
     assert len(lines[-1]) <= len("PHONE_SAY: ") + 300
 
 

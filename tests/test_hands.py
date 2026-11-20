@@ -32,6 +32,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HANDS_ALIAS_FILE", str(tmp_path / "aliases.json"))
     monkeypatch.setenv("HANDS_LOG", str(tmp_path / "hands_log.jsonl"))
     monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
+    monkeypatch.setattr(hands, "VERIFY", {})  # effect checks are tested in test_hands_verify.py
     monkeypatch.delenv("HANDS_FAST", raising=False)
     monkeypatch.delenv("HANDS_SMART", raising=False)
     monkeypatch.setattr(hands, "_real_model", lambda *a: pytest.fail("real model called"))

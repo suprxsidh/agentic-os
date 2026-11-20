@@ -8,10 +8,11 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -475,6 +476,50 @@ def run(text: str) -> int:
     return rc
 
 
+# ---- check the effect (step 1) ----
+VERIFY: dict[str, object] = dict(hands_verify.VERIFY)  # tool name -> verify(args, result) -> None | reason
+VERIFY_CAP_S = 3.0  # a verify slower than this is abandoned, never waited on
+_VERIFY_THREADS: list[threading.Thread] = []
+
+
+def _verify_one(tool: str, args: dict, result: str) -> None:
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["out"] = VERIFY[tool](args, result)
+        except BaseException as exc:  # a broken checker is logged, never a failed effect
+            box["err"] = f"{type(exc).__name__}: {exc}"[:300]
+
+    inner = threading.Thread(target=work, daemon=True)
+    inner.start()
+    inner.join(VERIFY_CAP_S)
+    if inner.is_alive():
+        _log({"kind": "verify", "tool": tool, "verify_timeout": True})
+    elif "err" in box:
+        _log({"kind": "verify", "tool": tool, "verify_error": box["err"]})
+    elif box.get("out"):
+        reason = str(box["out"])
+        _log({"kind": "verify", "tool": tool, "verify_failed": reason})
+        banner(f"{tool}: {reason}")  # no-op on the phone: it has no later-notice path (log only)
+
+
+def _start_verify(ran: list[tuple[str, dict, str]]) -> None:
+    _VERIFY_THREADS[:] = [t for t in _VERIFY_THREADS if t.is_alive()]
+    for tool, args, result in ran:
+        if tool != "none" and tool in VERIFY:
+            t = threading.Thread(target=_verify_one, args=(tool, args, result), daemon=True)
+            _VERIFY_THREADS.append(t)
+            t.start()
+
+
+def join_verify(timeout: float = 5.0) -> None:
+    """Test hook: wait for the verify threads run() started. run() itself never waits."""
+    end = time.monotonic() + timeout
+    for t in list(_VERIFY_THREADS):
+        t.join(max(0.0, end - time.monotonic()))
+
+
 def _run(text: str) -> int:
     import time as _time
 
@@ -506,6 +551,7 @@ def _run(text: str) -> int:
             hands_trace.note(outcome="ask")
         else:
             done = []
+            ran = []
             for s in reply["steps"]:
                 t_step = _time.monotonic()
                 try:
@@ -528,6 +574,7 @@ def _run(text: str) -> int:
                     return _fail(f"{s['tool']} failed: {why}")
                 hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000))
                 done.append(f"{s['tool']} {out}")
+                ran.append((s["tool"], s["args"], str(out)))
             if all(s["tool"] == "none" for s in reply["steps"]):
                 line = f"Did not catch: {text}"
             else:
@@ -542,16 +589,21 @@ def _run(text: str) -> int:
     print("Heard: [hidden]. Did: whatsapp [hidden]" if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
+        no_check = list(dict.fromkeys(t for t, _, _ in ran if t != "none" and t not in VERIFY)) if not reply["ask"] else []
+        if no_check:
+            hands_trace.note(unverified=no_check)
     if reply["ask"]:
         phone_say(reply["ask"])
     elif wa:
         phone_say("whatsapp, done")
     else:
-        phone_say((reply["say"] or "").strip() or short_say(reply["steps"]))
+        phone_say(short_say(reply["steps"]))  # built from what ran, never the model's say
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
         return _ask_with_buttons(question)
     banner(line)
+    if not reply["ask"]:
+        _start_verify(ran)
     return 0
 
 
