@@ -29,3 +29,8 @@
 | 2026-11-20 | "no, i will also be doing work stuff through rc. but u can have a better instruction filter n stuff specifically for work" | Phone block 4: work panes writable, with a stricter work filter |
 | 2026-11-20 | "yes, well add this once we perfect guardrails" | Voice approval wanted, but deferred past block 4 |
 | 2026-11-20 | "sure" | Block 4 build: auto for steps 1-4, ask before relay deploy |
+| 2026-11-20 | "if checking is happening in the bg after the task is already done, it shd be fine" | Kai tools verify their effect in the background after acting; no added wait |
+| 2026-11-20 | "yes" | Phone's spoken reply comes only from tool results, never the model's text |
+| 2026-11-20 | "sure" | One defaults store (app/site: profile, Space, account) replaces Netflix-only and mail-only code now |
+| 2026-11-20 | "go with ur recommendation" | Misheard name: ask "did you mean X?" when unsure, search with the corrected name when confident |
+| 2026-11-20 | "every solution has to be generic, not for a specific case" | Kai fixes target the failure class, never one phrase |

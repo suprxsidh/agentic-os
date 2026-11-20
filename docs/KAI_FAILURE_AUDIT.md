@@ -92,6 +92,13 @@ Dry runs: 32 phrases, 9 wrong picks (28%, bad). Examples: "skip this" and "stop"
 | 45 | 11-20 | kai.md | Claude menu | Text plus Enter approved it | K14 | yes |
 | 46 | 11-20 21:11 | hands_log | a YouTube channel (misheard name) | Google search in incognito | K5, K8 | no |
 | 47 | 11-20 21:12 | hands_log | same channel, rephrased | Reused the old wrong query | K10 | no |
+| 48 | 11-09 | transcript (stuff) | meeting room open with an error | Error shown, room text not selectable | K12 | unclear |
+| 49 | 11-11 | transcript (stuff) | meeting room session | "she doesnt understand what i need" | K7, K11 | partly (room rebuild 11-12) |
+| 50 | 11-14 | transcript (stuff) | "what were we missing?" | No proper answer | K5 | unclear |
+| 51 | 11-18 15:51 | transcript (stuff) | WhatsApp send to a contact | No acknowledgement at all | K1 | unclear |
+| 52 | 11-18 | kai.md | nickname for a contact | Spoken nickname did not match the saved contact | K8, K6 | no |
+| 53 | 11-19 | transcript (home) | phone app "scan QR code" | App closed; QR also unreadable by Lens | K12 | unclear |
+| 54 | 11-20 21:30 | hands_log | YouTube in incognito | Tab went to an older personal-profile incognito window, new IITM window left empty | K4 | yes (new window found by id) |
 
 ## 3. Code-sweep hits not yet seen live
 
