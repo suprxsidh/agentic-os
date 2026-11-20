@@ -66,11 +66,11 @@ def test_play_does_not_toggle_something_already_playing(setup):
     assert r.keys() == []
 
 
-def test_play_with_nothing_to_resume_still_opens_sonora(setup):
+def test_resume_with_nothing_to_resume_never_opens_sonora(setup):
+    """Step 3: only the play tool launches Sonora. A bare resume says there is nothing to resume."""
     r = setup(arc="https://mail.google.com/")  # Arc open, no video page
-    with pytest.raises(ht.HandsError, match="did not start"):  # the fake Sonora never comes up
-        ht.transport({"action": "resume"})
-    assert r.keys() == [] and any(c[:3] == ["open", "-g", "-a"] for c in r.calls)
+    assert "Sonora is not running" in ht.transport({"action": "resume"})
+    assert r.keys() == [] and not [c for c in r.calls if c[0] == "open"]
 
 
 def test_arc_is_never_started_just_to_look(setup):

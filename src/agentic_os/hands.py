@@ -63,6 +63,42 @@ REGISTRY: dict[str, tuple[dict, object]] = {
 }
 
 
+# The apps each tool may start. A tuple of names, "*" (any app: the tool opens things in their own app),
+# or a callable(args) -> tuple. Any other new app after a step is logged as unexpected_launch.
+MAY_LAUNCH: dict[str, object] = {
+    "open_app": lambda a: (str(a.get("name", "")),),
+    "close_app": (),
+    "arc_open": ("Arc",), "web_search": ("Arc",), "open_url": ("Arc",),
+    "play": ("Sonora",),
+    "transport": (),
+    "claude_in_wezterm": ("WezTerm",),
+    "antigravity_open": ("Antigravity IDE",),
+    "whatsapp_send": ("WhatsApp", "Contacts"), "remember_name": ("Contacts",), "confirm": ("WhatsApp", "Contacts"),
+    "plate": ("Calendar",), "add_task": (), "note_to_kai": (),
+    "next_event": ("Calendar",), "add_event": ("Calendar",),
+    "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
+    "find_file": "*",
+    "none": (),
+}
+RUNNING_APPS = hands_tools.running_apps  # tests replace this
+
+
+def _may_launch(tool: str, args: dict) -> set[str] | None:
+    """Lowercase app names the step may start. None means any app."""
+    spec = MAY_LAUNCH.get(tool, ())
+    if spec == "*":
+        return None
+    names = spec(args) if callable(spec) else spec
+    return {n.lower() for n in names}
+
+
+def _running() -> set[str] | None:
+    try:
+        return RUNNING_APPS()
+    except Exception:  # an unreadable app list never breaks a command
+        return None
+
+
 def _check_args(tool: str, args) -> None:
     if not isinstance(args, dict):
         raise HandsError(f"{tool}: args must be an object")
@@ -616,6 +652,7 @@ def _run(text: str) -> int:
             print(f"Needs a tap on the phone, not built yet: {', '.join(sorted(set(held)))}. Nothing done.")
             phone_say("That needs a tap on the phone. Nothing done.")
             return 0
+        extra = ""  # code-built note naming an app a step opened without being asked
         if reply["ask"]:
             if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
                 set_pending(reply["ask"])
@@ -624,6 +661,8 @@ def _run(text: str) -> int:
         else:
             done = []
             ran = []
+            before = _running()
+            unexpected: list[str] = []
             for s in reply["steps"]:
                 t_step = _time.monotonic()
                 try:
@@ -645,12 +684,23 @@ def _run(text: str) -> int:
                     hands_trace.note(outcome="step_failed", error_class=type(exc).__name__)
                     return _fail(f"{s['tool']} failed: {why}")
                 hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000))
+                after = _running()
+                if before is not None and after is not None:  # a new app this step did not ask for: tell, never quit
+                    allowed = _may_launch(s["tool"], s["args"])
+                    unexpected += sorted(a for a in after - before
+                                         if allowed is not None and a.lower() not in allowed)
+                if after is not None:
+                    before = after
                 done.append(f"{s['tool']} {out}")
                 ran.append((s["tool"], s["args"], str(out)))
             if all(s["tool"] == "none" for s in reply["steps"]):
                 line = f"Did not catch: {text}"
             else:
                 line = f"Heard: {text}. Did: {'; '.join(done)}"
+            if unexpected:
+                hands_trace.note(unexpected_launch=unexpected)
+                extra = f". Also opened {', '.join(unexpected)} (not asked)"
+                line += extra
     except HandsError:
         hands_trace.note(outcome="could_not_decide")
         return _fail(f"Kai could not decide: {text}")
@@ -658,7 +708,7 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
     wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"])
-    print("Heard: [hidden]. Did: whatsapp [hidden]" if wa and not reply["ask"] else line)  # stdout lands in a log file
+    print(("Heard: [hidden]. Did: whatsapp [hidden]" + extra) if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
         no_check = list(dict.fromkeys(t for t, _, _ in ran if t != "none" and t not in VERIFY)) if not reply["ask"] else []
@@ -667,9 +717,9 @@ def _run(text: str) -> int:
     if reply["ask"]:
         phone_say(reply["ask"])
     elif wa:
-        phone_say("whatsapp, done")
+        phone_say("whatsapp, done" + extra)
     else:
-        phone_say(short_say(reply["steps"]))  # built from what ran, never the model's say
+        phone_say(short_say(reply["steps"]) + extra)  # built from what ran, never the model's say
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
         return _ask_with_buttons(question)

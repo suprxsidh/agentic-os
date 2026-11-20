@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
@@ -84,6 +85,26 @@ def _need(tool: str, key: str, value: str) -> str:
 # ---- apps ----
 def _apps() -> list[str]:
     return sorted(set(mac_apps._index_applications()))
+
+
+def running_apps() -> set[str] | None:
+    """Names of the running foreground apps, from one `lsappinfo list` call. None when it cannot tell."""
+    try:
+        r = _run(["lsappinfo", "list"], 5)
+    except HandsError:
+        return None
+    if r.returncode != 0:
+        return None
+    names: set[str] = set()
+    current = None
+    for line in (r.stdout or "").splitlines():
+        head = line.lstrip()
+        if head[:1].isdigit() and ') "' in head:  # ` 2) "Arc" ASN:...` starts an app block
+            # lsappinfo puts an invisible left-to-right mark before some names (WhatsApp)
+            current = "".join(c for c in head.split('"', 2)[1] if unicodedata.category(c) != "Cf")
+        elif current and 'type="Foreground"' in line:
+            names.add(current)
+    return names
 
 
 def open_app(args: dict) -> str:
@@ -430,29 +451,24 @@ def _norm_title(t: str) -> str:
 
 
 def transport(args: dict) -> str:
+    """Control Sonora. Never launches it: only `play` does. With Sonora closed, every action goes
+    to the browser or media-key path first (hands_media), and a Mac volume number sets the Mac volume."""
     action, value = args["action"], args.get("value")
-    running = sonora_running()
-    if not running and action in ("pause", "resume", "next", "prev"):  # Sonora is closed: control what is playing
+    if not sonora_running():
+        if action == "volume" and value is not None:
+            # Never open Sonora for a volume change (bug 2026-11-20: "volume 100" opened it over YouTube).
+            if not 0 <= value <= 100:
+                raise HandsError("transport: volume must be 0 to 100")
+            from . import hands_mac
+
+            return hands_mac.mac_control({"action": "volume", "value": str(value)}) + \
+                " (Mac volume; Sonora is closed)"
         from . import hands_media
 
-        said = hands_media.handle(action, _run)
-        if said:
-            return said
+        return hands_media.handle(action, _run) or f"Sonora is not running; nothing to {action}"
     if action == "pause":
-        if not running:
-            return "Sonora is not running; nothing to pause"
         _sonora_do("pause")
         return "paused"
-    if action == "volume" and value is not None and not running:
-        # Never open Sonora for a volume change (bug 2026-11-20: "volume 100" opened it over YouTube).
-        if not 0 <= value <= 100:
-            raise HandsError("transport: volume must be 0 to 100")
-        from . import hands_mac
-
-        return hands_mac.mac_control({"action": "volume", "value": str(value)}) + \
-            " (Mac volume; Sonora is closed)"
-    if not running:
-        ensure_sonora()
     if action == "resume":
         _sonora_do("play")
         return "resumed"

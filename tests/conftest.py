@@ -12,6 +12,13 @@ def _isolated_state_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "agentic-state"))
 
 
+@pytest.fixture(autouse=True)
+def _no_real_app_list(monkeypatch):
+    """hands.run reads the running apps around each step (lsappinfo). Tests never ask the real Mac."""
+    from agentic_os import hands
+    monkeypatch.setattr(hands, "RUNNING_APPS", lambda: None)
+
+
 def _dt(h, m=0):
     return datetime(2026, 7, 6, h, m)
 
