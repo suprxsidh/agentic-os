@@ -387,3 +387,10 @@ Why: Suprasidh quit the room (no memory, no "what it is" text, "go through all" 
 | T | Terminal port iTerm to WezTerm (spec: `docs/kai/terminal-port-spec.md`, ~420k tokens) | ⬜ waits for his yes |
 
 Constraints learned: see "Standing constraints (set 2026-11-12)" in CLAUDE.md. Known gaps: never clicked through the real window (macOS Accessibility not granted; he said test on Fri 2026-11-13 himself); `claude -p` once logged "Not logged in"; chat memory for managers is thin.
+
+## Phone block 4: Claude sessions on the phone (2026-11-20)
+Spec: `docs/superpowers/specs/2026-11-20-phone-claude-sessions.md`. Brain note: `~/brain/projects/agentic-os.md`.
+- ✅ 1 Pane CLI and guards. ✅ 2 Relay messages `sessions`/`tail`/`say`, tap rule. ✅ 3 Android Sessions tab. ✅ Transcript reader (Antigravity sessions, read-only). ✅ Bug fixes, titles, Up/Down keys (commit c7928b7). ✅ Work filter and tap keys tested live on his phone.
+- ⏳ 4 Alerts: Mac watcher done (`claude_alerts.py`). Phone background check is blocked by the 60 s biometric lock. Needs his pick: A count-only relay peek (needs a Cloudflare deploy), or B Firebase.
+- ⬜ 4b Antigravity extension to type into its terminal (see `future_plans.md`; needs his yes).
+- ⬜ His own test: Mic and voice. ⬜ Security review before daily use.

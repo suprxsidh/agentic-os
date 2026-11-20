@@ -253,3 +253,4 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Remote Control (official Claude sessions on the phone) is off while `ANTHROPIC_BASE_URL` points at the rolling-context proxy.
 - After any Mac-side phone code change, restart the daemon before a phone test: `launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd`. A stale daemon ignores new message types (found 2026-11-20).
 - `agentd` runs under launchd with a short PATH; call tools by full path or search the usual install folders (wezterm lives in /opt/homebrew/bin).
+- Phone live tests (adb): check `mCurrentFocus` is `kai.phone` before every tap (a WhatsApp banner once took a tap). Use throwaway WezTerm panes, never this chat's pane unless he asks. He may press Enter in a new tab; `/model` + Enter changes his global default model in `~/.claude/settings.json` (restore `opus`). The phone locks in minutes; ask him to unlock.
