@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import os
 import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -46,9 +48,18 @@ class SessionError(Exception):
 
 # ---------- wezterm calls (one place, so tests can stub them) ----------
 
+_WEZTERM_PATHS = ("/opt/homebrew/bin/wezterm", "/usr/local/bin/wezterm",
+                  "/Applications/WezTerm.app/Contents/MacOS/wezterm")
+
+
+def _wezterm_bin() -> str:
+    """agentd runs under launchd with a short PATH, so look in the usual install places."""
+    return shutil.which("wezterm") or next((p for p in _WEZTERM_PATHS if os.access(p, os.X_OK)), "wezterm")
+
+
 def _wezterm(*args: str, input_text: str | None = None) -> str:
     try:
-        r = subprocess.run(["wezterm", "cli", *args], capture_output=True, text=True,
+        r = subprocess.run([_wezterm_bin(), "cli", *args], capture_output=True, text=True,
                            timeout=WEZTERM_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SessionError(f"wezterm: {e}") from e

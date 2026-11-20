@@ -88,8 +88,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // No screenshots or recents thumbnails of Kai screens.
-        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
-            android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // Screens hold pairing data, so block screenshots in release builds. Debug builds allow them.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+            window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         store = AppStore(filesDir, vault)
         phone = PhoneClient(store)
         paired = store.loadPair() != null
