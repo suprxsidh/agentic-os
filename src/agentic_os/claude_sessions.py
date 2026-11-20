@@ -27,7 +27,8 @@ _SECRET = re.compile(
     r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
     r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|(?:password|passwd|pwd|secret|api[_-]?key|token)\s*[=:]\s*\S{4,}",
+    r"|(?:password|passwd|pwd|secret|api[_-]?key|token)\s*[=:]\s*\S{4,}"
+    r"|(?:password|passwd|pwd)\s+(?:is|was)\s+\S{4,}",
     re.I,
 )
 _PERSONAL = re.compile(
