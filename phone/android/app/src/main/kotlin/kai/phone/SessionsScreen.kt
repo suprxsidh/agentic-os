@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -36,6 +37,9 @@ class SessionsModel {
     var rows by mutableStateOf(listOf<SessionMessages.Row>())
     var listNote by mutableStateOf("")
     var openPane by mutableStateOf<Int?>(null)
+    /** Set for a transcript-only (read-only) session; then openPane stays null. */
+    var openSession by mutableStateOf<String?>(null)
+    var openReadOnly by mutableStateOf(false)
     var openLabel by mutableStateOf("")
     var lines by mutableStateOf(listOf<String>())
     var tailNote by mutableStateOf("")
@@ -47,17 +51,19 @@ class SessionsModel {
 
     fun open(row: SessionMessages.Row) {
         lines = emptyList(); tailNote = ""; sayNote = ""; replyText = ""
-        openLabel = row.folder.ifEmpty { row.title }
-        openPane = row.pane
+        openLabel = row.name.ifEmpty { row.sessionId }
+        openReadOnly = row.readOnly
+        if (row.readOnly) { openPane = null; openSession = row.sessionId } else { openSession = null; openPane = row.pane }
     }
-    fun close() { openPane = null }
+    fun close() { openPane = null; openSession = null; openReadOnly = false }
+    val isOpen get() = openPane != null || openSession != null
 }
 
 @Composable
 fun SessionsListScreen(m: SessionsModel, onRefresh: () -> Unit, onBack: () -> Unit) {
     BackHandler { onBack() }
     LaunchedEffect(Unit) { onRefresh() }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
         Text("Sessions", style = MaterialTheme.typography.headlineSmall)
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onRefresh) { Text("Refresh") }
@@ -68,13 +74,16 @@ fun SessionsListScreen(m: SessionsModel, onRefresh: () -> Unit, onBack: () -> Un
             itemsIndexed(m.rows) { _, r ->
                 Column(Modifier.fillMaxWidth().clickable { m.open(r) }.padding(vertical = 8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(r.folder.ifEmpty { r.title }, style = MaterialTheme.typography.titleMedium)
+                        Text(r.name, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (r.readOnly) Text("read-only", color = MaterialTheme.colorScheme.outline,
+                            style = MaterialTheme.typography.labelLarge)
                         Text(r.state, color = if (r.state == "waiting") MaterialTheme.colorScheme.error
                                               else MaterialTheme.colorScheme.primary)
                         if (r.isWork) Text("work", color = MaterialTheme.colorScheme.tertiary,
                             style = MaterialTheme.typography.labelLarge)
                     }
-                    Text(r.last, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Text(r.last, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
                 HorizontalDivider()
@@ -86,39 +95,46 @@ fun SessionsListScreen(m: SessionsModel, onRefresh: () -> Unit, onBack: () -> Un
 @Composable
 fun SessionDetailScreen(
     m: SessionsModel, listening: Boolean, partial: String, voiceNote: String,
-    onPoll: (Int) -> Unit, onSendText: () -> Unit, onKey: (String) -> Unit, onMic: () -> Unit, onBack: () -> Unit,
+    onPoll: () -> Unit, onSendText: () -> Unit, onKey: (String) -> Unit, onMic: () -> Unit, onBack: () -> Unit,
 ) {
-    val pane = m.openPane ?: return
+    if (!m.isOpen) return
+    val key = m.openPane?.toString() ?: m.openSession
+    val readOnly = m.openReadOnly
     BackHandler { onBack() }
     // Runs only while this screen is composed: cancelled on leave.
-    LaunchedEffect(pane) { while (true) { onPoll(pane); delay(3000) } }
+    LaunchedEffect(key) { while (true) { onPoll(); delay(3000) } }
     val listState = rememberLazyListState()
     LaunchedEffect(m.lines) { if (m.lines.isNotEmpty()) listState.scrollToItem(m.lines.lastIndex) }
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack) { Text("Back") }
-            Text(m.openLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+            Text(m.openLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).weight(1f, fill = false))
+            if (readOnly) Text("read-only", color = MaterialTheme.colorScheme.outline,
+                style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
         }
         if (m.tailNote.isNotEmpty()) Text(m.tailNote, color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp), state = listState) {
             itemsIndexed(m.lines) { _, l -> Text(l, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (k in SessionMessages.KEYS) {
-                OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),
-                    contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
+        if (!readOnly) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (k in SessionMessages.KEYS) {
+                    OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
+                }
             }
-        }
-        if (m.sayNote.isNotEmpty()) Text(m.sayNote,
-            color = if (m.sayFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-        if (listening) Text(if (partial.isEmpty()) "Listening..." else partial)
-        if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(m.replyText, { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
-                label = { Text("Reply") }, modifier = Modifier.weight(1f))
-            Button(onClick = onMic, colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                             else ButtonDefaults.buttonColors()) { Text(if (listening) "Stop" else "Mic") }
-            Button(onClick = onSendText, enabled = m.replyText.isNotBlank()) { Text("Send") }
+            if (m.sayNote.isNotEmpty()) Text(m.sayNote,
+                color = if (m.sayFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            if (listening) Text(if (partial.isEmpty()) "Listening..." else partial)
+            if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(m.replyText, { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
+                    label = { Text("Reply") }, modifier = Modifier.weight(1f))
+                Button(onClick = onMic, colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                                 else ButtonDefaults.buttonColors()) { Text(if (listening) "Stop" else "Mic") }
+                Button(onClick = onSendText, enabled = m.replyText.isNotBlank()) { Text("Send") }
+            }
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -317,7 +318,8 @@ class MainActivity : FragmentActivity() {
                 sessions.listNote = if (!ok) "Mac refused: ${SessionMessages.text(m)}"
                     else if (sessions.rows.isEmpty()) "No Claude sessions found." else ""
             }
-            "tail" -> if (SessionMessages.paneOf(m) == sessions.openPane || !ok) {
+            "tail" -> if (!ok || (SessionMessages.paneOf(m) != null && SessionMessages.paneOf(m) == sessions.openPane) ||
+                         (SessionMessages.sessionIdOf(m) != null && SessionMessages.sessionIdOf(m) == sessions.openSession)) {
                 if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.tailNote = "" }
                 else sessions.tailNote = "Mac refused: ${SessionMessages.text(m)}"
             }
@@ -328,10 +330,13 @@ class MainActivity : FragmentActivity() {
 
     private fun sessionsRefresh() { sessions.listNote = "Asking the Mac..."; sendSession(SessionMessages.sessions(), "sessions") }
 
-    private fun sessionsPoll(pane: Int) {
+    private fun sessionsPoll() {
         // One tail in flight at a time, so a slow Mac does not stack up requests.
         if (sessions.pending.containsValue("tail")) return
-        sendSession(SessionMessages.tail(pane), "tail")
+        val pane = sessions.openPane
+        val sid = sessions.openSession
+        if (pane != null) sendSession(SessionMessages.tail(pane), "tail")
+        else if (sid != null) sendSession(SessionMessages.tailSession(sid), "tail")
     }
 
     private fun sessionSay(msg: Map<String, Any?>?) {
@@ -342,17 +347,17 @@ class MainActivity : FragmentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun SessionsTab() {
-        val pane = sessions.openPane
-        if (pane == null) {
+        if (!sessions.isOpen) {
             SessionsListScreen(sessions, onRefresh = { sessionsRefresh() }, onBack = { onSessionsTab = false })
         } else {
             SessionDetailScreen(sessions, listening, partial, voiceNote,
-                onPoll = { sessionsPoll(it) },
+                onPoll = { sessionsPoll() },
                 onSendText = {
-                    val msg = SessionMessages.sayText(pane, sessions.replyText)
+                    val pane = sessions.openPane
+                    val msg = if (pane == null) null else SessionMessages.sayText(pane, sessions.replyText)
                     if (msg != null) { sessions.replyText = ""; sessionSay(msg) }
                 },
-                onKey = { sessionSay(SessionMessages.sayKey(pane, it)) },
+                onKey = { k -> sessions.openPane?.let { sessionSay(SessionMessages.sayKey(it, k)) } },
                 onMic = { onMicTap(forReply = true) },
                 onBack = { speechIn?.cancel(); listening = false; sessions.close() })
         }
@@ -360,7 +365,7 @@ class MainActivity : FragmentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun PairScreen() {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Pair with your Mac", style = MaterialTheme.typography.headlineSmall)
             Text("Phone fingerprint: $phoneFp")
             Button(onClick = { scan() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code") }
@@ -374,7 +379,7 @@ class MainActivity : FragmentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun Home() {
-        Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
             Text("Kai", style = MaterialTheme.typography.headlineSmall)
             Text("Phone fingerprint: $phoneFp")
             if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")

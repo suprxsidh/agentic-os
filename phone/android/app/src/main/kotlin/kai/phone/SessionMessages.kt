@@ -17,6 +17,10 @@ object SessionMessages {
     fun tail(pane: Int, n: Int = TAIL_LINES): Map<String, Any?> =
         mapOf("type" to "tail", "pane" to pane, "n" to n.coerceIn(1, TAIL_LINES))
 
+    /** Tail of a transcript-only session, by session id. */
+    fun tailSession(sessionId: String, n: Int = TAIL_LINES): Map<String, Any?> =
+        mapOf("type" to "tail", "session" to sessionId, "n" to n.coerceIn(1, TAIL_LINES))
+
     /** Null when the text is blank. Text only; keys never go through here. */
     fun sayText(pane: Int, text: String): Map<String, Any?>? {
         val t = text.trim().take(MAX_TEXT_CHARS)
@@ -27,8 +31,13 @@ object SessionMessages {
     fun sayKey(pane: Int, key: String): Map<String, Any?>? =
         if (key in KEYS) mapOf("type" to "say", "pane" to pane, "key" to key, "tap" to true) else null
 
+    /** `pane` is -1 for a transcript-only row. `kind` is "pane" or "transcript"; old Macs send neither. */
     data class Row(val pane: Int, val title: String, val folder: String, val state: String,
-                   val last: String, val isWork: Boolean)
+                   val last: String, val isWork: Boolean, val kind: String = "pane", val sessionId: String = "") {
+        val readOnly get() = kind == "transcript"
+        /** One-line name: a transcript has a real title, a pane has a noisy one, so it shows the folder. */
+        val name get() = if (readOnly) title.ifEmpty { folder } else folder.ifEmpty { title }
+    }
 
     private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString ?: ""
     private fun JsonObject.bool(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
@@ -39,9 +48,12 @@ object SessionMessages {
         val arr = m.get("sessions")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         return arr.mapNotNull { el ->
             val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-            val pane = o.get("pane_id")?.takeIf { it.isJsonPrimitive }?.asInt ?: return@mapNotNull null
+            val kind = o.str("kind").ifEmpty { "pane" }
+            val sid = o.str("session_id")
+            val pane = o.get("pane_id")?.takeIf { it.isJsonPrimitive }?.asInt
+                ?: if (kind == "transcript" && sid.isNotEmpty()) -1 else return@mapNotNull null
             Row(pane, o.str("title"), o.str("folder"), o.str("state").ifEmpty { "unknown" },
-                o.str("last"), o.bool("is_work"))
+                o.str("last"), o.bool("is_work"), kind, sid)
         }
     }
 
@@ -51,6 +63,7 @@ object SessionMessages {
     }
 
     fun paneOf(m: JsonObject): Int? = m.get("pane_id")?.takeIf { it.isJsonPrimitive }?.asInt
+    fun sessionIdOf(m: JsonObject): String? = m.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString
     fun ok(m: JsonObject): Boolean = m.okFlag()
     /** The Mac's refusal reason (or "sent"). */
     fun text(m: JsonObject): String = m.str("text")

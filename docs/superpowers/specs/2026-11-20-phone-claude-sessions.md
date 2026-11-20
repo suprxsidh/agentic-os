@@ -14,7 +14,7 @@ Proof: a permission prompt appears on the phone and one tap approves it in the M
 | `claude -p --resume` | No: it forks a second run | Yes | Rejected: clashes with an open session |
 | Pane bridge (WezTerm) | Yes: same session, same screen | Yes | Chosen |
 
-Facts checked 2026-11-20: `wezterm cli list` returns every pane with its title. `wezterm cli get-text` reads a pane. `wezterm cli send-text` types into it. `~/.claude/settings.json` already has `Notification` and `Stop` hooks.
+Facts checked 2026-11-20: `wezterm cli list` returns every pane. `wezterm cli get-text` reads a pane. `wezterm cli send-text` types into it. `~/.claude/settings.json` already has `Notification` and `Stop` hooks.
 
 ## Parts
 
@@ -31,10 +31,14 @@ Facts checked 2026-11-20: `wezterm cli list` returns every pane with its title. 
 
 | Phone sends | Mac replies |
 |---|---|
-| `{"type":"sessions"}` | `sessions_reply`: ok, list of pane_id, title, folder, state (waiting, idle, working, unknown), last, is_work |
+| `{"type":"sessions"}` | `sessions_reply`: ok, list of pane_id, title, folder, state (waiting, idle, working, unknown), last, is_work, plus optional `kind` ("pane" or "transcript") and `session_id`. A transcript-only row has no pane_id |
 | `{"type":"tail","pane":7,"n":60}` | `tail_reply`: ok, pane_id, lines. `n` max 60 |
+| `{"type":"tail","session":"<id>"}` | `tail_reply`: ok, session_id, lines ("you:", "claude:", "[tool X]"). Pane plus session is refused |
 | `{"type":"say","pane":7,"text":"hi"}` | `say_reply`: ok, text ("sent" or the refusal reason) |
 | `{"type":"say","pane":7,"key":"1","tap":true}` | same |
+| `{"type":"say","session":"<id>","text":"hi"}` | refused: "read-only: this session has no WezTerm pane" |
+
+Transcripts (`~/.claude/projects/*/<id>.jsonl`, changed in 24 h) give any terminal a read-only row. A pane with a same-cwd transcript takes its `last` and `state`. State: working (file changed under 15 s), waiting (last entry is a tool call, or a newer Notification hook event), else idle.
 
 Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1", "2", "3" or "Enter" counts as a key. Text plus key, or neither, is refused. A bad `n` or pane is refused. A refusal never crashes the drain.
 
@@ -44,13 +48,13 @@ Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1",
 - Tier 2 (write): `say` needs the paired phone's signature, as today. Approval keys (`1`, `2`) need one tap. Voice approval comes in a later block, after the guardrails are proven (decided 2026-11-20).
 - The Mac refuses `say` to any pane not running `claude`.
 - The Mac refuses `say` when the pane shows a prompt that is not a Claude prompt (a shell, an editor).
-- Work panes (folder under `~/Intern Projects` or the EEN repos) are writable from the phone, behind a stricter work filter (decided 2026-11-20): text max 500 characters; refuse text with secret patterns, pushes or copies to personal accounts, or `rm -rf` and `curl | sh` shapes; every approval key needs its own tap. Draft rules; step 2 tests refine them.
+- Work panes (folder under `~/Intern Projects` or the EEN repos) are writable from the phone, behind a stricter work filter (decided 2026-11-20): text max 500 characters; refuse text with secret patterns, pushes or copies to personal accounts, or `rm -rf` and `curl | sh` shapes; every approval key needs its own tap.
 - Every request and result goes to `~/brain/kai/phone_log.jsonl`. Pane text in the log is cut to 200 characters per line.
 - Pane text can hold secrets. It travels sealed through the relay and the relay keeps it 1 hour, not 7 days.
 
 ## Out of scope for block 4
 
-- Sessions outside WezTerm (VS Code, Terminal.app). The Mac cannot type into them.
+- Typing into sessions outside WezTerm (Antigravity, VS Code). They are read-only via transcripts.
 - Starting a new session from the phone (block 4b).
 - Streaming output as it types. Block 4 polls every 3 s while the session screen is open.
 - A better voice and speech engine. Both wait for their own block.
@@ -68,8 +72,6 @@ Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1",
 ## Cost estimate
 
 About 350k to 450k tokens in total (range). Past actuals: block 1a cost 280k; the SDD measure is 300k per task. Steps 1 and 2 are about 150k, step 3 about 120k, steps 4 and 5 about 100k. I report the actual at the end.
-
-Disk and memory: no big files; tests run through `scripts/safe_pytest.sh`.
 
 ## Decisions (2026-11-20)
 

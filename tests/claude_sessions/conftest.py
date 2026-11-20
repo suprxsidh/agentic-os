@@ -60,3 +60,11 @@ def fake(monkeypatch, tmp_path):
     f.log = tmp_path / "phone_log.jsonl"
     f.tmp = tmp_path
     return f
+
+
+@pytest.fixture(autouse=True)
+def _no_real_transcripts(tmp_path, monkeypatch):
+    """Keep the machine's real ~/.claude transcripts out of the pane tests."""
+    from agentic_os import claude_transcripts as ct
+    monkeypatch.setattr(ct, "PROJECTS_DIR", tmp_path / "no-projects")
+    monkeypatch.setattr(ct, "EVENTS_PATH", tmp_path / "no-events.jsonl")

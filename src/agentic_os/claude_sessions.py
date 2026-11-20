@@ -259,16 +259,56 @@ def _home_short(cwd: str) -> str:
     return "~" + cwd[len(home):] if cwd.startswith(home) else cwd
 
 
+def _transcripts() -> list[dict]:
+    """Recent transcripts, newest first. A read failure leaves the pane list as it was."""
+    try:
+        from . import claude_transcripts as ct
+        return ct.list_recent()
+    except Exception:
+        return []
+
+
 def phone_sessions() -> list[dict]:
     rows = []
-    for s in list_sessions():
+    unclaimed = _transcripts()
+    for s in sorted(list_sessions(), key=lambda x: x["pane_id"]):
         try:
             state, last = _state_and_last(_get_text(s["pane_id"], 15))
         except SessionError:
             state, last = "unknown", ""
-        rows.append({"pane_id": s["pane_id"], "title": s["title"], "folder": _home_short(s["cwd"]),
-                     "state": state, "last": last, "is_work": s["is_work"]})
+        row = {"pane_id": s["pane_id"], "title": s["title"], "folder": _home_short(s["cwd"]),
+               "state": state, "last": last, "is_work": s["is_work"], "kind": "pane"}
+        # newest transcript with the same cwd that no other pane took (list is newest first)
+        t = next((t for t in unclaimed if t["cwd"] and t["cwd"] == s["cwd"]), None)
+        if t is not None:
+            unclaimed.remove(t)
+            row["session_id"] = t["session_id"]
+            row["state"] = t["state"]
+            row["last"] = t["last_assistant"] or last
+        rows.append(row)
+    for t in unclaimed:
+        rows.append({"kind": "transcript", "session_id": t["session_id"], "title": t["title"],
+                     "folder": _home_short(t["cwd"]), "state": t["state"], "last": t["last_assistant"],
+                     "is_work": t["is_work"]})
     return rows
+
+
+def _session_arg(msg: dict) -> str:
+    sid = msg.get("session")
+    if not isinstance(sid, str) or not sid:
+        raise SessionError("bad session id")
+    return sid
+
+
+def _transcript_tail(sid: str, n: int) -> list[str]:
+    from . import claude_transcripts as ct
+    try:
+        lines = ct.tail(sid, n)
+    except LookupError as e:
+        pl.log_event("claude_tail", ok=False, session=sid[:64], why=str(e))
+        raise SessionError(str(e)) from e
+    pl.log_event("claude_tail", ok=True, session=sid, n=n, lines=[ln[:LOG_LINE_CHARS] for ln in lines])
+    return lines
 
 
 def _pane_arg(msg: dict) -> int:
@@ -289,15 +329,30 @@ def handle_phone_message(msg: dict) -> dict | None:
         if kind == "sessions":
             return {"type": reply_type, "ok": True, "sessions": phone_sessions()}
         if kind == "tail":
-            pane = _pane_arg(msg)
+            if "session" in msg and "pane" in msg:
+                raise SessionError("send exactly one of pane or session")
+            by_session = "session" in msg
+            pane = None if by_session else _pane_arg(msg)
+            sid = _session_arg(msg) if by_session else ""
             n = msg.get("n", TAIL_MAX_LINES)
             if not isinstance(n, int) or isinstance(n, bool) or n < 1:
                 raise SessionError("bad n")
+            if by_session:
+                lines = [ln[:REPLY_LINE_CHARS] for ln in _transcript_tail(sid, min(n, TAIL_MAX_LINES))]
+                while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
+                    lines.pop(0)
+                return {"type": reply_type, "ok": True, "session_id": sid, "lines": lines}
             lines = [ln[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
             return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines}
         # say
+        if "pane" not in msg and "session" in msg:
+            shown = msg.get("text") if isinstance(msg.get("text"), str) else str(msg.get("key", ""))
+            sid = msg["session"] if isinstance(msg["session"], str) else ""
+            pl.log_event("claude_say", ok=False, session=sid[:64], text=_shown(shown),
+                         why="read-only: transcript session")
+            raise SessionError("read-only: this session has no WezTerm pane")
         pane = _pane_arg(msg)
         text, key = msg.get("text"), msg.get("key")
         if (text is None) == (key is None):
