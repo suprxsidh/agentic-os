@@ -130,3 +130,12 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 - Route: a tiny Antigravity extension (JS, ~60 lines, in `~/.antigravity/extensions`). It listens on a unix socket (mode 0600). On a request it finds the terminal whose shell pid is an ancestor of the target `claude` pid and calls `terminal.sendText`. Reading stays on the transcript reader.
 - Mac side reuses the existing guards: tap rule for keys, work filter for text, log with 200-char cut.
 - Needs his yes: it installs an extension into his work IDE. Cost estimate 150k to 200k tokens.
+
+## Phone Sessions: bugs found in the first live test (2026-11-20)
+1. Same session listed twice (WezTerm pane row plus read-only transcript row). Pane to transcript match uses cwd and fails. Fix: match with pane_id and session_id from claude_events.jsonl.
+2. Pane rows show a status-bar line as "last". Show the last Claude message instead (use the matched transcript).
+3. Symbols such as the double arrow render as empty boxes on the phone. Swap them for plain characters before sending.
+4. Detail screen: the Reply box is half hidden by the keyboard. Make the page scroll or shrink above the keyboard.
+5. "Mac did not answer" stayed on the list screen from an old poll after I left the detail screen. Clear it on the next success.
+6. Esc once does not clear typed text in Claude's box. Consider a "clear line" button.
+7. Not tested live: Mic and speech, a real permission prompt (auto mode skips them), the lock window reprompt, work-pane filter on a real work pane.
