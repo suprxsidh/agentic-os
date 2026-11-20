@@ -251,3 +251,5 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Relay `GET /listen` is a hibernating WebSocket: one Mac listener per pair, single-use 60 s signature. A phone send nudges `{"t":"new"}`; `agentd` drains at once.
 - Android: speech engines only via `Voice.kt` (swap point). Gradle daemon is off (memory). R8 needs ML Kit keep rules.
 - Remote Control (official Claude sessions on the phone) is off while `ANTHROPIC_BASE_URL` points at the rolling-context proxy.
+- After any Mac-side phone code change, restart the daemon before a phone test: `launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd`. A stale daemon ignores new message types (found 2026-11-20).
+- `agentd` runs under launchd with a short PATH; call tools by full path or search the usual install folders (wezterm lives in /opt/homebrew/bin).
