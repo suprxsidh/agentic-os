@@ -254,3 +254,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - After any Mac-side phone code change, restart the daemon before a phone test: `launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd`. A stale daemon ignores new message types (found 2026-11-20).
 - `agentd` runs under launchd with a short PATH; call tools by full path or search the usual install folders (wezterm lives in /opt/homebrew/bin).
 - Phone live tests (adb): check `mCurrentFocus` is `kai.phone` before every tap (a WhatsApp banner once took a tap). Use throwaway WezTerm panes, never this chat's pane unless he asks. He may press Enter in a new tab; `/model` + Enter changes his global default model in `~/.claude/settings.json` (restore `opus`). The phone locks in minutes; ask him to unlock.
+
+## Arc scripting facts (learned 2026-11-20)
+- Never address "front window" or "active tab": an incognito window may be in front. Find a new window by the id it did not have before.
+- Arc cannot keep a window in an AppleScript variable; look windows up by index each time.
+- Closed incognito windows stay listed with 0 tabs and cannot be closed by script.
+- Closing a pinned or Top App tab by script can unpin it. Never close tabs Kai did not open.
+- A new tab shows no address for about 4 s. Effect checks run in a detached child (`DETACH_VERIFY`).
+- Incognito tabs are readable via `URL of every tab of every window`.
