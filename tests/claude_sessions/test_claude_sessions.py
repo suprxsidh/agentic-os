@@ -290,3 +290,30 @@ def test_text_arrow_counts_as_key_and_needs_tap(fake, word):
     assert fake.sent() == []
     assert _say(text=word, tap=True)["ok"] is True
     assert len(fake.sent()) == 1 and "\r" not in fake.sent()[0]
+
+
+# ---- security review fixes (2026-11-20) ----
+def test_text_refused_on_approval_menu(fake):
+    """Text ends with Enter, and Enter picks the highlighted option: "yes" must not approve."""
+    fake.panes[1]["screen"] = CLAUDE_PROMPT
+    for text in ("yes", "1 ", "ok go"):
+        with pytest.raises(cs.SessionError, match="approval menu"):
+            cs.say(1, text)
+    assert fake.sent() == []
+    cs.say(1, "1")  # the key path is unchanged; the tap rule guards it one level up
+    assert fake.sent()
+
+
+def test_dash_text_is_typed_not_a_flag(fake):
+    cs.say(1, "--no-paste")
+    cs.say(1, "- fix this")
+    texts = [c for c in fake.sent() if "\r" not in c]
+    assert texts == [("send-text", "--pane-id", "1", "--", "--no-paste"),
+                     ("send-text", "--pane-id", "1", "--", "- fix this")]
+
+
+@pytest.mark.parametrize("bad", ["a\u009bb", "x‮y", "⁦z", "a\x85b"])
+def test_c1_and_bidi_controls_refused(fake, bad):
+    with pytest.raises(cs.SessionError, match="control characters"):
+        cs.say(1, bad)
+    assert fake.sent() == []

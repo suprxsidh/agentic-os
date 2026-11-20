@@ -162,11 +162,19 @@ def tail(pane_id: int, n: int = 60) -> str:
 _APPROVAL = re.compile(r"Do you want|Esc to cancel|\(y/n\)|❯\s*1\.\s|^\s*1\.\s+Yes", re.I | re.M)
 
 
+def _tail_lines(screen: str) -> list[str]:
+    return [ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:]
+
+
+def shows_approval(screen: str) -> bool:
+    """True when the bottom of the pane shows a permission or choice menu."""
+    return bool(_APPROVAL.search("\n".join(_tail_lines(screen))))
+
+
 def looks_like_claude_prompt(screen: str) -> bool:
     """True when the bottom of the pane shows Claude's input box or a permission menu."""
-    tail_lines = [ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:]
-    block = "\n".join(tail_lines)
-    if _APPROVAL.search(block):
+    tail_lines = _tail_lines(screen)
+    if shows_approval(screen):
         return True
     has_rule = any(ln.strip().startswith("─") or ln.strip().startswith("╭") for ln in tail_lines)
     has_input = any(re.match(r"\s*(❯|>|│\s*>)", ln) for ln in tail_lines)
@@ -189,8 +197,11 @@ def work_filter(text: str) -> str | None:
 def _check_text(text: str) -> None:
     if not text:
         raise SessionError("nothing to send")
-    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in _BIDI for c in text):  # C0, DEL, C1, bidi
         raise SessionError("text has control characters")
+
+
+_BIDI = set("‎‏‪‫‬‭‮⁦⁧⁨⁩")
 
 
 def _shown(text: str) -> str:
@@ -211,6 +222,9 @@ def say(pane_id: int, text_or_key: str) -> str:
         if not looks_like_claude_prompt(screen):
             raise SessionError(f"pane {pane_id} does not show a Claude prompt")
         if not is_key:
+            # Text ends with Enter, and Enter picks the highlighted menu option: no text on a menu.
+            if shows_approval(screen):
+                raise SessionError("an approval menu is open: answer it with the keys and a tap")
             _check_text(text_or_key)
             if work and (why := work_filter(text_or_key)):
                 raise SessionError(why)
@@ -221,7 +235,7 @@ def say(pane_id: int, text_or_key: str) -> str:
         if is_key:
             _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", KEYS[text_or_key])
         else:
-            _wezterm("send-text", "--pane-id", str(pane_id), text_or_key)
+            _wezterm("send-text", "--pane-id", str(pane_id), "--", text_or_key)  # "-x" text is not a flag
             _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", "\r")
     except SessionError as e:
         pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=_shown(text_or_key),
