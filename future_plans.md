@@ -122,3 +122,5 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 - Read unread WhatsApp aloud; group chats; photos.
 - Few-shot examples from `hands_log.jsonl` in the prompt.
 - Revisit CLI-Anything only for open-source apps (GIMP, OBS, LibreOffice).
+- Whisper on the Mac for phone speech: record on phone, send through relay, transcribe on Mac. Also name hints (Sonora, Discover Weekly). Parked 2026-11-20.
+- Pick a new voice for Kai (Android TTS muted 2026-11-20). One line in Voice.kt swaps it.

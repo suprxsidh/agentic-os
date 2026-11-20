@@ -477,6 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     p_phone = sub.add_parser("phone", help="Kai phone link: pair, status, drain, revoke")
     p_phone.add_argument("action", choices=["pair", "status", "drain", "revoke"])
 
+    p_claude = sub.add_parser("claude", help="Live Claude sessions in WezTerm: list, tail, say")
+    p_claude.add_argument("action", choices=["list", "tail", "say"])
+    p_claude.add_argument("pane", nargs="?", type=int)
+    p_claude.add_argument("text", nargs="*")
+
     p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
     p_hands.add_argument("text", nargs="*")
     p_hands.add_argument("--dry-run", action="store_true",
@@ -493,6 +498,10 @@ def main(argv: list[str] | None = None) -> int:
 
         load_env()  # PHONE_RELAY_URL lives in .env; real env vars still win
         return phone_cli.run(args)
+    if args.cmd == "claude":
+        from . import claude_cli
+
+        return claude_cli.run(args)
     if args.cmd == "release":
         from . import release
 

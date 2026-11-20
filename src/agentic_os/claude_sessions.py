@@ -1,0 +1,213 @@
+"""Live Claude Code sessions in WezTerm panes (phone block 4, step 1).
+
+list_sessions() and tail() read. say() types, and holds all the guards:
+only panes running `claude`, only at a Claude prompt, and a stricter filter
+for work panes. Every call writes one line to the phone log. Pane text is
+data: nothing here runs a shell (argv lists only).
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from . import phone_link as pl
+
+KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "\r", "Esc": "\x1b"}
+WORK_MAX_CHARS = 500
+LOG_LINE_CHARS = 200
+WEZTERM_TIMEOUT_S = 10
+
+_WORK_ROOTS = ("Intern Projects", "Eagle Eye Networks")
+_WORK_WORDS = re.compile(r"videosearch|eagle[\s-]?eye", re.I)
+
+_SECRET = re.compile(
+    r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|(?:password|passwd|pwd|secret|api[_-]?key|token)\s*[=:]\s*\S{4,}",
+    re.I,
+)
+_PERSONAL = re.compile(
+    r"suprxsidh|gh\s+auth\s+switch|gh\s+repo\s+(?:create|edit)"
+    r"|(?:git\s+push|git\s+remote\s+add)\b.*(?:github\.com[:/](?!suprasidh-een)|gitlab|bitbucket)"
+    r"|\b(?:cp|mv|rsync|scp)\b.*(?:coding-projects|opencode-projects|Dropbox|iCloud|Google\s?Drive|gmail)",
+    re.I,
+)
+_DANGER = re.compile(r"rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b", re.I)
+
+
+class SessionError(Exception):
+    pass
+
+
+# ---------- wezterm calls (one place, so tests can stub them) ----------
+
+def _wezterm(*args: str, input_text: str | None = None) -> str:
+    try:
+        r = subprocess.run(["wezterm", "cli", *args], capture_output=True, text=True,
+                           timeout=WEZTERM_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SessionError(f"wezterm: {e}") from e
+    if r.returncode != 0:
+        raise SessionError(f"wezterm {args[0]} failed: {r.stderr.strip()[:200]}")
+    return r.stdout
+
+
+def _foreground_commands(tty: str) -> list[str]:
+    """Names of foreground processes on a tty (stat has '+')."""
+    try:
+        r = subprocess.run(["ps", "-t", tty.removeprefix("/dev/"), "-o", "stat=,comm="],
+                           capture_output=True, text=True, timeout=WEZTERM_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for line in r.stdout.splitlines():
+        stat, _, comm = line.strip().partition(" ")
+        if "+" in stat:
+            out.append(Path(comm.strip()).name)
+    return out
+
+
+# ---------- listing ----------
+
+def _cwd_path(cwd_url: str) -> str:
+    return unquote(urlparse(cwd_url).path) if cwd_url else ""
+
+
+def is_work_cwd(cwd: str) -> bool:
+    if not cwd:
+        return False
+    home = str(Path.home())
+    for root in _WORK_ROOTS:
+        if cwd == f"{home}/{root}" or cwd.startswith(f"{home}/{root}/"):
+            return True
+    return bool(_WORK_WORDS.search(cwd))
+
+
+def _panes() -> list[dict]:
+    try:
+        return json.loads(_wezterm("list", "--format", "json"))
+    except json.JSONDecodeError as e:
+        raise SessionError("wezterm list gave bad JSON") from e
+
+
+def _pane_info(p: dict) -> dict:
+    cwd = _cwd_path(p.get("cwd", ""))
+    return {"pane_id": p["pane_id"], "title": p.get("title", ""), "cwd": cwd,
+            "is_work": is_work_cwd(cwd)}
+
+
+def _is_claude(p: dict) -> bool:
+    tty = p.get("tty_name")
+    return bool(tty) and "claude" in _foreground_commands(tty)
+
+
+def list_sessions() -> list[dict]:
+    """Panes whose foreground process is `claude`."""
+    rows = [_pane_info(p) for p in _panes() if _is_claude(p)]
+    pl.log_event("claude_list", ok=True, count=len(rows))
+    return rows
+
+
+def _find_claude_pane(pane_id: int) -> dict:
+    for p in _panes():
+        if p["pane_id"] == pane_id:
+            if not _is_claude(p):
+                raise SessionError(f"pane {pane_id} is not running claude")
+            return p
+    raise SessionError(f"pane {pane_id} not found")
+
+
+def _cut(text: str) -> list[str]:
+    return [ln[:LOG_LINE_CHARS] for ln in text.splitlines()]
+
+
+def _get_text(pane_id: int, n: int) -> str:
+    return _wezterm("get-text", "--pane-id", str(pane_id), "--start-line", str(-n))
+
+
+def tail(pane_id: int, n: int = 60) -> str:
+    """Last n lines of a Claude pane (screen plus scrollback)."""
+    n = max(1, min(int(n), 500))
+    try:
+        _find_claude_pane(pane_id)
+        text = _get_text(pane_id, n)
+    except SessionError as e:
+        pl.log_event("claude_tail", ok=False, pane=pane_id, why=str(e))
+        raise
+    lines = text.rstrip("\n").splitlines()[-n:]
+    pl.log_event("claude_tail", ok=True, pane=pane_id, n=n, lines=_cut("\n".join(lines)))
+    return "\n".join(lines)
+
+
+# ---------- say ----------
+
+_APPROVAL = re.compile(r"Do you want|Esc to cancel|\(y/n\)|❯\s*1\.\s|^\s*1\.\s+Yes", re.I | re.M)
+
+
+def looks_like_claude_prompt(screen: str) -> bool:
+    """True when the bottom of the pane shows Claude's input box or a permission menu."""
+    tail_lines = [ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:]
+    block = "\n".join(tail_lines)
+    if _APPROVAL.search(block):
+        return True
+    has_rule = any(ln.strip().startswith("─") or ln.strip().startswith("╭") for ln in tail_lines)
+    has_input = any(re.match(r"\s*(❯|>|│\s*>)", ln) for ln in tail_lines)
+    return has_rule and has_input
+
+
+def work_filter(text: str) -> str | None:
+    """Return a refusal reason for text sent to a work pane, or None when allowed."""
+    if len(text) > WORK_MAX_CHARS:
+        return f"work pane: text over {WORK_MAX_CHARS} characters"
+    if _SECRET.search(text):
+        return "work pane: text looks like a secret"
+    if _PERSONAL.search(text):
+        return "work pane: push or copy to a personal account"
+    if _DANGER.search(text):
+        return "work pane: rm -rf or curl | sh shape"
+    return None
+
+
+def _check_text(text: str) -> None:
+    if not text:
+        raise SessionError("nothing to send")
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise SessionError("text has control characters")
+
+
+def say(pane_id: int, text_or_key: str) -> str:
+    """Type text (then Enter) or one key into a Claude pane. Raises SessionError when refused."""
+    is_key = text_or_key in KEYS
+    work = False
+    snap: list[str] = []
+    try:
+        pane = _find_claude_pane(pane_id)
+        work = is_work_cwd(_cwd_path(pane.get("cwd", "")))
+        screen = _get_text(pane_id, 15)
+        snap = _cut(screen.rstrip("\n"))[-8:]
+        if not looks_like_claude_prompt(screen):
+            raise SessionError(f"pane {pane_id} does not show a Claude prompt")
+        if not is_key:
+            _check_text(text_or_key)
+            if work and (why := work_filter(text_or_key)):
+                raise SessionError(why)
+    except SessionError as e:
+        shown = "[redacted]" if "secret" in str(e) else text_or_key[:LOG_LINE_CHARS]
+        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=shown, why=str(e), screen=snap)
+        raise
+    try:
+        if is_key:
+            _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", KEYS[text_or_key])
+        else:
+            _wezterm("send-text", "--pane-id", str(pane_id), text_or_key)
+            _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", "\r")
+    except SessionError as e:
+        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=text_or_key[:LOG_LINE_CHARS],
+                     why=str(e), screen=snap)
+        raise
+    pl.log_event("claude_say", ok=True, pane=pane_id, work=work, text=text_or_key[:LOG_LINE_CHARS], screen=snap)
+    return "sent"

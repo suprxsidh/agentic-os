@@ -26,3 +26,6 @@
 | 2026-11-19 | "1. tap to talk 2. on device or free stuff. we absolutely dont pay 3. for now yeah, we can use everything built in. but build in such a way that it can be easily swapped out later" | Phone voice: tap-to-talk (no wake word); speech-to-text and text-to-speech free/on-device only, never paid; built-in Android engines behind swappable interfaces |
 | 2026-11-19 | "if i talk to her on mac to say send a message or play, she does it on the mac. if im on the phone, she does it on the phone" | Kai acts on the device he is talking from (phone hands later) |
 | 2026-11-19 | "most importantly, an active claude session like this, shd be readily interactable from my phone" | Top priority after voice: live Claude Code sessions usable from the phone |
+| 2026-11-20 | "no, i will also be doing work stuff through rc. but u can have a better instruction filter n stuff specifically for work" | Phone block 4: work panes writable, with a stricter work filter |
+| 2026-11-20 | "yes, well add this once we perfect guardrails" | Voice approval wanted, but deferred past block 4 |
+| 2026-11-20 | "sure" | Block 4 build: auto for steps 1-4, ask before relay deploy |
