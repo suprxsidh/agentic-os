@@ -70,6 +70,10 @@ class MainActivity : FragmentActivity() {
     private var busy by mutableStateOf(false)
     private val inbox = mutableStateListOf<String>()
     private var pollJob: Job? = null
+    private val sessions = SessionsModel()
+    private var onSessionsTab by mutableStateOf(false)
+    /** True while the mic fills the session reply box instead of sending a command. */
+    private var micForReply = false
 
     private var listening by mutableStateOf(false)
     private var partial by mutableStateOf("")
@@ -91,7 +95,7 @@ class MainActivity : FragmentActivity() {
         paired = store.loadPair() != null
         speechIn = Voice.input(this)
         speechOut = Voice.output(this)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { if (paired) Home() else PairScreen() } } }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { if (!paired) PairScreen() else if (!onSessionsTab) Home() else SessionsTab() } } }
     }
 
     override fun onStart() {
@@ -124,6 +128,7 @@ class MainActivity : FragmentActivity() {
         speechIn?.cancel()
         listening = false
         speechOut?.stop()
+        sessions.close()  // stops the 3 s tail poll
         pollJob?.cancel()
         pollJob = null
         store.lock()
@@ -162,6 +167,10 @@ class MainActivity : FragmentActivity() {
             while (isActive) {
                 try {
                     for (r in phone.poll(25)) {
+                        if (r.type == "sessions_reply" || r.type == "tail_reply" || r.type == "say_reply") {
+                            withContext(Dispatchers.Main) { onSessionReply(r) }
+                            continue
+                        }
                         val line = when (r.type) {
                             "pong" -> "pong (signature ok)"
                             "reply" -> (if (r.ok) "Kai: " else "Kai (failed): ") + (r.text ?: "")
@@ -213,7 +222,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun onMicTap() {
+    private fun onMicTap(forReply: Boolean = false) {
+        if (!listening) micForReply = forReply
         if (listening) {
             speechIn?.stop()  // the final text arrives through the listener
             // Safety: if the engine never answers, free the button after 5 s.
@@ -237,7 +247,10 @@ class MainActivity : FragmentActivity() {
             override fun onFinal(text: String) {
                 listening = false
                 partial = ""
-                sendCommand(text)
+                if (micForReply) {
+                    // Fills the box only. The user taps Send.
+                    sessions.replyText = (sessions.replyText + " " + text).trim().take(SessionMessages.MAX_TEXT_CHARS)
+                } else sendCommand(text)
             }
             override fun onError(message: String) {
                 listening = false
@@ -263,6 +276,82 @@ class MainActivity : FragmentActivity() {
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) { status = "Send failed: ${e.message}" }
+        }
+    }
+
+    // ---- Sessions tab ----
+
+    private fun sendSession(msg: Map<String, Any?>, kind: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val seq = phone.sendMessage(msg, SessionMessages.EXPIRES_IN_S)
+                sessions.pending[seq] = kind
+                launch {
+                    delay(SessionMessages.REPLY_TIMEOUT_MS)
+                    if (sessions.pending.remove(seq) != null) withContext(Dispatchers.Main) { setNote(kind, "Mac did not answer", true) }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { setNote(kind, "Send failed: ${e.message}", true) }
+            }
+        }
+    }
+
+    private fun setNote(kind: String, text: String, failed: Boolean) {
+        when (kind) {
+            "sessions" -> sessions.listNote = text
+            "tail" -> sessions.tailNote = text
+            else -> { sessions.sayNote = text; sessions.sayFailed = failed }
+        }
+    }
+
+    private fun onSessionReply(r: kai.protocol.Received) {
+        val kind = r.ack?.toLongOrNull()?.let { sessions.pending.remove(it) } ?: return
+        val m = r.message
+        val ok = SessionMessages.ok(m)
+        when (kind) {
+            "sessions" -> {
+                sessions.rows = SessionMessages.parseSessions(m)
+                sessions.listNote = if (!ok) "Mac refused: ${SessionMessages.text(m)}"
+                    else if (sessions.rows.isEmpty()) "No Claude sessions found." else ""
+            }
+            "tail" -> if (SessionMessages.paneOf(m) == sessions.openPane || !ok) {
+                if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.tailNote = "" }
+                else sessions.tailNote = "Mac refused: ${SessionMessages.text(m)}"
+            }
+            else -> if (ok) setNote("say", SessionMessages.text(m).ifEmpty { "sent" }, false)
+                    else setNote("say", "Mac refused: ${SessionMessages.text(m)}", true)
+        }
+    }
+
+    private fun sessionsRefresh() { sessions.listNote = "Asking the Mac..."; sendSession(SessionMessages.sessions(), "sessions") }
+
+    private fun sessionsPoll(pane: Int) {
+        // One tail in flight at a time, so a slow Mac does not stack up requests.
+        if (sessions.pending.containsValue("tail")) return
+        sendSession(SessionMessages.tail(pane), "tail")
+    }
+
+    private fun sessionSay(msg: Map<String, Any?>?) {
+        if (msg == null) return
+        sessions.sayNote = "Sending..."; sessions.sayFailed = false
+        sendSession(msg, "say")
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun SessionsTab() {
+        val pane = sessions.openPane
+        if (pane == null) {
+            SessionsListScreen(sessions, onRefresh = { sessionsRefresh() }, onBack = { onSessionsTab = false })
+        } else {
+            SessionDetailScreen(sessions, listening, partial, voiceNote,
+                onPoll = { sessionsPoll(it) },
+                onSendText = {
+                    val msg = SessionMessages.sayText(pane, sessions.replyText)
+                    if (msg != null) { sessions.replyText = ""; sessionSay(msg) }
+                },
+                onKey = { sessionSay(SessionMessages.sayKey(pane, it)) },
+                onMic = { onMicTap(forReply = true) },
+                onBack = { speechIn?.cancel(); listening = false; sessions.close() })
         }
     }
 
@@ -303,6 +392,7 @@ class MainActivity : FragmentActivity() {
             Button(onClick = { doCommand() }, enabled = commandText.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()) { Text("Send to Kai") }
             OutlinedButton(onClick = { doPing() }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
+            OutlinedButton(onClick = { onSessionsTab = true }, modifier = Modifier.fillMaxWidth()) { Text("Sessions") }
             Text(status, modifier = Modifier.padding(vertical = 8.dp))
             Text("Received", style = MaterialTheme.typography.titleMedium)
             LazyColumn { items(inbox) { Text(it, modifier = Modifier.padding(vertical = 4.dp)) } }

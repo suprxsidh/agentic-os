@@ -65,7 +65,10 @@ class PhoneClient(
         return send(mapOf("type" to "command", "text" to t), expiresIn)
     }
 
-    private fun send(message: Map<String, String>, expiresIn: Long, forceSeq: Long = 0): Long {
+    /** Sends any signed message (Sessions tab shapes). Returns the seq; the Mac echoes it as `ack`. */
+    fun sendMessage(message: Map<String, Any?>, expiresIn: Long): Long = send(message, expiresIn)
+
+    private fun send(message: Map<String, Any?>, expiresIn: Long, forceSeq: Long = 0): Long {
         val pair = store.updatePair { it.copy(sendSeq = if (forceSeq > 0) forceSeq else it.sendSeq + 1) }
         val seq = pair.sendSeq
         val env = Protocol.buildEnvelope(keys(), pair, seq, message, now() + expiresIn)
