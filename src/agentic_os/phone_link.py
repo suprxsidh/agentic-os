@@ -386,6 +386,9 @@ def listen_forever(on_nudge, on_state=None, stop: threading.Event | None = None)
         delay = min(delay * 2, 60.0)
 
 
+_CURRENT = threading.local()  # seq of the phone command being run: its id for the hands run-once check
+
+
 def run_command(text: str) -> tuple[bool, str]:
     """Two-value form of run_command_full (kept for older callers)."""
     ok, line, _ = run_command_full(text)
@@ -398,9 +401,12 @@ def run_command_full(text: str) -> tuple[bool, str, str]:
     HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
     exe = Path(sys.executable).with_name("agentic")
     argv = [str(exe) if exe.exists() else "agentic", "hands", "--", text]
+    env = {**os.environ, "HANDS_SOURCE": "phone"}
+    if getattr(_CURRENT, "seq", None) is not None:  # the phone message number is the utterance id
+        env["HANDS_UTTERANCE_ID"] = f"phone-{_CURRENT.seq}"
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
-                           env={**os.environ, "HANDS_SOURCE": "phone"}, stdin=subprocess.DEVNULL)
+                           env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out."
     except OSError as e:
@@ -467,11 +473,14 @@ def _drain_locked(wait: int, runner=None) -> dict:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
                 try:
+                    _CURRENT.seq = seq
                     out = runner(text.strip())
                     ok, line = out[0], out[1]
                     say = out[2] if len(out) > 2 else ""  # old two-value runners still work
                 except Exception as e:  # never lose the reply
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
+                finally:
+                    _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
                   "ts": int(time.time())})
             result["commands"] += 1

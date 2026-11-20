@@ -4,6 +4,7 @@ Block 2: real tools live in hands_tools.py. No keyword routing: the model picks.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_verify, hands_whatsapp
-from .config import brain_root
+from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
@@ -465,15 +466,86 @@ def run_dry(text: str) -> int:
     return 0
 
 
-def run(text: str) -> int:
-    text = (text or "").strip()
-    hands_trace.start(text)
-    rc = 1
+# ---- one utterance runs once (step 5) ----
+DEDUPE_WINDOW_S = 10  # the same utterance id inside this many seconds is refused
+LOCK_WAIT_S = 30  # a different utterance waits this long for the lock
+DEDUPE_CLOCK = time.time  # tests replace this
+
+
+def _utterance_id(text: str, utterance_id: str | None) -> str:
+    if utterance_id:
+        return str(utterance_id)
+    source = os.environ.get("HANDS_SOURCE") or "voice"
+    return "h-" + hashlib.sha256(f"{source}\0{text}".encode()).hexdigest()[:16]
+
+
+def _take_lock():
+    """Open the lock file and flock it. A dead process frees its flock, so no stale lock can block.
+    Returns the open file, or None when 30 s pass without getting it."""
+    import fcntl
+
+    f = open(state_dir() / "hands.lock", "a+")
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= deadline:
+                f.close()
+                return None
+            time.sleep(0.05)
+
+
+def _seen_file() -> Path:
+    return state_dir() / "hands_seen.json"
+
+
+def _seen_load() -> dict:
     try:
-        rc = _run(text)
+        data = json.loads(_seen_file().read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _seen_store(seen: dict, uid: str) -> None:
+    now = DEDUPE_CLOCK()
+    seen[uid] = now
+    seen = {k: v for k, v in seen.items() if isinstance(v, (int, float)) and now - v < 60}
+    try:
+        _seen_file().write_text(json.dumps(seen))
+    except OSError:
+        pass
+
+
+def run(text: str, utterance_id: str | None = None) -> int:
+    text = (text or "").strip()
+    uid = _utterance_id(text, utterance_id)
+    lock = _take_lock()
+    if lock is None:
+        print("Kai is busy with another command. Try again.")
+        return 1
+    try:
+        seen = _seen_load()
+        last = seen.get(uid)
+        if text and isinstance(last, (int, float)) and 0 <= DEDUPE_CLOCK() - last < DEDUPE_WINDOW_S:
+            hands_trace.start(text)
+            hands_trace.note(outcome="duplicate", duplicate=True)
+            hands_trace.finish(0)
+            print("Same command just ran. Ignored.")
+            return 0
+        _seen_store(seen, uid)
+        hands_trace.start(text)
+        rc = 1
+        try:
+            rc = _run(text)
+        finally:
+            hands_trace.finish(rc)
+        _seen_store(_seen_load(), uid)  # a long run counts from its end
+        return rc
     finally:
-        hands_trace.finish(rc)
-    return rc
+        lock.close()
 
 
 # ---- check the effect (step 1) ----

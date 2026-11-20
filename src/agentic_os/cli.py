@@ -487,12 +487,16 @@ def main(argv: list[str] | None = None) -> int:
     p_hands.add_argument("--dry-run", action="store_true",
                          help="call the model and print the steps; run nothing, no banner")
 
+    p_hands.add_argument("--id", dest="utterance_id", default=None,
+                         help="id of the dictation or phone message; the same id inside 10 s runs once")
+
     args = ap.parse_args(argv)
     if args.cmd == "hands":
         from . import hands
 
         text = " ".join(args.text)
-        return hands.run_dry(text) if args.dry_run else hands.run(text)
+        uid = args.utterance_id or os.environ.get("HANDS_UTTERANCE_ID") or None
+        return hands.run_dry(text) if args.dry_run else hands.run(text, utterance_id=uid)
     if args.cmd == "phone":
         from . import phone_cli
 

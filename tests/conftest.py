@@ -6,6 +6,12 @@ from agentic_os.board import BoardModel, TimelineEntry, WeekDay
 from agentic_os.task_model import Task
 
 
+@pytest.fixture(autouse=True)
+def _isolated_state_dir(tmp_path, monkeypatch):
+    """hands.run takes a lock and a seen-ids file in the state dir: no test may use the real one."""
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "agentic-state"))
+
+
 def _dt(h, m=0):
     return datetime(2026, 7, 6, h, m)
 

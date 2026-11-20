@@ -230,10 +230,10 @@ def spy(env, monkeypatch):
 
 def test_escalation_really_calls_smart(env, spy, monkeypatch, capsys):
     many = reply(*[("open_app", {"name": "a"})] * 3)
-    for fast in ("garbage", many, NONE_HEARD):
+    for i, fast in enumerate(("garbage", many, NONE_HEARD)):
         spy.clear()
         monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": fast, "smart": OPEN}))
-        assert hands.run("x") == 0
+        assert hands.run("x", utterance_id=f"u{i}") == 0  # three separate utterances (same words inside 10 s would be one)
         assert spy == ["cheap", "smart"]
         assert "Did: open_app" in capsys.readouterr().out  # the smart reply ran
 
