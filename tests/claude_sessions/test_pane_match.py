@@ -76,3 +76,29 @@ def test_tail_reply_text_is_phone_safe(fake, tr):
 
 
 CLAUDE = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\nEsc to cancel"
+
+
+BOX = "─" * 20 + "\n❯ \n" + "─" * 20 + "\n  * medium · /effort\n  auto mode on (shift+tab)"
+WELCOME = ("  ▐▛███▜▌   Claude Code v2.1.0\n ▝▜█████▛▘  Opus 4.5 · Claude Max\n   ▘▘ ▝▝    ~/agentic-os\n\n" + BOX)
+
+
+def test_matched_pane_row_carries_transcript_title(fake, tr):
+    fake.panes = {1: dict(fake.panes[1], screen=IDLE)}
+    p = next(ct.PROJECTS_DIR.glob("*/*.jsonl"))
+    with open(p, "a") as f:
+        f.write(json.dumps({"type": "custom-title", "customTitle": "My rename", "sessionId": SID}) + "\n")
+    _event(tr, "1", SID)
+    row = next(r for r in cs.phone_sessions() if r["kind"] == "pane")
+    assert row["session_id"] == SID and row["title"] == "My rename"
+
+
+def test_welcome_screen_gives_empty_last(fake, tr):
+    fake.panes = {1: dict(fake.panes[1], screen=WELCOME)}
+    row = next(r for r in cs.phone_sessions() if r["kind"] == "pane")
+    assert row["last"] == ""
+
+
+def test_normal_answer_above_box_still_wins(fake, tr):
+    fake.panes = {1: dict(fake.panes[1], screen="● Fixed the bug in parser.py\n\n" + BOX)}
+    row = next(r for r in cs.phone_sessions() if r["kind"] == "pane")
+    assert row["last"] == "* Fixed the bug in parser.py"  # phone_safe turns the bullet into *

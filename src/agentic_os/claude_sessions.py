@@ -244,6 +244,16 @@ _BOXONLY = re.compile(r"^[\s─━│┃╭╮╰╯┌┐└┘├┤┬┴┼�
 _INPUT = re.compile(r"\s*(❯|>|│\s*>)")
 
 
+# Footer, status, logo, version, model and welcome-banner lines: never a reply.
+_NOT_REPLY = re.compile(
+    r"/effort|auto mode|shift\+tab|tokens|caveman:|rolling:|Transcript saving|accept edits|"
+    r"bypass permissions|\? for shortcuts|esc to interrupt|ctrl\+|Claude Code v?\d|Welcome back|"
+    r"Tips for getting started|/help|Claude (Max|Pro|Team|Enterprise|API)|"
+    r"\b(Opus|Sonnet|Haiku|Fable)\b[^.]{0,20}(\d|·)|^\s*[*✻✳✢✶]?\s*(low|medium|high|xhigh|max)\s*·|"
+    r"[▐▛▜▌▝▘█▙▟▖▗]{2,}", re.I)
+_FOLDER_LINE = re.compile(r"^\s*(~|/)[^\s]*\s*$")
+
+
 def _last_above_input(screen: str) -> str:
     """Last non-empty conversation line above the rule over Claude's input box.
     The status and footer lines sit below the box, so they never count. No box: empty."""
@@ -258,7 +268,8 @@ def _last_above_input(screen: str) -> str:
     if divider is None:
         return ""
     for ln in reversed(lines[:divider]):
-        if ln.strip() and not _BOXONLY.match(ln):
+        if ln.strip() and not _BOXONLY.match(ln) and not _NOT_REPLY.search(ln) \
+                and not _FOLDER_LINE.match(ln):
             return ln.strip()[:LOG_LINE_CHARS]
     return ""
 
@@ -350,6 +361,7 @@ def phone_sessions() -> list[dict]:
         unclaimed.remove(t)
         row["session_id"] = t["session_id"]
         row["state"] = t["state"]
+        row["title"] = t["title"] or row["title"]
         row["last"] = t["last_assistant"] or row["last"]
 
     # 1. hook events: newest event of the pane names its session
