@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -50,12 +51,15 @@ class SessionsModel {
     val pending = ConcurrentHashMap<Long, String>()
 
     fun open(row: SessionMessages.Row) {
-        lines = emptyList(); tailNote = ""; sayNote = ""; replyText = ""
+        lines = emptyList(); tailNote = ""; sayNote = ""; replyText = ""; listNote = ""
         openLabel = row.name.ifEmpty { row.sessionId }
         openReadOnly = row.readOnly
         if (row.readOnly) { openPane = null; openSession = row.sessionId } else { openSession = null; openPane = row.pane }
     }
-    fun close() { openPane = null; openSession = null; openReadOnly = false }
+    fun close() {
+        openPane = null; openSession = null; openReadOnly = false
+        tailNote = ""; sayNote = ""; listNote = ""    // a stale "Mac did not answer" must not follow us to the other screen
+    }
     val isOpen get() = openPane != null || openSession != null
 }
 
@@ -105,7 +109,8 @@ fun SessionDetailScreen(
     LaunchedEffect(key) { while (true) { onPoll(); delay(3000) } }
     val listState = rememberLazyListState()
     LaunchedEffect(m.lines) { if (m.lines.isNotEmpty()) listState.scrollToItem(m.lines.lastIndex) }
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
+    // imePadding lifts the whole column above the keyboard: log (weight 1f) shrinks, Reply row stays visible.
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack) { Text("Back") }
             Text(m.openLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1,

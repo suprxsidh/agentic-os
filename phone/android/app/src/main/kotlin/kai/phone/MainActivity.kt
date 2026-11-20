@@ -292,7 +292,10 @@ class MainActivity : FragmentActivity() {
                 sessions.pending[seq] = kind
                 launch {
                     delay(SessionMessages.REPLY_TIMEOUT_MS)
-                    if (sessions.pending.remove(seq) != null) withContext(Dispatchers.Main) { setNote(kind, "Mac did not answer", true) }
+                    if (sessions.pending.remove(seq) != null) withContext(Dispatchers.Main) {
+                        // Only the screen that asked shows the failure; a late timeout must not leak to the other one.
+                        if ((kind == "sessions") != sessions.isOpen) setNote(kind, "Mac did not answer", true)
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { setNote(kind, "Send failed: ${e.message}", true) }
@@ -312,6 +315,10 @@ class MainActivity : FragmentActivity() {
         val kind = r.ack?.toLongOrNull()?.let { sessions.pending.remove(it) } ?: return
         val m = r.message
         val ok = SessionMessages.ok(m)
+        // Any good reply proves the Mac answers, so drop an old failure note.
+        if (ok && (sessions.listNote.startsWith("Mac did not answer") || sessions.listNote.startsWith("Send failed"))) sessions.listNote = ""
+        if (ok && sessions.tailNote.startsWith("Mac did not answer")) sessions.tailNote = ""
+        if (ok && sessions.sayNote.startsWith("Mac did not answer")) sessions.sayNote = ""
         when (kind) {
             "sessions" -> {
                 sessions.rows = SessionMessages.parseSessions(m)

@@ -127,6 +127,16 @@ def _last_event(session_id: str) -> dict | None:
     return None
 
 
+def pane_sessions() -> dict[str, str]:
+    """pane_id (text) -> session_id from the newest hook event of each pane."""
+    out: dict[str, str] = {}
+    for e in _tail_entries(EVENTS_PATH, 256 * 1024):
+        pane, sid = e.get("pane_id"), e.get("session_id")
+        if pane not in (None, "") and isinstance(sid, str) and sid:
+            out[str(pane)] = sid       # file order is time order, so the last one wins
+    return out
+
+
 def _summarise(path: Path, now: float) -> dict | None:
     try:
         mtime = path.stat().st_mtime

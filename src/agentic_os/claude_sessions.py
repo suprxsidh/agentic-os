@@ -12,6 +12,7 @@ import re
 import shutil
 import os
 import subprocess
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -238,6 +239,70 @@ READ_REPLY_TTL_S = 3600          # pane text lives 1 hour on the relay, not 7 da
 APPROVAL_KEYS = {"1", "2", "3", "Enter"}   # Enter picks the highlighted option, so it needs a tap too
 
 
+_RULE = re.compile(r"^\s*[─━╭╌┄]{3,}")
+_BOXONLY = re.compile(r"^[\s─━│┃╭╮╰╯┌┐└┘├┤┬┴┼╌┄]*$")
+_INPUT = re.compile(r"\s*(❯|>|│\s*>)")
+
+
+def _last_above_input(screen: str) -> str:
+    """Last non-empty conversation line above the rule over Claude's input box.
+    The status and footer lines sit below the box, so they never count. No box: empty."""
+    lines = screen.rstrip().splitlines()
+    divider = None
+    for i in range(len(lines) - 1, -1, -1):
+        if _RULE.match(lines[i]):
+            nxt = next((ln for ln in lines[i + 1:] if ln.strip()), "")
+            if _INPUT.match(nxt):
+                divider = i
+                break
+    if divider is None:
+        return ""
+    for ln in reversed(lines[:divider]):
+        if ln.strip() and not _BOXONLY.match(ln):
+            return ln.strip()[:LOG_LINE_CHARS]
+    return ""
+
+
+_ARROW_RIGHT = set("\u23f5\u25b6\u25b8\u25b7\u25ba\u276f\u276d\u2794\u279c\u27a4\u2023")
+_KEEP = set("\u2713\u2714\u2022\u00b7\u2026\u2010\u2011\u2012\u2013\u2014\u2018\u2019\u201c\u201d")
+
+
+def phone_safe(text: str) -> str:
+    """Swap characters the phone's monospace font draws as empty boxes. Kept: ASCII, letters
+    and digits of any script, box-drawing lines (U+2500-257F), common punctuation, check
+    mark and bullet. Arrows become '>', Claude's block glyphs '#', shape and spinner
+    symbols '*', emoji and private-use characters are dropped, other symbols become '?'."""
+    out = []
+    for c in text:
+        o = ord(c)
+        if c in "\n\t" or 32 <= o < 127 or c in _KEEP or 0x2500 <= o <= 0x257F:
+            out.append(c)
+        elif c in _ARROW_RIGHT:
+            out.append(">")
+        elif 0x2580 <= o <= 0x259F:
+            out.append("#")
+        elif 0x23E9 <= o <= 0x23FF or 0x25A0 <= o <= 0x25FF or 0x2600 <= o <= 0x27BF \
+                or 0x2B00 <= o <= 0x2BFF:
+            out.append("*")
+        elif o == 0x2190 or c == "\u25c0":
+            out.append("<")
+        elif o in (0x2191, 0x2193):
+            out.append("|")
+        elif o == 0x2192:
+            out.append(">")
+        elif o >= 0x1F000 or 0xFE00 <= o <= 0xFE0F or o in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF):
+            continue
+        else:
+            cat = unicodedata.category(c)
+            if cat[0] in "LMNPZ" and cat != "Zl" and cat != "Zp":
+                out.append(c if cat[0] != "Z" else " ")
+            elif cat in ("Co", "Cn", "Cs", "Cc", "Cf"):
+                continue
+            else:
+                out.append("?")
+    return "".join(out)
+
+
 def _state_and_last(screen: str) -> tuple[str, str]:
     block = "\n".join([ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:])
     if _APPROVAL.search(block):
@@ -246,11 +311,7 @@ def _state_and_last(screen: str) -> tuple[str, str]:
         state = "idle"
     else:
         state = "working"
-    last = ""
-    for ln in reversed(screen.splitlines()):
-        if re.search(r"[A-Za-z0-9]", ln) and not ln.strip().startswith(("─", "╭", "╰", "│")):
-            last = ln.strip()[:LOG_LINE_CHARS]
-            break
+    last = _last_above_input(screen)
     return state, last
 
 
@@ -269,8 +330,13 @@ def _transcripts() -> list[dict]:
 
 
 def phone_sessions() -> list[dict]:
-    rows = []
     unclaimed = _transcripts()
+    try:
+        from . import claude_transcripts as ct
+        by_pane = ct.pane_sessions()
+    except Exception:
+        by_pane = {}
+    panes = []
     for s in sorted(list_sessions(), key=lambda x: x["pane_id"]):
         try:
             state, last = _state_and_last(_get_text(s["pane_id"], 15))
@@ -278,18 +344,36 @@ def phone_sessions() -> list[dict]:
             state, last = "unknown", ""
         row = {"pane_id": s["pane_id"], "title": s["title"], "folder": _home_short(s["cwd"]),
                "state": state, "last": last, "is_work": s["is_work"], "kind": "pane"}
-        # newest transcript with the same cwd that no other pane took (list is newest first)
+        panes.append((s, row))
+
+    def take(s: dict, row: dict, t: dict) -> None:
+        unclaimed.remove(t)
+        row["session_id"] = t["session_id"]
+        row["state"] = t["state"]
+        row["last"] = t["last_assistant"] or row["last"]
+
+    # 1. hook events: newest event of the pane names its session
+    rest = []
+    for s, row in panes:
+        sid = by_pane.get(str(s["pane_id"]))
+        t = next((t for t in unclaimed if sid and t["session_id"] == sid), None)
+        if t is not None:
+            take(s, row, t)
+        else:
+            rest.append((s, row))
+    # 2. fallback: newest transcript with the same cwd that no other pane took (list is newest first)
+    for s, row in rest:
         t = next((t for t in unclaimed if t["cwd"] and t["cwd"] == s["cwd"]), None)
         if t is not None:
-            unclaimed.remove(t)
-            row["session_id"] = t["session_id"]
-            row["state"] = t["state"]
-            row["last"] = t["last_assistant"] or last
-        rows.append(row)
+            take(s, row, t)
+    rows = [row for _, row in panes]
     for t in unclaimed:
         rows.append({"kind": "transcript", "session_id": t["session_id"], "title": t["title"],
                      "folder": _home_short(t["cwd"]), "state": t["state"], "last": t["last_assistant"],
                      "is_work": t["is_work"]})
+    for r in rows:
+        r["last"] = phone_safe(r["last"])
+        r["title"] = phone_safe(r["title"])
     return rows
 
 
@@ -338,11 +422,11 @@ def handle_phone_message(msg: dict) -> dict | None:
             if not isinstance(n, int) or isinstance(n, bool) or n < 1:
                 raise SessionError("bad n")
             if by_session:
-                lines = [ln[:REPLY_LINE_CHARS] for ln in _transcript_tail(sid, min(n, TAIL_MAX_LINES))]
+                lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in _transcript_tail(sid, min(n, TAIL_MAX_LINES))]
                 while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                     lines.pop(0)
                 return {"type": reply_type, "ok": True, "session_id": sid, "lines": lines}
-            lines = [ln[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
+            lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
             return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines}
