@@ -129,6 +129,12 @@ fun SessionDetailScreen(
                         contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (k in SessionMessages.ARROWS) {
+                    OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
+                }
+            }
             if (m.sayNote.isNotEmpty()) Text(m.sayNote,
                 color = if (m.sayFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if (listening) Text(if (partial.isEmpty()) "Listening..." else partial)

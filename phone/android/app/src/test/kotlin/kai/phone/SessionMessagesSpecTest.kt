@@ -62,7 +62,7 @@ class SessionMessagesSpecTest {
     }
 
     @Test fun everyApprovalKeyBuildsKeyWithBooleanTap() {
-        for (k in listOf("1", "2", "3", "Enter", "Esc")) {
+        for (k in listOf("1", "2", "3", "Enter", "Esc", "Up", "Down")) {
             val m = SessionMessages.sayKey(4, k)!!
             assertEquals("say", m["type"]); assertEquals(4, m["pane"]); assertEquals(k, m["key"])
             assertTrue("tap must be Boolean true for $k", m["tap"] == true && m["tap"] is Boolean)
@@ -73,6 +73,18 @@ class SessionMessagesSpecTest {
             assertEquals(k, w.get("key").asString)
             assertFalse(w.has("text"))
         }
+    }
+
+    @Test fun arrowKeysBuildKeyWithBooleanTap() {
+        for (k in SessionMessages.ARROWS) {
+            val m = SessionMessages.sayKey(4, k)!!
+            assertEquals(k, m["key"]); assertTrue(m["tap"] == true && m["tap"] is Boolean)
+            assertFalse(m.containsKey("text"))
+        }
+    }
+
+    @Test fun arrowKeysAreListed() {
+        assertEquals(listOf("Up", "Down"), SessionMessages.ARROWS)
     }
 
     @Test fun keyListHasExactlyTheFive() {

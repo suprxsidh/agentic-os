@@ -80,13 +80,19 @@ def test_say_refuses_shell_screen_even_if_process_is_claude(fake):
 
 # ---------- say: keys ----------
 
-@pytest.mark.parametrize("key", ["1", "2", "3", "Enter", "Esc"])
+@pytest.mark.parametrize("key", ["1", "2", "3", "Enter", "Esc", "Up", "Down"])
 def test_allowed_keys_go_through(fake, key):
     cs.say(1, key)
     assert len(fake.sent()) == 1
 
 
-@pytest.mark.parametrize("key", ["4", "y", "Tab", "Ctrl-C", "enter", "ESC", "\x03", "Up"])
+@pytest.mark.parametrize("key,raw", [("Up", "\x1b[A"), ("Down", "\x1b[B")])
+def test_arrow_keys_send_raw_escape_sequence(fake, key, raw):
+    cs.say(1, key)
+    assert fake.sent() == [("send-text", "--pane-id", "1", "--no-paste", raw)]
+
+
+@pytest.mark.parametrize("key", ["4", "y", "Tab", "Ctrl-C", "enter", "ESC", "\x03", "UP", "Left"])
 def test_other_keys_do_not_go_through_as_keys(fake, key):
     # Non-allowed single keys are either refused or typed as plain text.
     # They must never be sent as a raw key/control sequence.
@@ -257,3 +263,30 @@ def test_emitter_cuts_text_to_200(tmp_path):
 def test_emitter_never_fails_hook_on_bad_input(tmp_path):
     r = emit(tmp_path, None, raw="not json{{")
     assert r.returncode == 0
+
+
+# ---------- arrow keys through the phone handler ----------
+
+def _say(**kw):
+    return cs.handle_phone_message({"type": "say", "pane": 1, **kw})
+
+
+@pytest.mark.parametrize("key", ["Up", "Down"])
+def test_arrow_key_refused_without_tap(fake, key):
+    assert _say(key=key)["ok"] is False
+    assert _say(key=key, tap="true")["ok"] is False
+    assert fake.sent() == []
+
+
+@pytest.mark.parametrize("key,raw", [("Up", "\x1b[A"), ("Down", "\x1b[B")])
+def test_arrow_key_sent_with_tap(fake, key, raw):
+    assert _say(key=key, tap=True)["ok"] is True
+    assert fake.sent() == [("send-text", "--pane-id", "1", "--no-paste", raw)]
+
+
+@pytest.mark.parametrize("word", ["Up", "Down"])
+def test_text_arrow_counts_as_key_and_needs_tap(fake, word):
+    assert _say(text=word)["ok"] is False
+    assert fake.sent() == []
+    assert _say(text=word, tap=True)["ok"] is True
+    assert len(fake.sent()) == 1 and "\r" not in fake.sent()[0]

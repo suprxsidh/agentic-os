@@ -139,3 +139,4 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 5. "Mac did not answer" stayed on the list screen from an old poll after I left the detail screen. Clear it on the next success.
 6. Esc once does not clear typed text in Claude's box. Consider a "clear line" button.
 7. Not tested live: Mic and speech, a real permission prompt (auto mode skips them), the lock window reprompt, work-pane filter on a real work pane.
+- Trust-folder menu (and similar arrow-only menus) ignore the 1/2/3 keys: the phone has no Up/Down buttons, so it cannot answer them. Add Up and Down buttons to the detail screen (tap rule applies). Found 2026-11-20.

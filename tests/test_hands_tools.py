@@ -136,8 +136,8 @@ def test_sidebar_parse():
 def test_arc_open_exact_script(run):
     out = ht.arc_open({"space": "EEN", "item": "gmail"})
     assert run.calls == [["osascript", "-e", "\n".join([
-        'tell application "Arc"', "activate", "if (count of windows) = 0 then make new window",
-        "tell front window", 'tell space "EEN" to focus',
+        'tell application "Arc"', "activate", ht.NEED_NORMAL_WINDOW,
+        f"tell {ht.NORMAL_WINDOW}", 'tell space "EEN" to focus',
         'make new tab with properties {URL:"https://mail.google.com/mail/u/1/"}',
         "end tell", "end tell"])]]
     assert "EEN" in out
@@ -183,12 +183,53 @@ def test_web_search_incognito_default(run):
     ht.web_search({"query": "swift speech & analyzer?"})
     assert run.osa() == ["\n".join([
         'tell application "Arc"', "activate",
-        "if (count of windows) = 0 then make new window",
-        'tell front window to tell space "IITM" to focus',
+        ht.NEED_NORMAL_WINDOW,
+        f'tell {ht.NORMAL_WINDOW} to tell space "IITM" to focus',
         "make new window with properties {incognito:true}",
         'tell front window to make new tab with properties '
         '{URL:"https://www.google.com/search?q=swift+speech+%26+analyzer%3F"}',
         "end tell"])]
+
+
+def test_space_steps_never_target_front_window(run):
+    """Bug 2026-11-20: after an incognito search, 'tell front window ... space' failed."""
+    ht.web_search({"query": "x"})
+    ht.arc_open({"space": "EEN", "item": "gmail"})
+    for script in run.osa():
+        for line in script.splitlines():
+            if "space" in line and "focus" in line:
+                assert "front window" not in line
+    assert "incognito is false" in ht.NORMAL_WINDOW
+
+
+# ---- open_url ----
+def test_open_url_normal_tab_in_normal_window(run):
+    out = ht.open_url({"url": "https://www.youtube.com/@mkbhd"})
+    assert run.osa() == ["\n".join([
+        'tell application "Arc"', "activate", ht.NEED_NORMAL_WINDOW,
+        f'tell {ht.NORMAL_WINDOW} to make new tab with properties '
+        '{URL:"https://www.youtube.com/@mkbhd"}', "end tell"])]
+    assert "mkbhd" in out
+
+
+def test_open_url_incognito(run):
+    ht.open_url({"url": "https://www.youtube.com/@mkbhd", "incognito": True})
+    s = run.osa()[0]
+    assert "make new window with properties {incognito:true}" in s
+    assert 'make new tab with properties {URL:"https://www.youtube.com/@mkbhd"}' in s
+    assert "google.com/search" not in s
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "file:///etc/passwd", "youtube.com", "https://"])
+def test_open_url_rejects_non_web(run, bad):
+    with pytest.raises(hands.HandsError):
+        ht.open_url({"url": bad})
+    assert run.calls == []
+
+
+def test_open_url_quote_cannot_break_script(run):
+    ht.open_url({"url": 'https://x.com/a" & (do shell script "y") & "'})
+    assert '\\"' in run.osa()[0]  # quote is escaped inside the AppleScript string
 
 
 def test_web_search_normal_only_when_asked(run):

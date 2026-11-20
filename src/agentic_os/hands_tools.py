@@ -214,6 +214,12 @@ def _match_items(entries: list[dict], q: str) -> list[dict]:
     return [e for e in entries if q in e["title"].lower() or q in (urlparse(e["url"]).hostname or "")]
 
 
+# Incognito windows have no Spaces. Space and tab steps must target a normal window,
+# never "front window" (it is incognito right after a web search).
+NORMAL_WINDOW = "(first window whose incognito is false)"
+NEED_NORMAL_WINDOW = "if (count of (windows whose incognito is false)) = 0 then make new window"
+
+
 def _ask(question: str, kind: str) -> HandsError:
     set_pending(question)
     return HandsError(f"{kind}: {question}")
@@ -246,8 +252,8 @@ def arc_open(args: dict) -> str:
     e = found[0]
     _osa("\n".join([
         'tell application "Arc"', "activate",
-        "if (count of windows) = 0 then make new window",
-        "tell front window",
+        NEED_NORMAL_WINDOW,
+        f"tell {NORMAL_WINDOW}",
         f"tell space {applescript_string(e['space'])} to focus",
         f"make new tab with properties {{URL:{applescript_string(e['url'])}}}",
         "end tell", "end tell"]))
@@ -272,22 +278,42 @@ def _incognito_space() -> str | None:
     return hit[0]
 
 
-def web_search(args: dict) -> str:
-    """Incognito by default, opened from the IITM Space (its profile has the ad blocker).
-    Arc ignores `mode`; `incognito:true` works. Never read the new window."""
-    query = _need("web_search", "query", args["query"])
-    normal = bool(args.get("normal"))
-    url = "https://www.google.com/search?q=" + quote_plus(query)
+def _open_window(url: str, normal: bool) -> None:
+    """Open url in a new Arc window. Incognito windows come from the IITM Space's profile
+    (ad blocker). Arc ignores `mode`; `incognito:true` works. Never read the new window."""
     lines = ['tell application "Arc"', "activate"]
     space = None if normal else _incognito_space()
-    if space:
-        lines += ["if (count of windows) = 0 then make new window",
-                  f"tell front window to tell space {applescript_string(space)} to focus"]
+    if space:  # an incognito window has no Spaces, so focus from a normal window
+        lines += [NEED_NORMAL_WINDOW,
+                  f"tell {NORMAL_WINDOW} to tell space {applescript_string(space)} to focus"]
     lines += ["make new window" if normal else "make new window with properties {incognito:true}",
               f"tell front window to make new tab with properties {{URL:{applescript_string(url)}}}",
               "end tell"]
     _osa("\n".join(lines))
+
+
+def web_search(args: dict) -> str:
+    """Incognito by default."""
+    query = _need("web_search", "query", args["query"])
+    normal = bool(args.get("normal"))
+    _open_window("https://www.google.com/search?q=" + quote_plus(query), normal)
     return f"searched ({'normal' if normal else 'incognito'} window): {query}"
+
+
+def open_url(args: dict) -> str:
+    """Open a web address the model knows (a channel, a page). Normal tab in a normal
+    window by default, so his logins work; incognito:true opens a new incognito window."""
+    url = _need("open_url", "url", args["url"]).strip()
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise HandsError(f"open_url: {url!r} is not an http or https address")
+    if args.get("incognito"):
+        _open_window(url, normal=False)
+        return f"opened in an incognito window: {url}"
+    _osa("\n".join(['tell application "Arc"', "activate", NEED_NORMAL_WINDOW,
+                    f"tell {NORMAL_WINDOW} to make new tab with properties "
+                    f"{{URL:{applescript_string(url)}}}", "end tell"]))
+    return f"opened: {url}"
 
 
 # ---- Sonora ----

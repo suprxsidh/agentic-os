@@ -36,6 +36,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "close_app": ({"name": (str, True)}, hands_tools.close_app),
     "arc_open": ({"space": (str, True), "item": (str, True)}, hands_tools.arc_open),
     "web_search": ({"query": (str, True), "normal": (bool, False)}, hands_tools.web_search),
+    "open_url": ({"url": (str, True), "incognito": (bool, False)}, hands_tools.open_url),
     "play": ({"query": (str, True), "type": (str, False)}, hands_tools.play),
     "transport": ({"action": (str, True), "value": (int, False)}, hands_tools.transport),
     "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
@@ -285,6 +286,11 @@ RULES = (
     "space is a Space name from Data, or an empty string when the user names none. "
     "Work or EEN mail means space EEN. Bare mail means item mail with an empty space. "
     "web_search searches the web; set normal true only if the user says normal search. "
+    "open_url opens a web address you know in Arc. When the user asks to open, go to or show a known "
+    "site, page or channel that is not a Top App in Data, use open_url with the full address, not "
+    "web_search: for example Veritasium on YouTube is https://www.youtube.com/@veritasium. "
+    "Set incognito true when the user says incognito or private. Use web_search only when the user "
+    "asks to search, or you do not know the address. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
     "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
     "(spoken numbers become digits). claude_in_wezterm starts Claude Code in a project folder "

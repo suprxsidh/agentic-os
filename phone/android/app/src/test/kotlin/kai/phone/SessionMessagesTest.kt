@@ -15,6 +15,8 @@ class SessionMessagesTest {
         assertEquals("""{"type":"tail","pane":7,"n":60}""", json(SessionMessages.tail(7, 500)))
         assertEquals("""{"type":"say","pane":7,"text":"hi"}""", json(SessionMessages.sayText(7, " hi ")!!))
         assertEquals("""{"type":"say","pane":7,"key":"Esc","tap":true}""", json(SessionMessages.sayKey(7, "Esc")!!))
+        assertEquals("""{"type":"say","pane":7,"key":"Up","tap":true}""", json(SessionMessages.sayKey(7, "Up")!!))
+        assertEquals("""{"type":"say","pane":7,"key":"Down","tap":true}""", json(SessionMessages.sayKey(7, "Down")!!))
         assertNull(SessionMessages.sayText(7, "  "))
         assertNull(SessionMessages.sayKey(7, "y"))
     }

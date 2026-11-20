@@ -18,7 +18,8 @@ from urllib.parse import unquote, urlparse
 
 from . import phone_link as pl
 
-KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "\r", "Esc": "\x1b"}
+KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "\r", "Esc": "\x1b",
+        "Up": "\x1b[A", "Down": "\x1b[B"}
 WORK_MAX_CHARS = 500
 LOG_LINE_CHARS = 200
 WEZTERM_TIMEOUT_S = 10
@@ -236,7 +237,7 @@ TAIL_MAX_LINES = 60
 REPLY_LINE_CHARS = 400
 REPLY_MAX_CHARS = 20000          # the relay refuses ciphertext over 40000 characters
 READ_REPLY_TTL_S = 3600          # pane text lives 1 hour on the relay, not 7 days
-APPROVAL_KEYS = {"1", "2", "3", "Enter"}   # Enter picks the highlighted option, so it needs a tap too
+APPROVAL_KEYS = {"1", "2", "3", "Enter", "Up", "Down"}   # Enter picks the highlighted option; arrows move it; all need a tap
 
 
 _RULE = re.compile(r"^\s*[─━╭╌┄]{3,}")

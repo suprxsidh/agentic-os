@@ -18,12 +18,12 @@ Facts checked 2026-11-20: `wezterm cli` lists panes, reads them (`get-text`) and
 
 ## Parts
 
-1. **Hook emitter (Mac).** A tiny script on the `Notification` and `Stop` hooks. It appends one line per event to `~/.config/agentic-os/claude_events.jsonl`. Each line has the session id, pane id, project folder, event and a short text.
-2. **Session service (Mac, in `agentd`).** It lists panes whose process is `claude`. It reads a pane's last 60 lines. It sends text or a single key to a pane. It never touches panes that are not running `claude`.
+1. **Hook emitter (Mac).** A script on the `Notification` and `Stop` hooks. It appends one line per event to `~/.config/agentic-os/claude_events.jsonl`. Each line has the session id, pane id, project folder, event and a short text.
+2. **Session service (Mac, in `agentd`).** It lists panes running `claude`. It reads a pane's last 60 lines. It sends text or a single key to a pane. It never touches panes that are not running `claude`.
 3. **Relay messages.** Three new signed message types, same crypto as today:
    - `sessions`: phone asks, Mac replies with a list (title, folder, state, last line).
    - `tail`: phone asks for one session's last N lines.
-   - `say`: phone sends text or a key (`1`, `2`, `3`, `Enter`, `Esc`) to one session.
+   - `say`: phone sends text or a key (`1`, `2`, `3`, `Enter`, `Esc`, `Up`, `Down`) to one session.
 4. **Push on events.** A `Notification` event (Claude waits for you) sends a nudge through the existing `/listen` socket. The phone shows a notification.
 5. **Phone screen.** A "Sessions" tab. Each row shows folder, state (working, waiting, idle) and the last line. A tap opens the session: the last 60 lines, plus a voice button and approval buttons.
 
@@ -43,7 +43,7 @@ Alerts: agentd tails `claude_events.jsonl` from its end. Each `Notification` sen
 
 Transcripts (`~/.claude/projects/*/<id>.jsonl`, changed in 24 h) give any terminal a read-only row. A pane with a same-cwd transcript takes its `last` and `state`. State: working (file changed under 15 s), waiting (last entry is a tool call, or a newer Notification hook event), else idle.
 
-Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1", "2", "3" or "Enter" counts as a key. Text plus key, or neither, is refused. A bad `n` or pane is refused. A refusal never crashes the drain.
+Rules: keys 1, 2, 3, Enter, Up and Down need `tap` exactly `true`; Esc does not. Text "1", "2", "3", "Enter", "Up" or "Down" counts as a key. Text plus key, or neither, is refused. So is a bad `n` or pane. A refusal never crashes the drain.
 
 ## Safety rules
 

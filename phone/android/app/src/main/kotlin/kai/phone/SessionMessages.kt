@@ -11,6 +11,7 @@ object SessionMessages {
     /** A request that sits on the relay longer than the timeout is stale: the Mac must not run it later. */
     const val EXPIRES_IN_S = 120L
     val KEYS = listOf("1", "2", "3", "Enter", "Esc")
+    val ARROWS = listOf("Up", "Down")
 
     fun sessions(): Map<String, Any?> = mapOf("type" to "sessions")
 
@@ -29,7 +30,7 @@ object SessionMessages {
 
     /** Every key needs its own tap, so `tap` is always true. Null for a key that is not in [KEYS]. */
     fun sayKey(pane: Int, key: String): Map<String, Any?>? =
-        if (key in KEYS) mapOf("type" to "say", "pane" to pane, "key" to key, "tap" to true) else null
+        if (key in KEYS || key in ARROWS) mapOf("type" to "say", "pane" to pane, "key" to key, "tap" to true) else null
 
     /** `pane` is -1 for a transcript-only row. `kind` is "pane" or "transcript"; old Macs send neither. */
     data class Row(val pane: Int, val title: String, val folder: String, val state: String,
