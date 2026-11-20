@@ -170,8 +170,7 @@ def _check_tab(wants: list[str], what: str, incognito: bool) -> str | None:
         return None
     if any(_same_page(w, u) for w in wants for u in urls):
         return None
-    if incognito:
-        return None  # Arc does not show private windows to AppleScript: no evidence either way
+    # Incognito tabs are readable too ("every tab of every window" lists them; checked live 2026-11-20).
     return f"no Arc tab for {what}"
 
 

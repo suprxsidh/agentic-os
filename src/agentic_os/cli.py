@@ -496,7 +496,12 @@ def main(argv: list[str] | None = None) -> int:
 
         text = " ".join(args.text)
         uid = args.utterance_id or os.environ.get("HANDS_UTTERANCE_ID") or None
-        return hands.run_dry(text) if args.dry_run else hands.run(text, utterance_id=uid)
+        if args.dry_run:
+            return hands.run_dry(text)
+        rc = hands.run(text, utterance_id=uid)
+        sys.stdout.flush()  # the reply is out; the checks run after it
+        hands.join_verify(hands.VERIFY_CAP_S + 0.5)  # daemon threads die when this process exits
+        return rc
     if args.cmd == "phone":
         from . import phone_cli
 
