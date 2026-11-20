@@ -16,7 +16,7 @@ from pathlib import Path
 from . import hands_brain, hands_files, hands_mac, hands_prefs, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
-                          peek_sendable_question, set_pending, take_pending, take_pending_full)
+                          peek_payload, peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
 from .task_model import CATEGORIES
 
@@ -141,11 +141,30 @@ def parse_reply(raw: str) -> dict:
             raise HandsError(f"unknown tool {s['tool']!r}")
         _check_args(s["tool"], s.get("args", {}))
     ask, say = data.get("ask") or "", data.get("say") or ""
+    unsure = _check_unsure(data.get("unsure"))
+    if unsure:  # a name the model could not place: one question, no steps
+        steps, ask = [], f"Did you mean {unsure['guess']}?"
     heard = data.get("actions_heard")
     if not ask and (not isinstance(heard, int) or isinstance(heard, bool) or heard < 0):
         raise HandsError("actions_heard must be a whole number, 0 or more")
     return {"steps": [{"tool": s["tool"], "args": s.get("args", {})} for s in steps],
-            "say": str(say), "ask": str(ask), "actions_heard": heard}
+            "say": str(say), "ask": str(ask), "actions_heard": heard, "unsure": unsure}
+
+
+def _check_unsure(raw) -> dict | None:
+    """Validate the optional {"heard", "guess"} the model gives when it is not sure of a name."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise HandsError("unsure must be an object")
+    out = {}
+    for k in ("heard", "guess"):
+        v = raw.get(k)
+        if not isinstance(v, str) or not v.strip():
+            raise HandsError(f"unsure.{k} must be a non-empty string")
+        hands_tools.check_text("unsure", k, v)
+        out[k] = v.strip()
+    return out
 
 
 # ---- banner ----
@@ -318,8 +337,11 @@ RULES = (
     "Rules: the text comes from speech to text, so fix small slips. Speech to text often mangles names of "
     "people, channels, brands and sites into ordinary words (\"Linus tech tipps\", \"mark ass brownlee\"): "
     "restore the real name you know before you pick a tool, and use the real name in args. "
-    "When the user repeats or rephrases a request soon after, the last try probably failed: "
-    "do it better, do not copy the last command. "
+    "When you are sure of the real name, use it and ask nothing. When a name you need is not in Data and "
+    "you are not sure what it really is, give no steps and reply "
+    '{"steps":[],"say":"","unsure":{"heard":"<the words you heard>","guess":"<your best real name>"}}: '
+    "code then asks the user to confirm your guess. Never fall back to a web search for a name you could not place. "
+    "A request that was reworded after a failure is a new request: read it by itself. "
     "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
     "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
     "the Dock or the login window, reply with the single step none. "
@@ -336,8 +358,9 @@ RULES = (
     "web_search: for example Veritasium on YouTube is https://www.youtube.com/@veritasium. "
     "web_search and open_url open an incognito window by default (it has the ad blocker); set normal "
     "true only when the user says normal, not incognito, or logged in. If you are not sure of the exact "
-    "address, search inside the site (for YouTube https://www.youtube.com/results?search_query=...) "
-    "with the corrected name. Use web_search only when the user asks to search the web. "
+    "address but you know the name, search inside the site (for YouTube https://www.youtube.com/results?search_query=...) "
+    "with the corrected name. If you do not recognise the name as a real person, channel, brand, show or site, "
+    "do not search for the words you heard: reply with unsure. Use web_search only when the user asks to search the web. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
     "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
     "(spoken numbers become digits), but transport volume is only Sonora's own volume: use it only when the "
@@ -371,9 +394,13 @@ RULES = (
     "find_file finds and opens a file; days limits it to recent files. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
     "Filler or a half sentence with no request (uh, hmm, okay) is the single step none with actions_heard 0, never a question. "
+    "A lone word or two that is not filler and not a name is a command that speech to text misheard, so it is "
+    "never none and never a question: pick the media control (pause, resume, next, prev) whose sound is closest "
+    "and say the guess in say. "
     "A bare play, resume or continue with nothing named means transport resume: never ask what to play. "
-    "recent in Data lists the last commands that ran. Words like that, it, again, the same and the same for X "
-    "point at recent: repeat or adapt the last command. If recent is empty or does not settle it, ask. "
+    "recent in Data lists the last commands that ran. Use recent only when the user says a pointer word "
+    "(that, it, again, the same, the same for X): then repeat or adapt the last command. If recent is empty or does "
+    "not settle it, ask. Never copy an argument from recent into a request that has no pointer word. "
     "next, skip and previous mean transport next or prev. "
     "whatsapp_send text must be words the user said. If the user names only a thing or topic "
     "(the doc, the photo) and not the words to send, ask what to say. "
@@ -483,7 +510,7 @@ def dry_run(text: str) -> dict:
     finally:
         _DRY = False
     return {"text": text, "tier": reply["tier"], "elapsed_s": round(_time.monotonic() - start, 2),
-            "steps": reply["steps"], "say": reply["say"], "ask": reply["ask"]}
+            "steps": reply["steps"], "say": reply["say"], "ask": reply["ask"], "unsure": reply.get("unsure")}
 
 
 def run_dry(text: str) -> int:
@@ -636,6 +663,7 @@ def _run(text: str) -> int:
         return _fail("No speech heard.")
     try:
         taken = None if from_phone() else take_pending_full()
+        unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
         try:
             t_model = _time.monotonic()
@@ -655,7 +683,10 @@ def _run(text: str) -> int:
         extra = ""  # code-built note naming an app a step opened without being asked
         if reply["ask"]:
             if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
-                set_pending(reply["ask"])
+                if reply.get("unsure"):  # a yes re-runs this request with the guess (see run_guess)
+                    set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text}})
+                else:
+                    set_pending(reply["ask"])
             line = reply["ask"]
             hands_trace.note(outcome="ask")
         else:
@@ -707,7 +738,7 @@ def _run(text: str) -> int:
     except ProviderError:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
-    wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"])
+    wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"]) and not unsure_yes
     print(("Heard: [hidden]. Did: whatsapp [hidden]" + extra) if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
@@ -727,6 +758,23 @@ def _run(text: str) -> int:
     if not reply["ask"]:
         _start_verify(ran)
     return 0
+
+
+def run_guess(unsure: dict) -> str:
+    """He said yes to "Did you mean <guess>?": run the saved request once more with the guess.
+    It asks nothing more and never runs confirm again, so it cannot loop."""
+    text, heard, guess = str(unsure.get("text", "")), unsure["heard"], unsure["guess"]
+    note = f'(He confirmed: the name "{heard}" means "{guess}". Use "{guess}".)'
+    reply = decide(f"{text}\n{note}", None)
+    if reply["ask"]:
+        set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text}} if reply.get("unsure") else None)
+        return f"asked: {reply['ask']}"
+    out = []
+    for s in reply["steps"]:
+        if s["tool"] == "confirm":
+            raise HandsError("confirm cannot run inside a re-run")
+        out.append(f"{s['tool']} {REGISTRY[s['tool']][1](s['args'])}")
+    return "; ".join(out) or "nothing to do"
 
 
 def _waiter_file() -> Path:

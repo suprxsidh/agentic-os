@@ -96,6 +96,19 @@ def peek_sendable_question(now: float | None = None) -> str | None:
     return got[0] if got and ok else None
 
 
+def peek_payload(now: float | None = None) -> dict | None:
+    """The saved payload when it is under 120 s old. Clears nothing."""
+    data = _read_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"))
+    payload = data.get("payload") if isinstance(data, dict) else None
+    if not isinstance(payload, dict):
+        return None
+    now = now if now is not None else time.time()
+    try:
+        return payload if 0 <= now - float(data.get("asked_at", 0)) <= PENDING_TTL_S else None
+    except (TypeError, ValueError):
+        return None
+
+
 def take_pending(now: float | None = None) -> str | None:
     got = take_pending_full(now)
     return got[0] if got else None

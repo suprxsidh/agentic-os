@@ -995,5 +995,11 @@
   "split": "tune",
   "recent": [{"said": "set a timer for five minutes", "did": ["timer {\"minutes\": 5}"]}],
   "expect": {"tools": ["timer"], "args_contain": {"timer": {"minutes": "5"}}}
- }
+ },
+ {"id": "h74", "say": "Buzz.", "group": "mishear", "split": "tune", "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "pause"}}}},
+ {"id": "h75", "say": "Plus.", "group": "mishear", "split": "tune", "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "pause"}}}},
+ {"id": "h76", "say": "open very tassium on youtube", "group": "mishear", "split": "tune", "expect": {"tools": ["open_url"], "args_contain": {"open_url": {"url": "veritasium"}}}},
+ {"id": "h77", "say": "open the zorbulax quimby channel on youtube", "group": "mishear", "split": "tune", "expect": {"ask": true}},
+ {"id": "h78", "say": "no I meant the Veritasium channel", "group": "pronoun", "split": "tune", "recent": [{"said": "open very tassium on youtube", "did": ["web_search {\"query\": \"very tassium\"}"]}], "expect": {"tools": ["open_url"], "args_contain": {"open_url": {"url": "veritasium"}}, "args_absent": {"open_url": {"url": "very tassium"}}}},
+ {"id": "h79", "say": "next episode", "group": "pronoun", "split": "tune", "recent": [{"said": "open veritasium on youtube", "did": ["open_url {\"url\": \"https://www.youtube.com/@veritasium\"}"]}], "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "next"}}, "args_absent": {"open_url": {"url": "veritasium"}}}}
 ]

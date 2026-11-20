@@ -481,6 +481,12 @@ def confirm(args: dict) -> str:
     """Send the saved message on "yes". Anything else drops it. Nothing else is read from args."""
     payload = take_pending_payload()
     said_yes = str(args.get("answer", "")).strip().lower() == "yes"
+    if payload and isinstance(payload.get("unsure"), dict):  # "Did you mean <guess>?" (misheard name)
+        if not said_yes:
+            return "Okay, dropped."
+        from . import hands
+
+        return hands.run_guess(payload["unsure"])
     if said_yes and payload and isinstance(payload.get("claude"), dict):  # a held outward Claude request
         from . import hands_tools
 
