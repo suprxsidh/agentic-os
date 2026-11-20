@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
-from . import mac_apps, meeting
+from . import hands_prefs, mac_apps, meeting
 from .applescript import applescript_string
 from .config import brain_root
 from .hands_store import HandsError, get_alias, set_alias, set_pending
@@ -220,34 +220,6 @@ NORMAL_WINDOW = "(first window whose incognito is false)"
 NEED_NORMAL_WINDOW = "if (count of (windows whose incognito is false)) = 0 then make new window"
 
 
-def _netflix_prefs() -> dict:
-    """~/brain/kai/prefs.json "netflix": {default_profile, profiles: {name: profile id}}.
-    {} when missing or broken: Netflix then opens plain."""
-    f = Path(os.environ.get("HANDS_PREFS") or Path(brain_root()) / "kai" / "prefs.json").expanduser()
-    try:
-        nf = json.loads(f.read_text()).get("netflix") or {}
-        return nf if isinstance(nf.get("profiles"), dict) and nf["profiles"] else {}
-    except (OSError, ValueError, AttributeError):
-        return {}
-
-
-def netflix_profiles() -> list[str]:
-    return sorted(_netflix_prefs().get("profiles", {}))
-
-
-def _netflix_url(profile: str) -> tuple[str, str]:
-    """(url, profile name). SwitchProfile skips the "Who's watching?" screen (tested 2026-11-20)."""
-    nf = _netflix_prefs()
-    if not nf:
-        return "https://www.netflix.com/browse", ""
-    profiles = nf["profiles"]
-    want = profile.strip() or nf.get("default_profile") or ""
-    hit = [n for n in profiles if n.lower() == want.lower()]
-    if not hit:
-        raise HandsError(f"not found: no Netflix profile {want!r} (have {', '.join(sorted(profiles))})")
-    return "https://www.netflix.com/SwitchProfile?tkn=" + quote_plus(profiles[hit[0]]), hit[0]
-
-
 def _ask(question: str, kind: str) -> HandsError:
     set_pending(question)
     return HandsError(f"{kind}: {question}")
@@ -257,7 +229,8 @@ def arc_open(args: dict) -> str:
     item = _need("arc_open", "item", args["item"])
     space = args["space"].strip()
     entries = arc_entries()
-    if space and space.lower() not in ("any", "all"):
+    named = bool(space) and space.lower() not in ("any", "all")
+    if named:
         titles = list(dict.fromkeys(e["space"] for e in entries))
         hit = [t for t in titles if t.lower() == space.lower()] or \
               [t for t in titles if space.lower() in t.lower()]
@@ -267,9 +240,9 @@ def arc_open(args: dict) -> str:
             raise _ask(f"Which Space: {' or '.join(hit)}?", "ambiguous")
         entries = [e for e in entries if e["space"] == hit[0]]
     found = list({(e["space"], e["url"]): e for e in _match_items(entries, item)}.values())
-    if len(found) > 1 and item.lower() in ("mail", "email", "e-mail", "gmail"):
-        personal = os.environ.get("HANDS_PERSONAL_SPACE", "Suprasidh").lower()
-        mine = [e for e in found if e["space"].lower() == personal]
+    if len(found) > 1 and not named:  # no Space named: the site's default Space settles it
+        default = next((s for e in found if (s := hands_prefs.site(e["url"]).get("space"))), "")
+        mine = [e for e in found if default and e["space"].lower() == default.lower()]
         if len(mine) == 1:
             found = mine
     if not found:
@@ -279,8 +252,9 @@ def arc_open(args: dict) -> str:
                    "ambiguous")
     e = found[0]
     url, profile = e["url"], ""
-    if _host_is(url, "netflix.com"):
-        url, profile = _netflix_url(args.get("profile") or "")
+    target = hands_prefs.profile_url(url, args.get("profile") or "")  # any site with a profile_url
+    if target:
+        url, profile = target
     _osa("\n".join([
         'tell application "Arc"', "activate",
         NEED_NORMAL_WINDOW,
@@ -293,9 +267,11 @@ def arc_open(args: dict) -> str:
 
 
 def _incognito_space() -> str | None:
-    """The Arc Space whose profile incognito windows should use (env HANDS_INCOGNITO_SPACE,
-    default IITM). Exact, case-insensitive match against the sidebar. None = no focus step."""
-    want = os.environ.get("HANDS_INCOGNITO_SPACE", "IITM").strip()
+    """The Arc Space whose profile incognito windows should use: env HANDS_INCOGNITO_SPACE, else
+    prefs incognito_space, else IITM. Exact, case-insensitive match against the sidebar. None = no focus step."""
+    env = os.environ.get("HANDS_INCOGNITO_SPACE")
+    pref = hands_prefs.incognito_space()
+    want = (env if env is not None else pref if pref is not None else "IITM").strip()
     if not want:
         return None
     try:

@@ -57,6 +57,7 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setenv("HANDS_ARC_SIDEBAR", str(FIXTURE))
     monkeypatch.setenv("HANDS_PENDING_FILE", str(tmp_path / "pending.json"))
     monkeypatch.setenv("HANDS_ALIAS_FILE", str(tmp_path / "aliases.json"))
+    monkeypatch.setenv("HANDS_PREFS", str(tmp_path / "no_prefs.json"))  # none unless a test writes one
     monkeypatch.setenv("HANDS_LOG", str(tmp_path / "hands_log.jsonl"))
     monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path / "brain"))
     monkeypatch.setenv("HANDS_SONORA_BIN", "/fake/sonora")
@@ -149,15 +150,39 @@ def test_arc_open_pinned_in_folder(run):
     assert "https://notes.example.com/" in run.osa()[0]
 
 
-def test_bare_mail_means_personal_gmail(run):
+def _prefs(tmp_path, monkeypatch, data):
+    f = tmp_path / "prefs.json"
+    f.write_text(json.dumps(data))
+    monkeypatch.setenv("HANDS_PREFS", str(f))
+
+
+def test_bare_mail_uses_the_sites_default_space(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"mail.google.com": {"space": "Suprasidh"}})
     ht.arc_open({"space": "", "item": "mail"})
     assert 'tell space "Suprasidh" to focus' in run.osa()[0]
     assert "mail/u/0/" in run.osa()[0]
     assert hands.take_pending() is None
 
 
+def test_default_space_matches_by_parent_domain(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"google.com": {"space": "EEN"}})  # a parent domain covers its sites
+    ht.arc_open({"space": "", "item": "mail"})
+    assert 'tell space "EEN" to focus' in run.osa()[0]
+
+
+def test_named_space_beats_the_default(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"mail.google.com": {"space": "Suprasidh"}})
+    ht.arc_open({"space": "EEN", "item": "mail"})
+    assert 'tell space "EEN" to focus' in run.osa()[0]
+
+
+def test_old_personal_space_env_is_gone(run, monkeypatch):
+    monkeypatch.setenv("HANDS_PERSONAL_SPACE", "Suprasidh")  # the mail-only branch was removed
+    with pytest.raises(hands.HandsError, match="ambiguous"):
+        ht.arc_open({"space": "", "item": "mail"})
+
+
 def test_ambiguous_asks_pending_question(run, monkeypatch):
-    monkeypatch.setenv("HANDS_PERSONAL_SPACE", "Nowhere")  # no personal space: must ask
     with pytest.raises(hands.HandsError, match="ambiguous"):
         ht.arc_open({"space": "", "item": "mail"})
     assert hands.take_pending() == "Which mail: Suprasidh or EEN?"
@@ -223,16 +248,18 @@ def test_space_steps_never_target_front_window(run):
     assert "incognito is false" in ht.NORMAL_WINDOW
 
 
-# ---- Netflix profile ----
+# ---- profiles (any site with a profile_url) ----
+NF = {"netflix.com": {"space": "Suprasidh", "profile": "Parents",
+                      "profiles": {"Parents": "PAR1", "Kids": "KID2", "Bum": "BUM3"},
+                      "profile_url": "https://www.netflix.com/SwitchProfile?tkn={id}"}}
+
+
 @pytest.fixture
 def netflix(run, monkeypatch, tmp_path):
-    prefs = tmp_path / "prefs.json"
-    prefs.write_text(json.dumps({"netflix": {"default_profile": "Parents",
-                                             "profiles": {"Parents": "PAR1", "Kids": "KID2", "Bum": "BUM3"}}}))
-    monkeypatch.setenv("HANDS_PREFS", str(prefs))
+    _prefs(tmp_path, monkeypatch, NF)
     monkeypatch.setattr(ht, "arc_entries", lambda: [
         {"space": "Suprasidh", "title": "Home - Netflix", "url": "https://www.netflix.com/", "kind": "top"}])
-    return prefs
+    return tmp_path / "prefs.json"
 
 
 def test_netflix_opens_usual_profile_in_its_space(netflix, run):
@@ -240,7 +267,13 @@ def test_netflix_opens_usual_profile_in_its_space(netflix, run):
     s = run.osa()[0]
     assert 'tell space "Suprasidh" to focus' in s
     assert 'make new tab with properties {URL:"https://www.netflix.com/SwitchProfile?tkn=PAR1"}' in s
-    assert "Parents" in out
+    assert "Parents" in out and "PAR1" not in out
+
+
+def test_old_netflix_prefs_shape_still_works(netflix, run):
+    netflix.write_text(json.dumps({"netflix": {"default_profile": "Parents", "profiles": {"Parents": "PAR1"}}}))
+    ht.arc_open({"space": "", "item": "netflix"})
+    assert "tkn=PAR1" in run.osa()[0]
 
 
 def test_netflix_named_profile_case_insensitive(netflix, run):
@@ -249,38 +282,41 @@ def test_netflix_named_profile_case_insensitive(netflix, run):
 
 
 def test_netflix_unknown_profile_does_not_open(netflix, run):
-    with pytest.raises(hands.HandsError, match="no Netflix profile"):
+    with pytest.raises(hands.HandsError, match="no profile 'Grandma'") as e:
         ht.arc_open({"space": "", "item": "netflix", "profile": "Grandma"})
+    assert "KID2" not in str(e.value)
     assert run.calls == []
 
 
-def test_netflix_without_prefs_opens_plain(netflix, run, monkeypatch, tmp_path):
+def test_profiles_work_for_another_site(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"hotstar.com": {"profile": "Dad", "profiles": {"Dad": "d9", "Me": "m1"},
+                                                    "profile_url": "https://www.hotstar.com/switch/{id}"}})
+    monkeypatch.setattr(ht, "arc_entries", lambda: [
+        {"space": "Suprasidh", "title": "Hotstar", "url": "https://www.hotstar.com/in", "kind": "top"}])
+    out = ht.arc_open({"space": "", "item": "hotstar", "profile": "me"})
+    assert 'URL:"https://www.hotstar.com/switch/m1"' in run.osa()[0] and "Me" in out
+
+
+def test_site_without_profile_url_opens_plain(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"mail.google.com": {"space": "Suprasidh"}})
+    ht.arc_open({"space": "", "item": "mail", "profile": "Kids"})
+    assert "SwitchProfile" not in run.osa()[0]
+
+
+def test_without_prefs_netflix_opens_its_saved_page(netflix, run, monkeypatch, tmp_path):
     monkeypatch.setenv("HANDS_PREFS", str(tmp_path / "missing.json"))
     ht.arc_open({"space": "", "item": "netflix"})
-    assert 'URL:"https://www.netflix.com/browse"' in run.osa()[0]
-    assert ht.netflix_profiles() == []
+    assert 'URL:"https://www.netflix.com/"' in run.osa()[0]
 
 
-def test_netflix_profiles_names_only(netflix):
-    assert ht.netflix_profiles() == ["Bum", "Kids", "Parents"]  # names go to the model, never ids
-
-
-# ---- open_url ----
-def test_open_url_default_is_iitm_incognito(run):
-    """Same default as web_search: the IITM incognito window has the ad blocker."""
-    out = ht.open_url({"url": "https://www.youtube.com/@mkbhd"})
-    assert run.osa() == ["\n".join([
-        'tell application "Arc"', "activate", ht.NEED_NORMAL_WINDOW,
-        f'tell {ht.NORMAL_WINDOW} to tell space "IITM" to focus',
-        *new_window(INC, "https://www.youtube.com/@mkbhd")])]
-    assert "incognito" in out and "mkbhd" in out
-
-
-def test_open_url_normal_only_when_asked(run):
-    ht.open_url({"url": "https://www.youtube.com/@mkbhd", "normal": True})
-    s = run.osa()[0]
-    assert "incognito:true" not in s and 'tell space "IITM"' not in s
-    assert 'tell window j to make new tab with properties {URL:"https://www.youtube.com/@mkbhd"}' in s
+def test_build_context_has_defaults_never_ids(netflix, monkeypatch):
+    monkeypatch.setattr(ht, "arc_context", lambda: ([], []))
+    monkeypatch.setattr(ht, "project_folders", lambda: {})
+    monkeypatch.setattr(ht, "_apps", lambda: [])
+    ctx = hands.build_context()
+    assert "netflix_profiles" not in ctx
+    assert ctx["defaults"]["netflix.com"]["profiles"] == ["Bum", "Kids", "Parents"]
+    assert "PAR1" not in json.dumps(ctx) and "tkn" not in json.dumps(ctx)
 
 
 @pytest.mark.parametrize("bad", ["javascript:alert(1)", "file:///etc/passwd", "youtube.com", "https://"])
@@ -304,6 +340,25 @@ def test_web_search_normal_only_when_asked(run):
         *new_window("make new window", "https://www.google.com/search?q=x")])  # no incognito, no forced Space
     assert "make new window with properties {incognito:true}" in inc
     assert all("mode" not in o for o in run.osa())
+
+
+def test_incognito_space_comes_from_prefs(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"incognito_space": "EEN"})
+    ht.web_search({"query": "x"})
+    assert 'tell space "EEN" to focus' in run.osa()[0]
+
+
+def test_incognito_space_env_beats_prefs(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"incognito_space": "EEN"})
+    monkeypatch.setenv("HANDS_INCOGNITO_SPACE", "iitm")
+    ht.web_search({"query": "x"})
+    assert 'tell space "IITM" to focus' in run.osa()[0]
+
+
+def test_incognito_space_empty_in_prefs_means_no_focus(run, tmp_path, monkeypatch):
+    _prefs(tmp_path, monkeypatch, {"incognito_space": ""})
+    ht.web_search({"query": "x"})
+    assert "to focus" not in run.osa()[0]
 
 
 def test_incognito_space_env_override_case_insensitive(run, monkeypatch):

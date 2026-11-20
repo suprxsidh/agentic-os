@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_prefs, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -271,7 +271,7 @@ def build_context() -> dict:
     from datetime import datetime
     return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
             "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders()),
-            "netflix_profiles": hands_tools.netflix_profiles(), "recent": recent_commands()}
+            **hands_prefs.context(), "recent": recent_commands()}
 
 
 RULES = (
@@ -287,13 +287,13 @@ RULES = (
     "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
     "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
     "the Dock or the login window, reply with the single step none. "
-    "Words like mail, email, gmail, calendar, gemini, netflix mean the website in Arc: use arc_open, "
+    "A named website or web service (mail, calendar, a streaming site) means the site in Arc: use arc_open, "
     "not open_app, unless the user says app. "
     "arc_open opens a site in an Arc Space: item is a Top App name like Gmail or Google Calendar; "
-    "space is a Space name from Data, or an empty string when the user names none. "
-    "Work or EEN mail means space EEN. Bare mail means item mail with an empty space. "
-    "For Netflix, set arc_open profile only when the user names a profile from netflix_profiles "
-    "(\"Netflix on Kids\"); otherwise leave profile out and code opens his usual profile. "
+    "space is a Space name from Data, or an empty string when the user names none (then code uses the "
+    "site's default Space from defaults in Data). Work means space EEN. "
+    "Set arc_open profile only when the user names a profile listed for that site in defaults "
+    "(the site name plus a profile name); otherwise leave profile out and code opens the site's default profile. "
     "web_search searches the web; set normal true only if the user says normal search. "
     "open_url opens a web address you know in Arc. When the user asks to open, go to or show a known "
     "site, page or channel that is not a Top App in Data, use open_url with the full address, not "
