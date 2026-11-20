@@ -180,6 +180,11 @@ def _check_text(text: str) -> None:
         raise SessionError("text has control characters")
 
 
+def _shown(text: str) -> str:
+    """Text for the log: hidden when it looks like a secret, else cut to one log line."""
+    return "[redacted]" if _SECRET.search(text) else text[:LOG_LINE_CHARS]
+
+
 def say(pane_id: int, text_or_key: str) -> str:
     """Type text (then Enter) or one key into a Claude pane. Raises SessionError when refused."""
     is_key = text_or_key in KEYS
@@ -197,8 +202,7 @@ def say(pane_id: int, text_or_key: str) -> str:
             if work and (why := work_filter(text_or_key)):
                 raise SessionError(why)
     except SessionError as e:
-        shown = "[redacted]" if "secret" in str(e) else text_or_key[:LOG_LINE_CHARS]
-        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=shown, why=str(e), screen=snap)
+        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=_shown(text_or_key), why=str(e), screen=snap)
         raise
     try:
         if is_key:
@@ -207,10 +211,10 @@ def say(pane_id: int, text_or_key: str) -> str:
             _wezterm("send-text", "--pane-id", str(pane_id), text_or_key)
             _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", "\r")
     except SessionError as e:
-        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=text_or_key[:LOG_LINE_CHARS],
+        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=_shown(text_or_key),
                      why=str(e), screen=snap)
         raise
-    pl.log_event("claude_say", ok=True, pane=pane_id, work=work, text=text_or_key[:LOG_LINE_CHARS], screen=snap)
+    pl.log_event("claude_say", ok=True, pane=pane_id, work=work, text=_shown(text_or_key), screen=snap)
     return "sent"
 
 
