@@ -4,7 +4,7 @@
 
 Your phone gets its own screen for live Claude Code sessions. The Mac reads each session's WezTerm pane and types into it. The phone shows the session list, the latest output and approval prompts. You answer by voice or tap.
 
-Proof: a permission prompt appears on the phone and one tap approves it in the Mac session.
+Proof: a prompt appears on the phone; one tap approves it.
 
 ## Why this design
 
@@ -14,7 +14,7 @@ Proof: a permission prompt appears on the phone and one tap approves it in the M
 | `claude -p --resume` | No: it forks a second run | Yes | Rejected: clashes with an open session |
 | Pane bridge (WezTerm) | Yes: same session, same screen | Yes | Chosen |
 
-Facts checked 2026-11-20: `wezterm cli list` returns every pane. `wezterm cli get-text` reads a pane. `wezterm cli send-text` types into it. `~/.claude/settings.json` already has `Notification` and `Stop` hooks.
+Facts checked 2026-11-20: `wezterm cli` lists panes, reads them (`get-text`) and types into them (`send-text`). `~/.claude/settings.json` has `Notification` and `Stop` hooks.
 
 ## Parts
 
@@ -37,6 +37,9 @@ Facts checked 2026-11-20: `wezterm cli list` returns every pane. `wezterm cli ge
 | `{"type":"say","pane":7,"text":"hi"}` | `say_reply`: ok, text ("sent" or the refusal reason) |
 | `{"type":"say","pane":7,"key":"1","tap":true}` | same |
 | `{"type":"say","session":"<id>","text":"hi"}` | refused: "read-only: this session has no WezTerm pane" |
+| Mac pushes (no request) | `{"type":"alert","session_id":"<id>","pane":7,"folder":"proj","is_work":false,"text":"Claude needs you"}`. `pane` -1 = none. 1 h expiry. No content in `text` |
+
+Alerts: agentd tails `claude_events.jsonl` from its end. Each `Notification` sends one alert, except idle texts. Max 1 per session per 120 s. Logged without text.
 
 Transcripts (`~/.claude/projects/*/<id>.jsonl`, changed in 24 h) give any terminal a read-only row. A pane with a same-cwd transcript takes its `last` and `state`. State: working (file changed under 15 s), waiting (last entry is a tool call, or a newer Notification hook event), else idle.
 
@@ -71,7 +74,7 @@ Rules: keys 1, 2, 3 and Enter need `tap` exactly `true`; Esc does not. Text "1",
 
 ## Cost estimate
 
-About 350k to 450k tokens in total (range). Past actuals: block 1a cost 280k; the SDD measure is 300k per task. Steps 1 and 2 are about 150k, step 3 about 120k, steps 4 and 5 about 100k. I report the actual at the end.
+About 350k to 450k tokens in total (past actuals: block 1a 280k; 300k per SDD task). I report the actual at the end.
 
 ## Decisions (2026-11-20)
 
@@ -81,4 +84,4 @@ About 350k to 450k tokens in total (range). Past actuals: block 1a cost 280k; th
 
 ## Suggestions (not done)
 
-- Fallback alias `claude-rc` for the official Remote Control.
+- Alias `claude-rc` for official Remote Control.

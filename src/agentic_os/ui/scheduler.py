@@ -470,6 +470,11 @@ class PhoneScheduler(NSObject):
         try:
             config.load_env()
             line = phone_tick_line(phone_link.tick(), self._last_line)
+            try:
+                from .. import claude_alerts
+                claude_alerts.poll()  # never raises
+            except Exception as exc:
+                print(f"phone alerts error: {exc}", flush=True)
             if line:
                 self._last_line = line
                 print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}", flush=True)

@@ -124,3 +124,9 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 - Revisit CLI-Anything only for open-source apps (GIMP, OBS, LibreOffice).
 - Whisper on the Mac for phone speech: record on phone, send through relay, transcribe on Mac. Also name hints (Sonora, Discover Weekly). Parked 2026-11-20.
 - Pick a new voice for Kai (Android TTS muted 2026-11-20). One line in Voice.kt swaps it.
+
+## Block 4b: type into Antigravity sessions (feasibility checked 2026-11-20, not built)
+- TIOCSTI (inject keys into a tty) fails with "Permission denied" on this Mac. Rejected.
+- Route: a tiny Antigravity extension (JS, ~60 lines, in `~/.antigravity/extensions`). It listens on a unix socket (mode 0600). On a request it finds the terminal whose shell pid is an ancestor of the target `claude` pid and calls `terminal.sendText`. Reading stays on the transcript reader.
+- Mac side reuses the existing guards: tap rule for keys, work filter for text, log with 200-char cut.
+- Needs his yes: it installs an extension into his work IDE. Cost estimate 150k to 200k tokens.
