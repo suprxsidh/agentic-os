@@ -135,7 +135,7 @@ def _summarise(path: Path, now: float) -> dict | None:
     if now - mtime > RECENT_S or path.name.startswith("agent-"):
         return None
     sid = path.stem
-    cwd = title = last_user = last_asst = ""
+    cwd = title = custom = last_user = last_asst = ""
     last_conv: dict | None = None
     for chunk in _CHUNKS:
         entries = _tail_entries(path, chunk)
@@ -149,6 +149,8 @@ def _summarise(path: Path, now: float) -> dict | None:
                 cwd = e["cwd"]
             if not title and e.get("type") == "ai-title" and isinstance(e.get("aiTitle"), str):
                 title = e["aiTitle"]
+            if not custom and e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
+                custom = e["customTitle"]
             if not last_user and _is_user_text(e):
                 last_user = _text_of(e)
             if not last_asst and e.get("type") == "assistant" and _text_of(e):
@@ -163,8 +165,10 @@ def _summarise(path: Path, now: float) -> dict | None:
                 cwd = e["cwd"]
             if not title and e.get("type") == "ai-title" and isinstance(e.get("aiTitle"), str):
                 title = e["aiTitle"]
+            if not custom and e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
+                custom = e["customTitle"]
     return {
-        "session_id": sid, "cwd": cwd, "folder": cwd, "title": _clean(title, 80),
+        "session_id": sid, "cwd": cwd, "folder": cwd, "title": _clean(custom or title, 80),
         "state": _state(sid, mtime, last_conv, now),
         "last_user": _clean(last_user), "last_assistant": _clean(last_asst),
         "mtime": int(mtime), "is_work": is_work_cwd(cwd),
