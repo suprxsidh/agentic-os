@@ -220,6 +220,34 @@ NORMAL_WINDOW = "(first window whose incognito is false)"
 NEED_NORMAL_WINDOW = "if (count of (windows whose incognito is false)) = 0 then make new window"
 
 
+def _netflix_prefs() -> dict:
+    """~/brain/kai/prefs.json "netflix": {default_profile, profiles: {name: profile id}}.
+    {} when missing or broken: Netflix then opens plain."""
+    f = Path(os.environ.get("HANDS_PREFS") or Path(brain_root()) / "kai" / "prefs.json").expanduser()
+    try:
+        nf = json.loads(f.read_text()).get("netflix") or {}
+        return nf if isinstance(nf.get("profiles"), dict) and nf["profiles"] else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def netflix_profiles() -> list[str]:
+    return sorted(_netflix_prefs().get("profiles", {}))
+
+
+def _netflix_url(profile: str) -> tuple[str, str]:
+    """(url, profile name). SwitchProfile skips the "Who's watching?" screen (tested 2026-11-20)."""
+    nf = _netflix_prefs()
+    if not nf:
+        return "https://www.netflix.com/browse", ""
+    profiles = nf["profiles"]
+    want = profile.strip() or nf.get("default_profile") or ""
+    hit = [n for n in profiles if n.lower() == want.lower()]
+    if not hit:
+        raise HandsError(f"not found: no Netflix profile {want!r} (have {', '.join(sorted(profiles))})")
+    return "https://www.netflix.com/SwitchProfile?tkn=" + quote_plus(profiles[hit[0]]), hit[0]
+
+
 def _ask(question: str, kind: str) -> HandsError:
     set_pending(question)
     return HandsError(f"{kind}: {question}")
@@ -250,14 +278,18 @@ def arc_open(args: dict) -> str:
         raise _ask(f"Which {item}: {' or '.join(dict.fromkeys(e['space'] for e in found))}?",
                    "ambiguous")
     e = found[0]
+    url, profile = e["url"], ""
+    if _host_is(url, "netflix.com"):
+        url, profile = _netflix_url(args.get("profile") or "")
     _osa("\n".join([
         'tell application "Arc"', "activate",
         NEED_NORMAL_WINDOW,
         f"tell {NORMAL_WINDOW}",
         f"tell space {applescript_string(e['space'])} to focus",
-        f"make new tab with properties {{URL:{applescript_string(e['url'])}}}",
+        f"make new tab with properties {{URL:{applescript_string(url)}}}",
         "end tell", "end tell"]))
-    return f"opened {e['title'] or e['url']} in {e['space']}"
+    on = f" on profile {profile}" if profile else ""
+    return f"opened {e['title'] or e['url']} in {e['space']}{on}"
 
 
 def _incognito_space() -> str | None:
@@ -286,8 +318,17 @@ def _open_window(url: str, normal: bool) -> None:
     if space:  # an incognito window has no Spaces, so focus from a normal window
         lines += [NEED_NORMAL_WINDOW,
                   f"tell {NORMAL_WINDOW} to tell space {applescript_string(space)} to focus"]
-    lines += ["make new window" if normal else "make new window with properties {incognito:true}",
-              f"tell front window to make new tab with properties {{URL:{applescript_string(url)}}}",
+    # The new window is not always the front one: find it by the id it did not have before.
+    # Arc cannot keep a window in a variable, so look it up by index (tested 2026-11-20).
+    lines += ["set oldIds to {}",
+              "repeat with i from 1 to (count of windows)", "set end of oldIds to (get id of window i)",
+              "end repeat",
+              "make new window" if normal else "make new window with properties {incognito:true}",
+              "set j to 0",
+              "repeat with i from 1 to (count of windows)",
+              "if (get id of window i) is not in oldIds then set j to i", "end repeat",
+              'if j = 0 then error "new Arc window not found"',
+              f"tell window j to make new tab with properties {{URL:{applescript_string(url)}}}",
               "end tell"]
     _osa("\n".join(lines))
 
@@ -301,19 +342,15 @@ def web_search(args: dict) -> str:
 
 
 def open_url(args: dict) -> str:
-    """Open a web address the model knows (a channel, a page). Normal tab in a normal
-    window by default, so his logins work; incognito:true opens a new incognito window."""
+    """Open a web address the model knows (a channel, a page). Same default as web_search:
+    an IITM incognito window (ad blocker). normal:true opens a normal window (his logins)."""
     url = _need("open_url", "url", args["url"]).strip()
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname:
         raise HandsError(f"open_url: {url!r} is not an http or https address")
-    if args.get("incognito"):
-        _open_window(url, normal=False)
-        return f"opened in an incognito window: {url}"
-    _osa("\n".join(['tell application "Arc"', "activate", NEED_NORMAL_WINDOW,
-                    f"tell {NORMAL_WINDOW} to make new tab with properties "
-                    f"{{URL:{applescript_string(url)}}}", "end tell"]))
-    return f"opened: {url}"
+    normal = bool(args.get("normal"))
+    _open_window(url, normal)
+    return f"opened ({'normal' if normal else 'incognito'} window): {url}"
 
 
 # ---- Sonora ----
@@ -430,6 +467,14 @@ def transport(args: dict) -> str:
             return "Sonora is not running; nothing to pause"
         _sonora_do("pause")
         return "paused"
+    if action == "volume" and value is not None and not running:
+        # Never open Sonora for a volume change (bug 2026-11-20: "volume 100" opened it over YouTube).
+        if not 0 <= value <= 100:
+            raise HandsError("transport: volume must be 0 to 100")
+        from . import hands_mac
+
+        return hands_mac.mac_control({"action": "volume", "value": str(value)}) + \
+            " (Mac volume; Sonora is closed)"
     if not running:
         ensure_sonora()
     if action == "resume":

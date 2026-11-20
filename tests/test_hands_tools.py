@@ -179,16 +179,37 @@ def test_arc_open_missing_sidebar(run, monkeypatch):
 
 
 # ---- web search ----
+INC = "make new window with properties {incognito:true}"
+
+
+def new_window(make: str, url: str) -> list[str]:
+    """Expected lines: make the window, then put the tab in THAT window (found by new id)."""
+    return ["set oldIds to {}", "repeat with i from 1 to (count of windows)",
+            "set end of oldIds to (get id of window i)", "end repeat", make, "set j to 0",
+            "repeat with i from 1 to (count of windows)",
+            "if (get id of window i) is not in oldIds then set j to i", "end repeat",
+            'if j = 0 then error "new Arc window not found"',
+            f'tell window j to make new tab with properties {{URL:"{url}"}}', "end tell"]
+
+
 def test_web_search_incognito_default(run):
     ht.web_search({"query": "swift speech & analyzer?"})
     assert run.osa() == ["\n".join([
         'tell application "Arc"', "activate",
         ht.NEED_NORMAL_WINDOW,
         f'tell {ht.NORMAL_WINDOW} to tell space "IITM" to focus',
-        "make new window with properties {incognito:true}",
-        'tell front window to make new tab with properties '
-        '{URL:"https://www.google.com/search?q=swift+speech+%26+analyzer%3F"}',
-        "end tell"])]
+        *new_window(INC, "https://www.google.com/search?q=swift+speech+%26+analyzer%3F")])]
+
+
+def test_new_tab_never_goes_to_front_window(run):
+    """Bug 2026-11-20: the tab went into an older personal incognito window in front,
+    and the new IITM incognito window stayed empty."""
+    ht.web_search({"query": "x"})
+    ht.web_search({"query": "x", "normal": True})
+    ht.open_url({"url": "https://www.youtube.com/@mrwhosetheboss"})
+    for s in run.osa():
+        assert "front window" not in s
+        assert "tell window j to make new tab" in s
 
 
 def test_space_steps_never_target_front_window(run):
@@ -202,22 +223,64 @@ def test_space_steps_never_target_front_window(run):
     assert "incognito is false" in ht.NORMAL_WINDOW
 
 
+# ---- Netflix profile ----
+@pytest.fixture
+def netflix(run, monkeypatch, tmp_path):
+    prefs = tmp_path / "prefs.json"
+    prefs.write_text(json.dumps({"netflix": {"default_profile": "Parents",
+                                             "profiles": {"Parents": "PAR1", "Kids": "KID2", "Bum": "BUM3"}}}))
+    monkeypatch.setenv("HANDS_PREFS", str(prefs))
+    monkeypatch.setattr(ht, "arc_entries", lambda: [
+        {"space": "Suprasidh", "title": "Home - Netflix", "url": "https://www.netflix.com/", "kind": "top"}])
+    return prefs
+
+
+def test_netflix_opens_usual_profile_in_its_space(netflix, run):
+    out = ht.arc_open({"space": "", "item": "netflix"})
+    s = run.osa()[0]
+    assert 'tell space "Suprasidh" to focus' in s
+    assert 'make new tab with properties {URL:"https://www.netflix.com/SwitchProfile?tkn=PAR1"}' in s
+    assert "Parents" in out
+
+
+def test_netflix_named_profile_case_insensitive(netflix, run):
+    ht.arc_open({"space": "", "item": "Home - Netflix", "profile": "kids"})
+    assert "tkn=KID2" in run.osa()[0]
+
+
+def test_netflix_unknown_profile_does_not_open(netflix, run):
+    with pytest.raises(hands.HandsError, match="no Netflix profile"):
+        ht.arc_open({"space": "", "item": "netflix", "profile": "Grandma"})
+    assert run.calls == []
+
+
+def test_netflix_without_prefs_opens_plain(netflix, run, monkeypatch, tmp_path):
+    monkeypatch.setenv("HANDS_PREFS", str(tmp_path / "missing.json"))
+    ht.arc_open({"space": "", "item": "netflix"})
+    assert 'URL:"https://www.netflix.com/browse"' in run.osa()[0]
+    assert ht.netflix_profiles() == []
+
+
+def test_netflix_profiles_names_only(netflix):
+    assert ht.netflix_profiles() == ["Bum", "Kids", "Parents"]  # names go to the model, never ids
+
+
 # ---- open_url ----
-def test_open_url_normal_tab_in_normal_window(run):
+def test_open_url_default_is_iitm_incognito(run):
+    """Same default as web_search: the IITM incognito window has the ad blocker."""
     out = ht.open_url({"url": "https://www.youtube.com/@mkbhd"})
     assert run.osa() == ["\n".join([
         'tell application "Arc"', "activate", ht.NEED_NORMAL_WINDOW,
-        f'tell {ht.NORMAL_WINDOW} to make new tab with properties '
-        '{URL:"https://www.youtube.com/@mkbhd"}', "end tell"])]
-    assert "mkbhd" in out
+        f'tell {ht.NORMAL_WINDOW} to tell space "IITM" to focus',
+        *new_window(INC, "https://www.youtube.com/@mkbhd")])]
+    assert "incognito" in out and "mkbhd" in out
 
 
-def test_open_url_incognito(run):
-    ht.open_url({"url": "https://www.youtube.com/@mkbhd", "incognito": True})
+def test_open_url_normal_only_when_asked(run):
+    ht.open_url({"url": "https://www.youtube.com/@mkbhd", "normal": True})
     s = run.osa()[0]
-    assert "make new window with properties {incognito:true}" in s
-    assert 'make new tab with properties {URL:"https://www.youtube.com/@mkbhd"}' in s
-    assert "google.com/search" not in s
+    assert "incognito:true" not in s and 'tell space "IITM"' not in s
+    assert 'tell window j to make new tab with properties {URL:"https://www.youtube.com/@mkbhd"}' in s
 
 
 @pytest.mark.parametrize("bad", ["javascript:alert(1)", "file:///etc/passwd", "youtube.com", "https://"])
@@ -237,9 +300,8 @@ def test_web_search_normal_only_when_asked(run):
     ht.web_search({"query": "x", "normal": False})
     normal, inc = run.osa()
     assert normal == "\n".join([
-        'tell application "Arc"', "activate", "make new window",
-        'tell front window to make new tab with properties {URL:"https://www.google.com/search?q=x"}',
-        "end tell"])  # no incognito, no forced Space
+        'tell application "Arc"', "activate",
+        *new_window("make new window", "https://www.google.com/search?q=x")])  # no incognito, no forced Space
     assert "make new window with properties {incognito:true}" in inc
     assert all("mode" not in o for o in run.osa())
 
@@ -271,9 +333,7 @@ def test_unresolvable_incognito_space_falls_back_with_warning(run, monkeypatch, 
         ht.web_search({"query": "x"})
     assert "searching without it" in caplog.text
     assert run.osa() == ["\n".join([
-        'tell application "Arc"', "activate", "make new window with properties {incognito:true}",
-        'tell front window to make new tab with properties {URL:"https://www.google.com/search?q=x"}',
-        "end tell"])]
+        'tell application "Arc"', "activate", *new_window(INC, "https://www.google.com/search?q=x")])]
 
 
 def test_web_search_query_quote_cannot_break_script(run):
@@ -376,6 +436,19 @@ def test_transport_pause_does_not_launch(run, clock):
 
 
 def test_transport_volume_range(run, clock):
+    with pytest.raises(hands.HandsError, match="0 to 100"):
+        ht.transport({"action": "volume", "value": 400})
+
+
+def test_transport_volume_never_opens_sonora(run, clock, monkeypatch):
+    """Bug 2026-11-20: "volume 100" opened Sonora over YouTube and left the Mac volume alone."""
+    from agentic_os import hands_mac
+    monkeypatch.setattr(hands_mac, "RUNNER", run)
+    run.on(*S, "--json", "current", rc=1)  # Sonora closed
+    out = ht.transport({"action": "volume", "value": 100})
+    assert not [c for c in run.calls if c[0] == "open"]
+    assert ["osascript", "-e", "set volume output volume 100"] in run.calls
+    assert "Mac volume" in out
     with pytest.raises(hands.HandsError, match="0 to 100"):
         ht.transport({"action": "volume", "value": 400})
 

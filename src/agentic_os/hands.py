@@ -34,9 +34,10 @@ _TOOL_ENUM = {  # per tool: the generic _ENUM key would clash with transport's "
 REGISTRY: dict[str, tuple[dict, object]] = {
     "open_app": ({"name": (str, True)}, hands_tools.open_app),
     "close_app": ({"name": (str, True)}, hands_tools.close_app),
-    "arc_open": ({"space": (str, True), "item": (str, True)}, hands_tools.arc_open),
+    "arc_open": ({"space": (str, True), "item": (str, True), "profile": (str, False)},
+                 hands_tools.arc_open),
     "web_search": ({"query": (str, True), "normal": (bool, False)}, hands_tools.web_search),
-    "open_url": ({"url": (str, True), "incognito": (bool, False)}, hands_tools.open_url),
+    "open_url": ({"url": (str, True), "normal": (bool, False)}, hands_tools.open_url),
     "play": ({"query": (str, True), "type": (str, False)}, hands_tools.play),
     "transport": ({"action": (str, True), "value": (int, False)}, hands_tools.transport),
     "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
@@ -268,7 +269,7 @@ def build_context() -> dict:
     from datetime import datetime
     return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
             "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders()),
-            "recent": recent_commands()}
+            "netflix_profiles": hands_tools.netflix_profiles(), "recent": recent_commands()}
 
 
 RULES = (
@@ -276,7 +277,11 @@ RULES = (
     'Example 1: "pause" is 1 action: actions_heard 1, one step. '
     'Example 2: "open sonora, play my english playlist, then play closer" is 3 actions: '
     "actions_heard 3, three steps. Filler or nonsense is 0 actions: actions_heard 0, step none. "
-    "Rules: the text comes from speech to text, so fix small slips. "
+    "Rules: the text comes from speech to text, so fix small slips. Speech to text often mangles names of "
+    "people, channels, brands and sites into ordinary words (\"Linus tech tipps\", \"mark ass brownlee\"): "
+    "restore the real name you know before you pick a tool, and use the real name in args. "
+    "When the user repeats or rephrases a request soon after, the last try probably failed: "
+    "do it better, do not copy the last command. "
     "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
     "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
     "the Dock or the login window, reply with the single step none. "
@@ -285,15 +290,21 @@ RULES = (
     "arc_open opens a site in an Arc Space: item is a Top App name like Gmail or Google Calendar; "
     "space is a Space name from Data, or an empty string when the user names none. "
     "Work or EEN mail means space EEN. Bare mail means item mail with an empty space. "
+    "For Netflix, set arc_open profile only when the user names a profile from netflix_profiles "
+    "(\"Netflix on Kids\"); otherwise leave profile out and code opens his usual profile. "
     "web_search searches the web; set normal true only if the user says normal search. "
     "open_url opens a web address you know in Arc. When the user asks to open, go to or show a known "
     "site, page or channel that is not a Top App in Data, use open_url with the full address, not "
     "web_search: for example Veritasium on YouTube is https://www.youtube.com/@veritasium. "
-    "Set incognito true when the user says incognito or private. Use web_search only when the user "
-    "asks to search, or you do not know the address. "
+    "web_search and open_url open an incognito window by default (it has the ad blocker); set normal "
+    "true only when the user says normal, not incognito, or logged in. If you are not sure of the exact "
+    "address, search inside the site (for YouTube https://www.youtube.com/results?search_query=...) "
+    "with the corrected name. Use web_search only when the user asks to search the web. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
     "else song, album or artist. transport: pause, resume (play again, continue, play the current song), next, prev, or volume with value 0 to 100 "
-    "(spoken numbers become digits). claude_in_wezterm starts Claude Code in a project folder "
+    "(spoken numbers become digits), but transport volume is only Sonora's own volume: use it only when the "
+    "user says Sonora, Spotify or music volume. Bare \"volume 100\" or \"set volume to 35\" means the Mac: "
+    "mac_control volume with value \"100\".claude_in_wezterm starts Claude Code in a project folder "
     "(prompt is what to tell it). antigravity_open opens a project in Antigravity. Antigravity means the app Antigravity IDE (the editor); use the plain Antigravity app only if the user says agent or manager. "
     "whatsapp_send prepares a message to a named person and never sends it. Its text is only the words meant "
     "for that person. Speech spells dictated punctuation: turn the words comma, full stop, question mark into "
