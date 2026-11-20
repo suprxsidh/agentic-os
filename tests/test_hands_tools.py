@@ -760,3 +760,24 @@ def test_no_exact_title_asks(run, clock):
 def test_title_compare_ignores_case_and_punctuation(run, clock):
     play_pl(run, [hit("Discover  Weekly!", "Spotify", "l-sp")], query="discover, weekly")
     assert run.calls[-1] == S + ["play", "l-sp"]
+
+
+# ---- sites with saved defaults open logged in, whichever tool (2026-11-20) ----
+def test_open_url_site_with_defaults_opens_in_its_space_on_profile(run, monkeypatch, tmp_path):
+    """Netflix fell off the sidebar; open_url sent it to a logged-out incognito window."""
+    prefs = tmp_path / "prefs.json"
+    prefs.write_text(json.dumps({"incognito_space": "IITM", "netflix.com": {
+        "space": "Suprasidh", "profile": "Parents", "profiles": {"Parents": "PAR1", "Kids": "KID2"},
+        "profile_url": "https://www.netflix.com/SwitchProfile?tkn={id}"}}))
+    monkeypatch.setenv("HANDS_PREFS", str(prefs))
+    out = ht.open_url({"url": "https://www.netflix.com"})
+    s = run.osa()[0]
+    assert "incognito:true" not in s and 'tell space "Suprasidh" to focus' in s
+    assert "SwitchProfile?tkn=PAR1" in s and "Parents" in out
+    ht.open_url({"url": "https://www.netflix.com", "profile": "kids"})
+    assert "tkn=KID2" in run.osa()[1]
+
+
+def test_open_url_without_defaults_stays_incognito(run):
+    ht.open_url({"url": "https://www.youtube.com/@mkbhd"})
+    assert "incognito:true" in run.osa()[0]

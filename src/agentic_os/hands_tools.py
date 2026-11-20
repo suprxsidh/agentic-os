@@ -276,15 +276,32 @@ def arc_open(args: dict) -> str:
     target = hands_prefs.profile_url(url, args.get("profile") or "")  # any site with a profile_url
     if target:
         url, profile = target
+    _tab_in_space(e["space"], url)
+    on = f" on profile {profile}" if profile else ""
+    return f"opened {e['title'] or e['url']} in {e['space']}{on}"
+
+
+def _tab_in_space(space: str, url: str) -> None:
     _osa("\n".join([
         'tell application "Arc"', "activate",
         NEED_NORMAL_WINDOW,
         f"tell {NORMAL_WINDOW}",
-        f"tell space {applescript_string(e['space'])} to focus",
+        f"tell space {applescript_string(space)} to focus",
         f"make new tab with properties {{URL:{applescript_string(url)}}}",
         "end tell", "end tell"]))
-    on = f" on profile {profile}" if profile else ""
-    return f"opened {e['title'] or e['url']} in {e['space']}{on}"
+
+
+def _site_space(url: str) -> str | None:
+    """The Arc Space a site's defaults name, if that Space exists. None = no defaults to apply."""
+    want = (hands_prefs.site(url).get("space") or "").strip()
+    if not want:
+        return None
+    try:
+        titles = list(dict.fromkeys(e["space"] for e in arc_entries()))
+    except HandsError:
+        return None
+    hit = [t for t in titles if t.lower() == want.lower()]
+    return hit[0] if len(hit) == 1 else None
 
 
 def _incognito_space() -> str | None:
@@ -345,6 +362,14 @@ def open_url(args: dict) -> str:
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname:
         raise HandsError(f"open_url: {url!r} is not an http or https address")
+    # A site with saved defaults (a Space, a profile) is a logged-in site: open it there, on its
+    # profile, whichever tool the model picked. The incognito default is for sites with no defaults.
+    space = _site_space(url)
+    if space:
+        target = hands_prefs.profile_url(url, args.get("profile") or "")
+        dest, profile = target if target else (url, "")
+        _tab_in_space(space, dest)
+        return f"opened {p.hostname} in {space}" + (f" on profile {profile}" if profile else "")
     normal = bool(args.get("normal"))
     _open_window(url, normal)
     return f"opened ({'normal' if normal else 'incognito'} window): {url}"

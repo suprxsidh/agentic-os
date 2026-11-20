@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -39,7 +40,8 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "arc_open": ({"space": (str, True), "item": (str, True), "profile": (str, False)},
                  hands_tools.arc_open),
     "web_search": ({"query": (str, True), "normal": (bool, False)}, hands_tools.web_search),
-    "open_url": ({"url": (str, True), "normal": (bool, False)}, hands_tools.open_url),
+    "open_url": ({"url": (str, True), "normal": (bool, False), "profile": (str, False)},
+                 hands_tools.open_url),
     "play": ({"query": (str, True), "type": (str, False)}, hands_tools.play),
     "transport": ({"action": (str, True), "value": (int, False)}, hands_tools.transport),
     "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
@@ -352,6 +354,8 @@ RULES = (
     "site's default Space from defaults in Data). Work means space EEN. "
     "Set arc_open profile only when the user names a profile listed for that site in defaults "
     "(the site name plus a profile name); otherwise leave profile out and code opens the site's default profile. "
+    "A site listed in defaults that is not a Top App: use open_url with its address (profile works there too); "
+    "code opens it logged in, in its default Space. "
     "web_search searches the web; set normal true only if the user says normal search. "
     "open_url opens a web address you know in Arc. When the user asks to open, go to or show a known "
     "site, page or channel that is not a Top App in Data, use open_url with the full address, not "
@@ -639,7 +643,41 @@ def _verify_one(tool: str, args: dict, result: str) -> None:
         banner(f"{tool}: {reason}")  # no-op on the phone: it has no later-notice path (log only)
 
 
+DETACH_VERIFY = False  # cli.py sets True: checks run in a child process that outlives the command
+DETACH_CAP_S = 9.0  # a new Arc tab can take about 4 s to show its address (measured 2026-11-20)
+
+
+def _detach_verify(todo: list[tuple[str, dict, str]]) -> None:
+    """Fork a child that runs the checks after this command exits, so the reply (and the phone,
+    which waits for exit) never waits on them. The child drops stdout so pipe readers see EOF."""
+    global VERIFY_CAP_S
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        pid = os.fork()
+    except OSError:
+        return
+    if pid:
+        return
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        VERIFY_CAP_S = DETACH_CAP_S
+        hands_verify.TAB_WAIT_S = DETACH_CAP_S - 3
+        for tool, args, result in todo:
+            _verify_one(tool, args, result)
+    finally:
+        os._exit(0)
+
+
 def _start_verify(ran: list[tuple[str, dict, str]]) -> None:
+    if DETACH_VERIFY:
+        todo = [r for r in ran if r[0] != "none" and r[0] in VERIFY]
+        if todo:
+            _detach_verify(todo)
+        return
     _VERIFY_THREADS[:] = [t for t in _VERIFY_THREADS if t.is_alive()]
     for tool, args, result in ran:
         if tool != "none" and tool in VERIFY:

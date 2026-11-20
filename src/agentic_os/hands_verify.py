@@ -165,13 +165,21 @@ def _arc_tab_urls() -> list[str] | None:
 def _check_tab(wants: list[str], what: str, incognito: bool) -> str | None:
     if not wants:
         return None
-    urls = _arc_tab_urls()
-    if urls is None:
-        return None
-    if any(_same_page(w, u) for w in wants for u in urls):
-        return None
-    # Incognito tabs are readable too ("every tab of every window" lists them; checked live 2026-11-20).
+    # A new tab shows no address until its page starts loading (about 4 s for Netflix, measured
+    # 2026-11-20): look again every 0.8 s for up to TAB_WAIT_S. Incognito tabs are readable too.
+    tries = max(1, int(TAB_WAIT_S / 1.2) + 1)  # one try = a 0.8 s wait plus about 0.3 s to read the tabs
+    for attempt in range(tries):
+        urls = _arc_tab_urls()
+        if urls is None:
+            return None
+        if any(_same_page(w, u) for w in wants for u in urls):
+            return None
+        if attempt < tries - 1:
+            hands_tools.SLEEP(0.8)
     return f"no Arc tab for {what}"
+
+
+TAB_WAIT_S = 1.6  # inside the 3 s thread cap; the detached child raises it
 
 
 def arc_open(args: dict, result: str) -> str | None:
