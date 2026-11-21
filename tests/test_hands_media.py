@@ -50,13 +50,13 @@ def setup(monkeypatch, tmp_path):
 
 def test_pause_presses_the_media_key_when_a_video_is_playing(setup):
     r = setup(assertions=PLAYING)
-    assert "paused" in ht.transport({"action": "pause"})
+    assert "pressed, state unknown" in ht.transport({"action": "pause"})  # no tab state to read back
     assert len(r.keys()) == 1 and "(16 << 16)" not in r.keys()[0][-1] and "post(16, true)" in r.keys()[0][-1]
 
 
 def test_play_resumes_a_paused_youtube_tab_without_opening_sonora(setup):
     r = setup(arc="https://www.youtube.com/watch?v=abc\nhttps://mail.google.com/\n")
-    assert "browser video" in ht.transport({"action": "resume"})
+    assert "pressed, state unknown" in ht.transport({"action": "resume"})
     assert len(r.keys()) == 1 and not [c for c in r.calls if c[0] == "open"]
 
 
@@ -110,14 +110,14 @@ def acts(r):
 
 def test_paused_youtube_tab_is_played_by_the_page_not_the_key(setup):
     r = setup(arc="https://www.youtube.com/watch?v=abc", js="1,2,paused\n")
-    assert ht.transport({"action": "resume"}) == "playing the browser video"
+    assert ht.transport({"action": "resume"}) == "browser video: pressed, but it is still paused"  # the stub never flips
     assert len(acts(r)) == 1 and "tab 2 of window 1" in acts(r)[0][2] and ".play()" in acts(r)[0][2]
     assert r.keys() == []
 
 
 def test_playing_tab_is_paused_by_the_page(setup):
     r = setup(arc="x", js="1,1,playing\n1,3,paused\n")
-    assert ht.transport({"action": "pause"}) == "paused the browser video"
+    assert ht.transport({"action": "pause"}) == "browser video: pressed, but it is still playing"  # the stub never flips
     assert len(acts(r)) == 1 and ".pause()" in acts(r)[0][2] and r.keys() == []
 
 
@@ -129,7 +129,7 @@ def test_play_when_a_tab_is_already_playing_does_nothing(setup):
 
 def test_javascript_off_falls_back_to_the_media_key(setup):
     r = setup(assertions=PLAYING, arc="https://www.youtube.com/watch?v=abc", js=None)  # Arc refuses the script
-    assert "paused" in ht.transport({"action": "pause"})
+    assert "pressed, state unknown" in ht.transport({"action": "pause"})
     assert len(r.keys()) == 1 and acts(r) == []
 
 

@@ -60,9 +60,9 @@ def test_never_seen_says_so_and_gives_up_after_three_presses(fake, monkeypatch):
     assert fake.presses() == wa.MAX_PRESSES
 
 
-def test_check_unavailable_trusts_the_press(fake, monkeypatch):
+def test_check_unavailable_says_not_confirmed(fake, monkeypatch):
     monkeypatch.setattr(wa, "SENT_CHECK", lambda text, since: None)
-    assert wa._send(PAYLOAD) == "Sent to Suprasidh"
+    assert wa._send(PAYLOAD) == "Pressed Return for Suprasidh, not confirmed"
     assert fake.presses() == 1
 
 

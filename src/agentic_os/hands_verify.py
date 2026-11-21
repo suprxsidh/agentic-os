@@ -54,36 +54,8 @@ def mac_control(args: dict, result: str) -> str | None:
 
 
 # ---- transport ----
-_SONORA_STATE_KEYS = ("state", "status", "player_state", "playbackState")
-_SONORA_BOOL_KEYS = (("playing", True), ("is_playing", True), ("isPlaying", True), ("paused", False),
-                     ("is_paused", False), ("isPaused", False))
-
-
 def _sonora_playing() -> bool | None:
-    try:
-        r = hands_tools._run(hands_tools._sonora("--json", "current"), 5)
-    except HandsError:
-        return None
-    if r.returncode != 0:
-        return None
-    try:
-        data = json.loads(r.stdout or "")
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    for k in _SONORA_STATE_KEYS:
-        v = data.get(k)
-        if isinstance(v, str):
-            low = v.lower()
-            if low in ("playing", "play"):
-                return True
-            if low in ("paused", "pause", "stopped", "stop"):
-                return False
-    for k, truth in _SONORA_BOOL_KEYS:
-        if isinstance(data.get(k), bool):
-            return data[k] if truth else not data[k]
-    return None  # a format we do not know: no verdict
+    return hands_tools.sonora_playing()
 
 
 def transport(args: dict, result: str) -> str | None:
@@ -129,6 +101,23 @@ def open_app(args: dict, result: str) -> str | None:
         if i < 3:
             hands_tools.SLEEP(0.5)
     return f"{app} is not running"
+
+
+def close_app(args: dict, result: str) -> str | None:
+    name = (args.get("name") or "").strip()
+    try:
+        app = hands_tools._exact_app(name)
+    except HandsError:
+        app = name
+    for i in range(4):  # an app can take a moment to quit
+        out = _osa_out(hands_tools._run, f"application {hands_tools.applescript_string(app)} is running")
+        if out is None:
+            return None
+        if out == "false":
+            return None
+        if i < 3:
+            hands_tools.SLEEP(0.5)
+    return f"{app} is still running"
 
 
 # ---- Arc tabs ----
@@ -210,6 +199,7 @@ VERIFY = {
     "mac_control": mac_control,
     "transport": transport,
     "open_app": open_app,
+    "close_app": close_app,
     "arc_open": arc_open,
     "open_url": open_url,
     "web_search": web_search,

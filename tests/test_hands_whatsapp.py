@@ -230,14 +230,14 @@ def test_whatsapp_send_never_sends(env):
 def test_confirm_yes_sends_exactly_saved_number_and_text(env):
     send("Priya Nair")
     out = wa.confirm({"answer": "yes"})
-    assert "Sent to Priya Nair" in out
+    assert "Pressed Return for Priya Nair, not confirmed" in out  # the test env cannot read the message list
     assert env.opens() == [["open", f"whatsapp://send?phone=919000011111&text={URL_TEXT}"]]
     assert len(env.presses()) == 1
 
 
 def test_confirm_yes_is_case_and_space_insensitive(env):
     send("Priya Nair")
-    assert "Sent to" in wa.confirm({"answer": " Yes "})
+    assert "Priya Nair" in wa.confirm({"answer": " Yes "})  # Return pressed; list unreadable
 
 
 @pytest.mark.parametrize("answer", ["no", "banana", "", "maybe yes later"])
@@ -432,7 +432,7 @@ def test_waits_for_whatsapp_up_to_5s_then_presses(env):
     env.ready_at = 3.0
     send("Priya Nair")
     out = wa.confirm({"answer": "yes"})
-    assert "Sent to Priya Nair" in out
+    assert "Pressed Return for Priya Nair, not confirmed" in out  # the test env cannot read the message list
     assert 3.0 <= env.t <= 5.0
     assert len(env.presses()) == 1
 

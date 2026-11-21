@@ -80,13 +80,19 @@ def _handle_tabs(action: str, tabs: list[tuple[int, int, str]], run) -> str | No
     if action == "pause" and playing:
         for w, t, _ in playing:
             _do_in_tab(run, "pause", w, t)
-        return "paused the browser video"
+        state = _after_state(run)
+        if state is None:
+            return "browser video: pressed, state unknown"
+        return "paused the browser video" if state == "paused" else "browser video: pressed, but it is still playing"
     if action == "resume":
         if playing:
             return "already playing"
         if paused:
             _do_in_tab(run, "resume", paused[0][0], paused[0][1])
-            return "playing the browser video"
+            state = _after_state(run)
+            if state is None:
+                return "browser video: pressed, state unknown"
+            return "playing the browser video" if state == "playing" else "browser video: pressed, but it is still paused"
     if action == "next" and playing:
         _do_in_tab(run, "next", playing[0][0], playing[0][1])
         return "next video"
@@ -95,6 +101,25 @@ def _handle_tabs(action: str, tabs: list[tuple[int, int, str]], run) -> str | No
 
 def press(run, key: str) -> None:
     run(["osascript", "-l", "JavaScript", "-e", _JXA.replace("{k}", str(KEYS[key]))])
+
+
+def _after_state(run) -> str | None:
+    """The browser video state after a key press: "playing", "paused", or None when it cannot be read."""
+    tabs = browser_tabs(run)
+    if not tabs:
+        return None
+    return "playing" if any(t[2] == "playing" for t in tabs) else "paused"
+
+
+def _pressed(run, action: str, label: str, said_pause: str, said_play: str) -> str:
+    """Press play/pause, then read the video back. Claim a state only when the read shows it."""
+    press(run, "playpause")
+    state = _after_state(run)
+    if state is None:
+        return f"{label}: pressed, state unknown"
+    if action == "pause":
+        return said_pause if state == "paused" else f"{label}: pressed, but a video is still playing"
+    return said_play if state == "playing" else f"{label}: pressed, but the video is still paused"
 
 
 def handle(action: str, run) -> str | None:
@@ -108,14 +133,12 @@ def handle(action: str, run) -> str | None:
     if action == "pause":
         if not playing:
             return None
-        press(run, "playpause")
-        return "paused (media key)"
+        return _pressed(run, "pause", "media key", "paused (media key)", "")
     if action == "resume":
         if playing:
             return "already playing"
         if browser_video_open(run):
-            press(run, "playpause")
-            return "playing the browser video (media key)"
+            return _pressed(run, "resume", "media key", "", "playing the browser video (media key)")
         return None
     if action in ("next", "prev"):
         if playing or browser_video_open(run):

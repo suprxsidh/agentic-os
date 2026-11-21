@@ -388,6 +388,34 @@ def sonora_running(timeout: float = 10) -> bool:
         return False
 
 
+def sonora_playing() -> bool | None:
+    """True or False from `sonora --json current`; None when the state cannot be read."""
+    try:
+        r = _run(_sonora("--json", "current"), 5)
+    except HandsError:
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        data = json.loads(r.stdout or "")
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    for k in ("state", "status", "player_state", "playbackState"):
+        v = data.get(k)
+        if isinstance(v, str):
+            if v.lower() in ("playing", "play"):
+                return True
+            if v.lower() in ("paused", "pause", "stopped", "stop"):
+                return False
+    for k, truth in (("playing", True), ("is_playing", True), ("isPlaying", True), ("paused", False),
+                     ("is_paused", False), ("isPaused", False)):
+        if isinstance(data.get(k), bool):
+            return data[k] if truth else not data[k]
+    return None
+
+
 def ensure_sonora() -> None:
     if sonora_running():
         return
@@ -491,6 +519,16 @@ def transport(args: dict) -> str:
         from . import hands_media
 
         return hands_media.handle(action, _run) or f"Sonora is not running; nothing to {action}"
+    if action in ("pause", "resume", "next", "prev"):
+        # Act on what is playing now: Sonora is open but silent, and a browser video plays.
+        from . import hands_media
+
+        if sonora_playing() is False:
+            tabs = hands_media.browser_tabs(_run)
+            if tabs and any(t[2] == "playing" for t in tabs):
+                said = hands_media.handle(action, _run)
+                if said:
+                    return said
     if action == "pause":
         _sonora_do("pause")
         return "paused"

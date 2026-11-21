@@ -45,7 +45,9 @@ def note(**kv) -> None:
         _state["notes"].update(kv)
 
 
-def step(tool: str, args: dict, result: str | None, ok: bool, ms: int, error: str | None = None) -> None:
+def step(tool: str, args: dict, result: str | None, ok: bool, ms: int, error: str | None = None,
+         status: str | None = None) -> None:
+    """status: done, partial (ran, but not all the way), unverified (ran, nothing checks it), failed."""
     if not _state:
         return
     wa = tool in _WA_TOOLS
@@ -57,7 +59,8 @@ def step(tool: str, args: dict, result: str | None, ok: bool, ms: int, error: st
         result, error = (REDACTED if result else result), (REDACTED if error else error)
         _state["wa"] = True
     _state["steps"].append({"tool": tool, "args": args, "ok": ok, "ms": ms,
-                            "result": (result or "")[:300], **({"error": error[:300]} if error else {})})
+                            "result": (result or "")[:300], **({"error": error[:300]} if error else {}),
+                            **({"status": status} if status else {})})
 
 
 def _text_for_log() -> str:

@@ -29,3 +29,4 @@ Later parts must not lower it. Run: `uv run python scripts/hands_eval_score.py`.
 2. Misheard or cut words are not repaired (h75, a15, a09).
 3. Bare verbs outside the prompt's word list give none (a22).
 4. h61 and h71 are both the phrase "play" with opposite expectations. One of them always fails.
+| 2026-11-22 | 421663c+p2 | 97/108 | 89% | part 2 (checks), no change |

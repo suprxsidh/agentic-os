@@ -477,7 +477,9 @@ def test_play_query_cannot_look_like_option(run, clock):
     ({"action": "volume", "value": 40}, ["volume", "40"]), ({"action": "volume"}, ["volume"])])
 def test_transport_argv(run, clock, args, argv):
     ht.transport(args)
-    assert run.calls == [S + ["--json", "current"], S + argv]
+    cur = [S + ["--json", "current"]]
+    extra = cur if args["action"] in ("next", "prev", "resume") else []  # act-on-what-plays reads Sonora state
+    assert run.calls == cur + extra + [S + argv]
 
 
 def test_transport_pause_does_not_launch(run, clock):

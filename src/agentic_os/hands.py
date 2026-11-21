@@ -185,6 +185,24 @@ def phone_say(say: str) -> None:
         print("PHONE_SAY: " + " ".join(str(say).split())[:300], flush=True)
 
 
+NO_CHECK_OK = ("none", "whatsapp_send", "confirm")  # no verifier here: whatsapp reads its own database
+
+
+def _hide_wa(tool: str, out: str) -> str:
+    return tool if tool in ("whatsapp_send", "confirm") else f"{tool} {out}"
+
+
+def step_status(tool: str, result: str) -> str:
+    """From the tool's own result text, never the model's: partial, unverified or done."""
+    low = (result or "").lower()
+    if any(m in low for m in ("press return yourself", "not confirmed", "did not send", "state unknown",
+                              "still playing", "still paused")):
+        return "partial"
+    if tool not in VERIFY and tool not in NO_CHECK_OK:
+        return "unverified"
+    return "done"
+
+
 def short_say(steps: list[dict]) -> str:
     """A short spoken form built in code from the steps, e.g. "volume 30, done". Never message text."""
     bits = []
@@ -718,6 +736,7 @@ def _run(text: str) -> int:
             print(f"Needs a tap on the phone, not built yet: {', '.join(sorted(set(held)))}. Nothing done.")
             phone_say("That needs a tap on the phone. Nothing done.")
             return 0
+        partial = False
         extra = ""  # code-built note naming an app a step opened without being asked
         if reply["ask"]:
             if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
@@ -749,10 +768,16 @@ def _run(text: str) -> int:
                         banner(why)
                         return 0
                     hands_trace.step(s["tool"], s["args"], None, False,
-                                     int((_time.monotonic() - t_step) * 1000), why)
+                                     int((_time.monotonic() - t_step) * 1000), why, status="failed")
                     hands_trace.note(outcome="step_failed", error_class=type(exc).__name__)
-                    return _fail(f"{s['tool']} failed: {why}")
-                hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000))
+                    ran_before = [(_hide_wa(t, o)) for t, _, o in ran if t != "none"]
+                    note = f". Already ran: {'; '.join(ran_before)}" if ran_before else ""
+                    return _fail(f"{s['tool']} failed: {why}{note}")
+                status = step_status(s["tool"], str(out))
+                if status == "partial":
+                    partial = True
+                hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000),
+                                 status=status)
                 after = _running()
                 if before is not None and after is not None:  # a new app this step did not ask for: tell, never quit
                     allowed = _may_launch(s["tool"], s["args"])
@@ -779,16 +804,20 @@ def _run(text: str) -> int:
     wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"]) and not unsure_yes
     print(("Heard: [hidden]. Did: whatsapp [hidden]" + extra) if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
-        hands_trace.note(outcome="done" if any(x["tool"] != "none" for x in reply["steps"]) else "not_understood")
+        hands_trace.note(outcome=("partial" if partial else "done") if any(x["tool"] != "none" for x in reply["steps"])
+                         else "not_understood")
         no_check = list(dict.fromkeys(t for t, _, _ in ran if t != "none" and t not in VERIFY)) if not reply["ask"] else []
         if no_check:
             hands_trace.note(unverified=no_check)
     if reply["ask"]:
         phone_say(reply["ask"])
     elif wa:
-        phone_say("whatsapp, done" + extra)
+        phone_say(("whatsapp, typed but not confirmed" if partial else "whatsapp, done") + extra)
     else:
-        phone_say(short_say(reply["steps"]) + extra)  # built from what ran, never the model's say
+        spoken = short_say(reply["steps"])
+        if partial:
+            spoken = spoken.removesuffix(", done") + ", not confirmed"
+        phone_say(spoken + extra)  # built from what ran, never the model's say
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
         return _ask_with_buttons(question)

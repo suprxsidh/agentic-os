@@ -469,8 +469,10 @@ def _send_in_front(payload: dict) -> str:
             return f"Typed to {name}. Typed, press Return yourself"
         seen = _verified(text, since)
         hands_trace.note(send_method=method, send_presses=_ + 1, send_verified={True: "yes", False: "no", None: "unavailable"}[seen])
-        if seen is None or seen:  # None: the message list can not be read, so trust the key press
+        if seen:
             return f"Sent to {name}"
+        if seen is None:  # the message list can not be read: Return was pressed, nothing shows it went out
+            return f"Pressed Return for {name}, not confirmed"
         SLEEP(1.5)
         if not _whatsapp_in_front():
             break
