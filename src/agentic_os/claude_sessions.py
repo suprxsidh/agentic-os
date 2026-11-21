@@ -7,6 +7,7 @@ data: nothing here runs a shell (argv lists only).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -41,7 +42,42 @@ _PERSONAL = re.compile(
     r"|\b(?:cp|mv|rsync|scp)\b.*(?:coding-projects|opencode-projects|Dropbox|iCloud|Google\s?Drive|gmail)",
     re.I,
 )
-_DANGER = re.compile(r"rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b", re.I)
+_PIPE_SH = re.compile(r"(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b", re.I)
+_CMD_END = r"[^;&|\n]*"          # the rest of one command: stops at ; & | or a newline
+_RM = re.compile(r"\brm\b(" + _CMD_END + ")", re.I)
+_FIND_DELETE = re.compile(r"\bfind\b" + _CMD_END + r"(?:\s-delete\b|\s-exec\s+rm\b)", re.I)
+_FORCE_PUSH = re.compile(
+    r"\bgit\b" + _CMD_END + r"\bpush\b" + _CMD_END
+    + r"(?:\s--force(?:-with-lease|-if-includes)?\b|\s-[a-z]*f[a-z]*\b|\s\+\S)", re.I)
+_REMOTE_COPY = re.compile(r"\b(?:scp|rsync)\b(" + _CMD_END + ")", re.I)
+_REMOTE_ARG = re.compile(r"^(?:[^\s:/@]+@)?[^\s:/@]+:|://")   # host:path, user@host:path, scheme://
+
+
+def _normalise(text: str) -> str:
+    """NFKC (fullwidth and lookalike forms become plain), invisible format characters dropped."""
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
+def _rm_recursive_force(text: str) -> bool:
+    """rm with both r and f: -rf, -fr, -r -f, -Rf, --recursive --force, in any order."""
+    for m in _RM.finditer(text):
+        flags = set()
+        for tok in m.group(1).split():
+            if tok == "--recursive":
+                flags.add("r")
+            elif tok == "--force":
+                flags.add("f")
+            elif tok.startswith("-") and not tok.startswith("--"):
+                flags.update(tok[1:].lower())
+        if {"r", "f"} <= flags:
+            return True
+    return False
+
+
+def _remote_copy(text: str) -> bool:
+    return any(_REMOTE_ARG.search(tok) for m in _REMOTE_COPY.finditer(text)
+               for tok in m.group(1).split() if not tok.startswith("-"))
 
 
 class SessionError(Exception):
@@ -93,7 +129,7 @@ def _cwd_path(cwd_url: str) -> str:
 
 def is_work_cwd(cwd: str) -> bool:
     if not cwd:
-        return False
+        return True       # unknown folder: take the strict side
     home = str(Path.home())
     for root in _WORK_ROOTS:
         if cwd == f"{home}/{root}" or cwd.startswith(f"{home}/{root}/"):
@@ -136,7 +172,8 @@ def _find_claude_pane(pane_id: int) -> dict:
 
 
 def _cut(text: str) -> list[str]:
-    return [ln[:LOG_LINE_CHARS] for ln in text.splitlines()]
+    """Screen lines for the log: cut short, a line that looks like a secret hidden."""
+    return [_shown(ln) for ln in text.splitlines()]
 
 
 def _get_text(pane_id: int, n: int) -> str:
@@ -153,7 +190,7 @@ def tail(pane_id: int, n: int = 60) -> str:
         pl.log_event("claude_tail", ok=False, pane=pane_id, why=str(e))
         raise
     lines = text.rstrip("\n").splitlines()[-n:]
-    pl.log_event("claude_tail", ok=True, pane=pane_id, n=n, lines=_cut("\n".join(lines)))
+    pl.log_event("claude_tail", ok=True, pane=pane_id, n=n, lines=len(lines))   # the count, never the text
     return "\n".join(lines)
 
 
@@ -164,6 +201,21 @@ _APPROVAL = re.compile(r"Do you want|Esc to cancel|\(y/n\)|❯\s*1\.\s|^\s*1\.\s
 
 def _tail_lines(screen: str) -> list[str]:
     return [ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:]
+
+
+def screen_hash(screen: str) -> str:
+    """Short hash of what the bottom of the pane shows. The phone sends it back with a tap."""
+    block = "\n".join(ln.rstrip() for ln in _tail_lines(screen))
+    return hashlib.sha256(block.encode()).hexdigest()[:12]
+
+
+class ScreenChanged(SessionError):
+    """The pane no longer shows the screen the tap answered. Carries the new screen."""
+
+    def __init__(self, screen: str):
+        super().__init__("the screen changed: look at it again, then tap")
+        self.lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in screen.rstrip("\n").splitlines()[-TAIL_MAX_LINES:]]
+        self.hash = screen_hash(screen)
 
 
 def shows_approval(screen: str) -> bool:
@@ -185,12 +237,17 @@ def work_filter(text: str) -> str | None:
     """Return a refusal reason for text sent to a work pane, or None when allowed."""
     if len(text) > WORK_MAX_CHARS:
         return f"work pane: text over {WORK_MAX_CHARS} characters"
+    text = _normalise(text)
     if _SECRET.search(text):
         return "work pane: text looks like a secret"
     if _PERSONAL.search(text):
         return "work pane: push or copy to a personal account"
-    if _DANGER.search(text):
-        return "work pane: rm -rf or curl | sh shape"
+    if _rm_recursive_force(text) or _FIND_DELETE.search(text) or _PIPE_SH.search(text):
+        return "work pane: rm -rf, find -delete or curl | sh shape"
+    if _FORCE_PUSH.search(text):
+        return "work pane: force push"
+    if _remote_copy(text):
+        return "work pane: scp or rsync to a remote host"
     return None
 
 
@@ -209,16 +266,19 @@ def _shown(text: str) -> str:
     return "[redacted]" if _SECRET.search(text) else text[:LOG_LINE_CHARS]
 
 
-def say(pane_id: int, text_or_key: str) -> str:
-    """Type text (then Enter) or one key into a Claude pane. Raises SessionError when refused."""
+def say(pane_id: int, text_or_key: str, expect_hash: str | None = None) -> str:
+    """Type text (then Enter) or one key into a Claude pane. Raises SessionError when refused.
+    With expect_hash, acts only if the pane still shows the screen with that hash."""
     is_key = text_or_key in KEYS
     work = False
     snap: list[str] = []
     try:
         pane = _find_claude_pane(pane_id)
         work = is_work_cwd(_cwd_path(pane.get("cwd", "")))
-        screen = _get_text(pane_id, 15)
+        screen = _get_text(pane_id, TAIL_MAX_LINES if expect_hash else 15)
         snap = _cut(screen.rstrip("\n"))[-8:]
+        if expect_hash and screen_hash(screen) != expect_hash:
+            raise ScreenChanged(screen)
         if not looks_like_claude_prompt(screen):
             raise SessionError(f"pane {pane_id} does not show a Claude prompt")
         if not is_key:
@@ -228,6 +288,10 @@ def say(pane_id: int, text_or_key: str) -> str:
             _check_text(text_or_key)
             if work and (why := work_filter(text_or_key)):
                 raise SessionError(why)
+        if expect_hash:  # read again just before sending: the screen may change during the checks
+            again = _get_text(pane_id, TAIL_MAX_LINES)
+            if screen_hash(again) != expect_hash:
+                raise ScreenChanged(again)
     except SessionError as e:
         pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=_shown(text_or_key), why=str(e), screen=snap)
         raise
@@ -418,7 +482,7 @@ def _transcript_tail(sid: str, n: int) -> list[str]:
     except LookupError as e:
         pl.log_event("claude_tail", ok=False, session=sid[:64], why=str(e))
         raise SessionError(str(e)) from e
-    pl.log_event("claude_tail", ok=True, session=sid, n=n, lines=[ln[:LOG_LINE_CHARS] for ln in lines])
+    pl.log_event("claude_tail", ok=True, session=sid, n=n, lines=len(lines))
     return lines
 
 
@@ -456,7 +520,8 @@ def handle_phone_message(msg: dict) -> dict | None:
             lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
-            return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines}
+            return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines,
+                    "screen_hash": screen_hash(_get_text(pane, TAIL_MAX_LINES))}
         # say
         if "pane" not in msg and "session" in msg:
             shown = msg.get("text") if isinstance(msg.get("text"), str) else str(msg.get("key", ""))
@@ -473,10 +538,20 @@ def handle_phone_message(msg: dict) -> dict | None:
             raise SessionError("bad text")
         if key is not None and value not in KEYS:
             raise SessionError("unknown key")
-        if value in APPROVAL_KEYS and msg.get("tap") is not True:   # text "1" counts as the key
-            pl.log_event("claude_say", ok=False, pane=pane, text=value, why="approval key needs a tap")
-            raise SessionError("approval key needs a tap")
-        return {"type": reply_type, "ok": True, "pane_id": pane, "text": say(pane, value)}
+        want = None
+        if value in APPROVAL_KEYS:   # text "1" counts as the key
+            if msg.get("tap") is not True:
+                pl.log_event("claude_say", ok=False, pane=pane, text=value, why="approval key needs a tap")
+                raise SessionError("approval key needs a tap")
+            want = msg.get("screen_hash")
+            if not isinstance(want, str) or not want:   # an old phone app sends no hash: safe default
+                pl.log_event("claude_say", ok=False, pane=pane, text=value, why="tap without screen hash")
+                raise SessionError("update the phone app")
+        return {"type": reply_type, "ok": True, "pane_id": pane, "text": say(pane, value, want)}
+    except ScreenChanged as e:
+        pl.log_event("claude_say", ok=False, pane=pane, text=value, why="screen changed since the tap")
+        return {"type": reply_type, "ok": False, "text": str(e)[:300], "pane_id": pane,
+                "lines": e.lines, "screen_hash": e.hash}
     except SessionError as e:
         return {"type": reply_type, "ok": False, "text": str(e)[:300]}
     except Exception as e:  # the drain must never die on a pane

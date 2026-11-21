@@ -34,6 +34,12 @@ def main() -> int:
         base = os.environ.get("AGENTIC_STATE", str(Path.home() / ".config" / "agentic-os"))
         path = Path(base).expanduser() / "claude_events.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+            from agentic_os.logrotate import rotate_if_big
+            rotate_if_big(path)
+        except Exception:
+            pass
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             os.write(fd, (json.dumps(row, ensure_ascii=False) + "\n").encode())

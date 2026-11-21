@@ -43,6 +43,8 @@ class SessionsModel {
     var openReadOnly by mutableStateOf(false)
     var openLabel by mutableStateOf("")
     var lines by mutableStateOf(listOf<String>())
+    /** Hash of the screen `lines` came from. Sent back with every key tap. */
+    var screenHash by mutableStateOf("")
     var tailNote by mutableStateOf("")
     var sayNote by mutableStateOf("")
     var sayFailed by mutableStateOf(false)
@@ -51,7 +53,7 @@ class SessionsModel {
     val pending = ConcurrentHashMap<Long, String>()
 
     fun open(row: SessionMessages.Row) {
-        lines = emptyList(); tailNote = ""; sayNote = ""; replyText = ""; listNote = ""
+        lines = emptyList(); screenHash = ""; tailNote = ""; sayNote = ""; replyText = ""; listNote = ""
         openLabel = row.name.ifEmpty { row.sessionId }
         openReadOnly = row.readOnly
         if (row.readOnly) { openPane = null; openSession = row.sessionId } else { openSession = null; openPane = row.pane }

@@ -26,6 +26,7 @@ from nacl.signing import SigningKey, VerifyKey
 from nacl.exceptions import BadSignatureError, CryptoError
 
 from .config import brain_root, state_dir
+from .logrotate import rotate_if_big
 
 DEFAULT_TTL_S = 7 * 24 * 3600
 COMMAND_TIMEOUT_S = 90
@@ -72,6 +73,7 @@ def log_event(kind: str, **fields) -> None:
     """Append one row to the phone log (mode 0600)."""
     p = log_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    rotate_if_big(p)
     row = {"ts": int(time.time()), "kind": kind, **fields}
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:

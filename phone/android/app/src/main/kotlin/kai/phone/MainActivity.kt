@@ -327,11 +327,18 @@ class MainActivity : FragmentActivity() {
             }
             "tail" -> if (!ok || (SessionMessages.paneOf(m) != null && SessionMessages.paneOf(m) == sessions.openPane) ||
                          (SessionMessages.sessionIdOf(m) != null && SessionMessages.sessionIdOf(m) == sessions.openSession)) {
-                if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.tailNote = "" }
+                if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.screenHash = SessionMessages.screenHashOf(m); sessions.tailNote = "" }
                 else sessions.tailNote = "Mac refused: ${SessionMessages.text(m)}"
             }
             else -> if (ok) setNote("say", SessionMessages.text(m).ifEmpty { "sent" }, false)
-                    else setNote("say", "Mac refused: ${SessionMessages.text(m)}", true)
+                    else {
+                        // The screen changed: the Mac re-sends it, so show the new one and tap again.
+                        val h = SessionMessages.screenHashOf(m)
+                        if (h.isNotEmpty() && SessionMessages.paneOf(m) == sessions.openPane) {
+                            sessions.lines = SessionMessages.parseLines(m); sessions.screenHash = h
+                        }
+                        setNote("say", "Mac refused: ${SessionMessages.text(m)}", true)
+                    }
         }
     }
 
@@ -364,7 +371,7 @@ class MainActivity : FragmentActivity() {
                     val msg = if (pane == null) null else SessionMessages.sayText(pane, sessions.replyText)
                     if (msg != null) { sessions.replyText = ""; sessionSay(msg) }
                 },
-                onKey = { k -> sessions.openPane?.let { sessionSay(SessionMessages.sayKey(it, k)) } },
+                onKey = { k -> sessions.openPane?.let { sessionSay(SessionMessages.sayKey(it, k, sessions.screenHash)) } },
                 onMic = { onMicTap(forReply = true) },
                 onBack = { speechIn?.cancel(); listening = false; sessions.close() })
         }

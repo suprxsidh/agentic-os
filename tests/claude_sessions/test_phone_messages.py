@@ -25,6 +25,9 @@ _h = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_h)
 harness, phone_env = _h.harness, _h.phone_env  # fixtures from the tests/phone relay harness
 from .conftest import CLAUDE_PROMPT, IDLE_CLAUDE
+from agentic_os.claude_sessions import screen_hash
+
+PROMPT_HASH = screen_hash(CLAUDE_PROMPT)   # a tap carries the hash of the screen it answered
 
 b64 = lambda b: base64.b64encode(b).decode()
 unb64 = base64.b64decode
@@ -218,7 +221,7 @@ def test_tap_must_be_exactly_true(rig, tap):
 @pytest.mark.parametrize("key", ["1", "2", "3", "Enter"])
 def test_keys_sent_with_tap_true(rig, key):
     rig.screen(1, CLAUDE_PROMPT)
-    (rep,) = rig.phone.run([say(1, key=key, tap=True)])
+    (rep,) = rig.phone.run([say(1, key=key, tap=True, screen_hash=PROMPT_HASH)])
     assert rep["type"] == "say_reply" and rep["ok"] is True and rep["text"] == "sent"
     assert rig.sent() != []
 
@@ -233,15 +236,15 @@ def test_esc_needs_no_tap(rig):
 @pytest.mark.parametrize("word", ["1", "2", "3", "Enter"])
 def test_text_that_is_a_key_needs_a_tap(rig, word):
     rig.screen(1, CLAUDE_PROMPT)
-    nope, yes = rig.phone.run([say(1, text=word), say(1, text=word, tap=True)])
+    nope, yes = rig.phone.run([say(1, text=word), say(1, text=word, tap=True, screen_hash=PROMPT_HASH)])
     assert refused(nope)
     assert yes["ok"] is True and yes["text"] == "sent"
 
 
 def test_text_plus_key_or_neither_is_refused(rig):
     rig.screen(1, CLAUDE_PROMPT)
-    reps = rig.phone.run([say(1, text="hi", key="1", tap=True), say(1, text="hi", key="Esc"), say(1),
-                          say(1, key="x", tap=True), say(1, text="")])
+    reps = rig.phone.run([say(1, text="hi", key="1", tap=True, screen_hash=PROMPT_HASH), say(1, text="hi", key="Esc"), say(1),
+                          say(1, key="x", tap=True, screen_hash=PROMPT_HASH), say(1, text="")])
     assert all(refused(r) for r in reps)
     assert rig.sent() == []
 
@@ -258,7 +261,7 @@ def test_refusal_does_not_crash_drain_and_next_message_works(rig):
     assert junk["ok"] is False
     assert good["type"] == "sessions_reply" and good["ok"] is True
     # and a later drain still works
-    (again,) = rig.phone.run([say(1, key="2", tap=True)])
+    (again,) = rig.phone.run([say(1, key="2", tap=True, screen_hash=PROMPT_HASH)])
     assert again["ok"] is True
 
 
@@ -283,7 +286,7 @@ def test_work_filter_applies_to_say_on_work_pane(rig):
 
 def test_work_pane_keys_still_need_tap(rig):
     rig.screen(3, CLAUDE_PROMPT)
-    nope, yes = rig.phone.run([say(3, key="1"), say(3, key="1", tap=True)])
+    nope, yes = rig.phone.run([say(3, key="1"), say(3, key="1", tap=True, screen_hash=PROMPT_HASH)])
     assert refused(nope)
     assert yes["ok"] is True
 
@@ -297,7 +300,7 @@ def test_long_text_is_fine_on_a_non_work_pane(rig):
 
 def test_bad_signature_is_rejected(rig):
     rig.screen(1, CLAUDE_PROMPT)
-    status = rig.phone.send(say(1, key="1", tap=True), bad_sig=True)
+    status = rig.phone.send(say(1, key="1", tap=True, screen_hash=PROMPT_HASH), bad_sig=True)
     assert status != 200 or True  # the relay or the Mac may reject; both are fine
     phone_link.drain()
     assert rig.sent() == []
@@ -308,7 +311,7 @@ def test_bad_signature_is_rejected(rig):
 
 def test_replayed_message_runs_once(rig):
     rig.screen(1, CLAUDE_PROMPT)
-    env = rig.phone.envelope(say(1, key="1", tap=True))
+    env = rig.phone.envelope(say(1, key="1", tap=True, screen_hash=PROMPT_HASH))
     first = rig.phone.post(env)
     second = rig.phone.post(env)
     assert first.status_code == 200
@@ -322,7 +325,7 @@ def test_replayed_message_runs_once(rig):
     phone_link.drain()
     assert len(rig.sent()) == n_sent
     # same seq, different content, is also refused
-    rig.phone.post(rig.phone.envelope(say(1, key="2", tap=True), seq=rig.phone.pair["send_seq"]))
+    rig.phone.post(rig.phone.envelope(say(1, key="2", tap=True, screen_hash=PROMPT_HASH), seq=rig.phone.pair["send_seq"]))
     phone_link.drain()
     assert len(rig.sent()) == n_sent
 

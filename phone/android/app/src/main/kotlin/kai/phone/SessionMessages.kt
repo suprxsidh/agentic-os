@@ -28,9 +28,13 @@ object SessionMessages {
         return if (t.isEmpty()) null else mapOf("type" to "say", "pane" to pane, "text" to t)
     }
 
-    /** Every key needs its own tap, so `tap` is always true. Null for a key that is not in [KEYS]. */
-    fun sayKey(pane: Int, key: String): Map<String, Any?>? =
-        if (key in KEYS || key in ARROWS) mapOf("type" to "say", "pane" to pane, "key" to key, "tap" to true) else null
+    /** Every key needs its own tap, so `tap` is always true. `screenHash` is the hash of the screen the
+     *  user was looking at: the Mac acts only if the pane still shows it. Null for a key not in [KEYS]. */
+    fun sayKey(pane: Int, key: String, screenHash: String = ""): Map<String, Any?>? =
+        if (key in KEYS || key in ARROWS)
+            mapOf("type" to "say", "pane" to pane, "key" to key, "tap" to true) +
+                (if (screenHash.isEmpty()) emptyMap() else mapOf("screen_hash" to screenHash))
+        else null
 
     /** `pane` is -1 for a transcript-only row. `kind` is "pane" or "transcript"; old Macs send neither. */
     data class Row(val pane: Int, val title: String, val folder: String, val state: String,
@@ -63,6 +67,8 @@ object SessionMessages {
         return arr.map { if (it.isJsonPrimitive) it.asString else "" }
     }
 
+    /** Hash of the screen the Mac showed (tail reply, or a refused tap that re-sends the screen). */
+    fun screenHashOf(m: JsonObject): String = m.str("screen_hash")
     fun paneOf(m: JsonObject): Int? = m.get("pane_id")?.takeIf { it.isJsonPrimitive }?.asInt
     fun sessionIdOf(m: JsonObject): String? = m.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString
     fun ok(m: JsonObject): Boolean = m.okFlag()

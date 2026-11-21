@@ -280,7 +280,7 @@ def test_arrow_key_refused_without_tap(fake, key):
 
 @pytest.mark.parametrize("key,raw", [("Up", "\x1b[A"), ("Down", "\x1b[B")])
 def test_arrow_key_sent_with_tap(fake, key, raw):
-    assert _say(key=key, tap=True)["ok"] is True
+    assert _say(key=key, tap=True, screen_hash=cs.screen_hash(IDLE_CLAUDE))["ok"] is True
     assert fake.sent() == [("send-text", "--pane-id", "1", "--no-paste", raw)]
 
 
@@ -288,7 +288,7 @@ def test_arrow_key_sent_with_tap(fake, key, raw):
 def test_text_arrow_counts_as_key_and_needs_tap(fake, word):
     assert _say(text=word)["ok"] is False
     assert fake.sent() == []
-    assert _say(text=word, tap=True)["ok"] is True
+    assert _say(text=word, tap=True, screen_hash=cs.screen_hash(IDLE_CLAUDE))["ok"] is True
     assert len(fake.sent()) == 1 and "\r" not in fake.sent()[0]
 
 
