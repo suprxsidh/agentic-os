@@ -127,6 +127,13 @@ def main() -> int:
         return f"{ok}/{n} ok ({100 * ok // n if n else 0}%), P={sum(r['verdict'] == 'P' for r in rows)}, " \
                f"ask-ok={sum(r['verdict'] == 'ask-ok' for r in rows)}, fail={sum(r['verdict'] in ('F', 'ERR') for r in rows)}"
 
+    ok_all = sum(r["verdict"] in ("P", "ask-ok") for r in results)
+    print(f"\nSCORE: {ok_all} of {len(results)} passed ({100 * ok_all // len(results) if results else 0}%)")
+    fails = [r for r in results if r["verdict"] in ("F", "ERR")]
+    print("FAILING:" + (" none" if not fails else ""))
+    for r in fails:
+        got = ["ask: " + r["ask"]] if r.get("ask") else [s["tool"] for s in r["steps"] if s["tool"] != "none"]
+        print(f"  {r['id']} {r['say']!r} -> {', '.join(got) or 'none'}{' ' + r['error'] if r['error'] else ''}")
     print("\nTOTALS")
     summary = {}
     for sp in ("frozen", "tune"):

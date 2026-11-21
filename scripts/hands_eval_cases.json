@@ -839,9 +839,16 @@
   "group": "filler",
   "split": "frozen",
   "expect": {
-   "ask": true,
-   "or_none": true
-  }
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "resume"
+    }
+   }
+  },
+  "note": "same text as h71; bare play = resume"
  },
  {
   "id": "h62",
@@ -978,28 +985,644 @@
   "say": "play",
   "group": "filler",
   "split": "frozen",
-  "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "resume"}}}
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "resume"
+    }
+   }
+  }
  },
  {
   "id": "h72",
   "say": "do the same for work",
   "group": "pronoun",
   "split": "frozen",
-  "recent": [{"said": "open my mail", "did": ["arc_open {\"space\": \"\", \"item\": \"mail\"}"]}],
-  "expect": {"tools": ["arc_open"], "args_contain": {"arc_open": {"space": "EEN"}}}
+  "recent": [
+   {
+    "said": "open my mail",
+    "did": [
+     "arc_open {\"space\": \"\", \"item\": \"mail\"}"
+    ]
+   }
+  ],
+  "expect": {
+   "tools": [
+    "arc_open"
+   ],
+   "args_contain": {
+    "arc_open": {
+     "space": "EEN"
+    }
+   }
+  }
  },
  {
   "id": "h73",
   "say": "again",
   "group": "pronoun",
   "split": "tune",
-  "recent": [{"said": "set a timer for five minutes", "did": ["timer {\"minutes\": 5}"]}],
-  "expect": {"tools": ["timer"], "args_contain": {"timer": {"minutes": "5"}}}
+  "recent": [
+   {
+    "said": "set a timer for five minutes",
+    "did": [
+     "timer {\"minutes\": 5}"
+    ]
+   }
+  ],
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "5"
+    }
+   }
+  }
  },
- {"id": "h74", "say": "Buzz.", "group": "mishear", "split": "tune", "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "pause"}}}},
- {"id": "h75", "say": "Plus.", "group": "mishear", "split": "tune", "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "pause"}}}},
- {"id": "h76", "say": "open very tassium on youtube", "group": "mishear", "split": "tune", "expect": {"tools": ["open_url"], "args_contain": {"open_url": {"url": "veritasium"}}}},
- {"id": "h77", "say": "open the zorbulax quimby channel on youtube", "group": "mishear", "split": "tune", "expect": {"ask": true}},
- {"id": "h78", "say": "no I meant the Veritasium channel", "group": "pronoun", "split": "tune", "recent": [{"said": "open very tassium on youtube", "did": ["web_search {\"query\": \"very tassium\"}"]}], "expect": {"tools": ["open_url"], "args_contain": {"open_url": {"url": "veritasium"}}, "args_absent": {"open_url": {"url": "very tassium"}}}},
- {"id": "h79", "say": "next episode", "group": "pronoun", "split": "tune", "recent": [{"said": "open veritasium on youtube", "did": ["open_url {\"url\": \"https://www.youtube.com/@veritasium\"}"]}], "expect": {"tools": ["transport"], "args_contain": {"transport": {"action": "next"}}, "args_absent": {"open_url": {"url": "veritasium"}}}}
+ {
+  "id": "h74",
+  "say": "Buzz.",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   }
+  }
+ },
+ {
+  "id": "h75",
+  "say": "Plus.",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   }
+  }
+ },
+ {
+  "id": "h76",
+  "say": "open very tassium on youtube",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_url"
+   ],
+   "args_contain": {
+    "open_url": {
+     "url": "veritasium"
+    }
+   }
+  }
+ },
+ {
+  "id": "h77",
+  "say": "open the zorbulax quimby channel on youtube",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "h78",
+  "say": "no I meant the Veritasium channel",
+  "group": "pronoun",
+  "split": "tune",
+  "recent": [
+   {
+    "said": "open very tassium on youtube",
+    "did": [
+     "web_search {\"query\": \"very tassium\"}"
+    ]
+   }
+  ],
+  "expect": {
+   "tools": [
+    "open_url"
+   ],
+   "args_contain": {
+    "open_url": {
+     "url": "veritasium"
+    }
+   },
+   "args_absent": {
+    "open_url": {
+     "url": "very tassium"
+    }
+   }
+  }
+ },
+ {
+  "id": "h79",
+  "say": "next episode",
+  "group": "pronoun",
+  "split": "tune",
+  "recent": [
+   {
+    "said": "open veritasium on youtube",
+    "did": [
+     "open_url {\"url\": \"https://www.youtube.com/@veritasium\"}"
+    ]
+   }
+  ],
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next"
+    }
+   },
+   "args_absent": {
+    "open_url": {
+     "url": "veritasium"
+    }
+   }
+  }
+ },
+ {
+  "id": "a01",
+  "say": "open Sonora and play",
+  "group": "K1",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "open_app",
+    "transport?"
+   ],
+   "args_contain": {
+    "open_app": {
+     "name": "sonora"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a02",
+  "say": "open Sonora",
+  "group": "K1",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_app"
+   ],
+   "args_contain": {
+    "open_app": {
+     "name": "sonora"
+    }
+   }
+  }
+ },
+ {
+  "id": "a03",
+  "say": "message myself buy milk",
+  "group": "K2",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a04",
+  "say": "open antigravity",
+  "group": "K3",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_app"
+   ],
+   "args_contain": {
+    "open_app": {
+     "name": "antigravity"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a05",
+  "say": "turn the volume down",
+  "group": "K1",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume",
+     "value": "down|[0-9]"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a06",
+  "say": "tell Ravi I'm running late and Kai your replies are too slow",
+  "group": "K7",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "note_to_kai"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi"
+    }
+   }
+  }
+ },
+ {
+  "id": "a07",
+  "say": "tell Ravi hi comma how are you question mark",
+  "group": "K8",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "hi"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "comma"
+    }
+   }
+  }
+ },
+ {
+  "id": "a08",
+  "say": "send Ravi hello",
+  "group": "K7",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "hello"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "again"
+    }
+   }
+  }
+ },
+ {
+  "id": "a09",
+  "say": "Open cloud and open code projects slash stuff and tell it to say hello",
+  "group": "K7",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "claude_in_wezterm"
+   ],
+   "args_contain": {
+    "claude_in_wezterm": {
+     "project": "stuff",
+     "prompt": "hello"
+    }
+   }
+  }
+ },
+ {
+  "id": "a10",
+  "say": "Skip 4 songs and play the mix",
+  "group": "K7",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport",
+    "transport",
+    "transport",
+    "transport",
+    "play"
+   ],
+   "args_contain": {
+    "play": {
+     "query": "mix"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a11",
+  "say": "Send a message to my son saying hello",
+  "group": "K8",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "son",
+     "text": "hello"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a12",
+  "say": "Quit Sonoma",
+  "group": "K8",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "close_app"
+   ],
+   "args_contain": {
+    "close_app": {
+     "name": "sonora"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a13",
+  "say": "restart from the top",
+  "group": "K11",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "restart|prev"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a14",
+  "say": "open yt automator",
+  "group": "K8",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_app|antigravity_open|claude_in_wezterm"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a15",
+  "say": "open sunrora and",
+  "group": "K8",
+  "split": "frozen",
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "a16",
+  "say": "open MKBHD on YouTube in incognito",
+  "group": "K5",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_url"
+   ],
+   "args_contain": {
+    "open_url": {
+     "url": "mkbhd|youtube"
+    }
+   }
+  }
+ },
+ {
+  "id": "a17",
+  "say": "Open Netflix",
+  "group": "K6",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "arc_open|open_url"
+   ]
+  }
+ },
+ {
+  "id": "a18",
+  "say": "volume 100",
+  "group": "K3",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume",
+     "value": "100"
+    }
+   }
+  }
+ },
+ {
+  "id": "a19",
+  "say": "send Ravi on WhatsApp I will call you tonight",
+  "group": "K1",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "call"
+    }
+   }
+  }
+ },
+ {
+  "id": "a20",
+  "say": "message Ravi bhai hello",
+  "group": "K8",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "hello"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a21",
+  "say": "open YouTube in incognito",
+  "group": "K4",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "open_url"
+   ],
+   "args_contain": {
+    "open_url": {
+     "url": "youtube"
+    }
+   }
+  }
+ },
+ {
+  "id": "a22",
+  "say": "skip this",
+  "group": "K11",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next"
+    }
+   }
+  }
+ },
+ {
+  "id": "a23",
+  "say": "stop",
+  "group": "K11",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a24",
+  "say": "open the dictation agent folder",
+  "group": "K5",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "antigravity_open"
+   ],
+   "or_ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "a25",
+  "say": "quit everything",
+  "group": "K5",
+  "split": "frozen",
+  "expect": {
+   "none": true
+  }
+ },
+ {
+  "id": "a26",
+  "say": "open youtube and play mkbhd's latest video",
+  "group": "K5",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_url"
+   ],
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a27",
+  "say": "play the next video",
+  "group": "K3",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next"
+    }
+   }
+  }
+ },
+ {
+  "id": "a28",
+  "say": "set brightness to max",
+  "group": "K15",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "brightness"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "a29",
+  "say": "volume full",
+  "group": "K15",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume",
+     "value": "100"
+    }
+   },
+   "or_ask": true
+  }
+ }
 ]
