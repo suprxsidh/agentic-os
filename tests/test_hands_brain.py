@@ -26,6 +26,7 @@ plate(args: {}) -> str  two lines:
                            freelance). Tasks without a due date or due later are left out. Only the
                            task text, no date. "Tasks: none" when empty.
   "Events: HH:MM Title; ..." up to 5 events of today (CALENDAR_READER(NOW().date(), 1)), sorted by start.
+                           Only events with end > NOW(): finished ones drop, one in progress stays.
                            "Events: none" when empty.
 
 add_task(args: {"text": str, "category": str, "due": str (optional "YYYY-MM-DD")}) -> str
@@ -171,10 +172,21 @@ def test_plate_lists_overdue_then_due_today_then_events(env, cal):
 
 def test_plate_keeps_only_top_5_tasks_and_events(env, cal):
     seed(env, personal="".join(f"- [ ] task{i} !2026-11-1{i}\n" for i in range(1, 8)))
-    cal.events = [ev(f"Meet{i}", 8 + i) for i in range(7)]
+    cal.events = [ev(f"Meet{i}", 11 + i) for i in range(7)]
     lines = hb.plate({}).splitlines()
     assert lines[0] == "Tasks: task1; task2; task3; task4; task5"
-    assert lines[1] == "Events: 08:00 Meet0; 09:00 Meet1; 10:00 Meet2; 11:00 Meet3; 12:00 Meet4"
+    assert lines[1] == "Events: 11:00 Meet0; 12:00 Meet1; 13:00 Meet2; 14:00 Meet3; 15:00 Meet4"
+
+
+def test_plate_drops_events_that_already_ended(env, cal):
+    # FAKE_NOW is 10:00; ev() events last 1 hour
+    cal.events = [ev("Gym", 7), ev("Call", 9), ev("Standup", 9, 30), ev("Review", 15)]
+    assert hb.plate({}).splitlines()[1] == "Events: 09:30 Standup; 15:00 Review"
+
+
+def test_plate_all_events_ended(env, cal):
+    cal.events = [ev("Gym", 7), ev("Call", 8)]
+    assert hb.plate({}).splitlines()[1] == "Events: none"
 
 
 def test_plate_empty(env, cal):

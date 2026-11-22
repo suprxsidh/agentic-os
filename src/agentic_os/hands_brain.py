@@ -80,7 +80,8 @@ def plate(args: dict) -> str:
     p = build_plate(store, brain_root(), events, now.date())
     tasks = [_short(t.text) for _, _, t in (p.overdue + p.due_today)[:TOP]]
     if events_line is None:
-        events_line = "; ".join(f"{e.start:%H:%M} {e.title}" for e in p.events[:TOP]) or "none"
+        ahead = [e for e in p.events if e.end > now]  # finished events drop; one in progress stays
+        events_line = "; ".join(f"{e.start:%H:%M} {e.title}" for e in ahead[:TOP]) or "none"
     return f"Tasks: {'; '.join(tasks) or 'none'}\nEvents: {events_line}"
 
 
