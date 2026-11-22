@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import hands_brain, hands_files, hands_mac, hands_prefs, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
-from .hands_store import (PENDING_TTL_S, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
+from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_payload, peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
 from .task_model import CATEGORIES
@@ -103,22 +103,22 @@ def _running() -> set[str] | None:
 
 def _check_args(tool: str, args) -> None:
     if not isinstance(args, dict):
-        raise HandsError(f"{tool}: args must be an object")
+        raise ArgError(f"{tool}: args must be an object")
     schema = REGISTRY[tool][0]
     for k in args:
         if k not in schema:
-            raise HandsError(f"{tool}: unexpected arg {k!r}")
+            raise ArgError(f"{tool}: unexpected arg {k!r}")
     for k, (typ, required) in schema.items():
         if k not in args:
             if required:
-                raise HandsError(f"{tool}: missing arg {k!r}")
+                raise ArgError(f"{tool}: missing arg {k!r}")
             continue
         v = args[k]
         if not isinstance(v, typ) or (typ is int and isinstance(v, bool)):
-            raise HandsError(f"{tool}: arg {k!r} must be {typ.__name__}")
+            raise ArgError(f"{tool}: arg {k!r} must be {typ.__name__}")
         allowed = _TOOL_ENUM.get((tool, k)) or _ENUM.get(k)
         if allowed and v not in allowed:
-            raise HandsError(f"{tool}: arg {k!r} must be one of {', '.join(allowed)}")
+            raise ArgError(f"{tool}: arg {k!r} must be one of {', '.join(allowed)}")
         if typ is str:
             hands_tools.check_text(tool, k, v)
 
@@ -140,8 +140,12 @@ def parse_reply(raw: str) -> dict:
         if not isinstance(s, dict) or not isinstance(s.get("tool"), str):
             raise HandsError("each step needs a tool name")
         if s["tool"] not in REGISTRY:
-            raise HandsError(f"unknown tool {s['tool']!r}")
-        _check_args(s["tool"], s.get("args", {}))
+            raise ArgError(f"unknown tool {s['tool']!r}", s)
+        try:
+            _check_args(s["tool"], s.get("args", {}))
+        except ArgError as exc:
+            exc.step = s
+            raise
     ask, say = data.get("ask") or "", data.get("say") or ""
     unsure = _check_unsure(data.get("unsure"))
     if unsure:  # a name the model could not place: one question, no steps
@@ -481,16 +485,53 @@ def _log(entry: dict) -> None:
 _WA_REDACTED = "[whatsapp redacted]"
 
 
-def _private(entry: dict, steps: list[dict]) -> dict:
-    """Log row for a WhatsApp command: no spoken text. Name and text length only."""
-    wa = [x for x in steps if x["tool"] in ("whatsapp_send", "confirm")]
+def _private(entry: dict, steps: list[dict], force: bool = False) -> dict:
+    """Log row for a WhatsApp command: no spoken text. Name and text length only.
+    force: a WhatsApp tool was tried but the reply failed parsing, so there are no steps to read."""
+    wa = [x for x in steps if x["tool"] in _NO_ARG_LOG]
+    if force:
+        return {**entry, "text": _WA_REDACTED}
     if not wa:
         return entry
     entry = {**entry, "text": _WA_REDACTED}
-    sends = [x for x in wa if x["tool"] == "whatsapp_send"]
+    sends = [x for x in wa if x["tool"] == "whatsapp_send" and {"contact", "text"} <= set(x.get("args") or {})]
     if sends:
         entry["name"], entry["text_len"] = hands_trace.name_id(sends[0]["args"]["contact"]), len(sends[0]["args"]["text"])
     return entry
+
+
+_NO_ARG_LOG = ("whatsapp_send", "confirm", "remember_name")  # error text can hold a name or a message
+
+
+def _arg_error_log(tool: str, err: str) -> str:
+    """Error text for the log row. Never message content: WhatsApp tools log the tool name only."""
+    return f"{tool}: [hidden]" if tool in _NO_ARG_LOG else err[:160]
+
+
+def _clean_error(err: str) -> str:
+    return " ".join(str(err).split()).strip()
+
+
+def question_from_error(err: str) -> str:
+    """One short question for him, built from the error text. A tool's own question is kept."""
+    err = _clean_error(err)
+    if err.endswith("?"):
+        return err[:200]
+    if ": " in err and err.split(": ", 1)[0].replace("_", "").isalnum():  # drop a "tool_name: " prefix
+        err = err.split(": ", 1)[1]
+    err = err.rstrip(".")[:140]
+    if not err:
+        return "I did not get that. Can you say it again?"
+    return f"I could not use that: {err[0].lower() + err[1:]}. What did you mean?"
+
+
+def _retry_user(user: str, step: dict | None, err: str, later: list[dict] | None = None) -> str:
+    """The retry message: his sentence, the failed step, the exact error."""
+    shown = json.dumps(step, default=str) if step is not None else "(not known)"
+    tail = (f" Steps after it that did not run yet: {json.dumps(later, default=str)}." if later else "")
+    return (f"{user}\n\n[A step had a bad argument. Failed step: {shown}. Error: {_clean_error(err)}.{tail} "
+            "Fix the argument and reply with only this step and the steps after it, in the same JSON format. "
+            "If you cannot know the right value, reply with an ask: one short question.]")
 
 
 def decide(text: str, pending: str | None) -> dict:
@@ -499,24 +540,56 @@ def decide(text: str, pending: str | None) -> dict:
     fast = os.environ.get("HANDS_FAST", "cheap")
     smart = os.environ.get("HANDS_SMART", "smart")
     reason, cheap = "bad_json", None
+    retry_note: str | None = None  # the argument error text of the one retry, for the log row
+    tried_wa = False  # a WhatsApp tool name appeared in a raw reply, even one that failed parsing
+
+    def call(tier: str, usr: str) -> str:
+        nonlocal tried_wa
+        raw = model_call(tier, system, usr)
+        if isinstance(raw, str) and any(f'"{t}"' in raw for t in _NO_ARG_LOG):
+            tried_wa = True
+            hands_trace.mark_private()
+        return raw
+
+    def attempt(tier: str):
+        """Call a tier. On a bad argument, one retry on the same tier with the error text (once per request)."""
+        nonlocal retry_note
+        try:
+            return parse_reply(call(tier, user))
+        except ArgError as exc:
+            if retry_note is not None:
+                raise
+            retry_note = _arg_error_log((exc.step or {}).get("tool", "?"), _clean_error(exc))
+            hands_trace.note(arg_retry=retry_note)
+            return parse_reply(call(tier, _retry_user(user, exc.step, str(exc))))
+
+    def with_retry(entry: dict) -> dict:
+        return {**entry, "arg_retry": retry_note} if retry_note is not None else entry
+
     try:
-        cheap = parse_reply(model_call(fast, system, user))
+        cheap = attempt(fast)
         reason = _escalation_reason(cheap)
         if reason is None:
-            _log(_private({"text": text, "escalated": False, "from_tier": fast, "to_tier": None,
+            _log(_private(with_retry({"text": text, "escalated": False, "from_tier": fast, "to_tier": None,
                            "reason": None, "cheap_steps": len(cheap["steps"]),
-                           "cheap_actions_heard": cheap["actions_heard"]}, cheap["steps"]))
+                           "cheap_actions_heard": cheap["actions_heard"]}), cheap["steps"], tried_wa))
             return {**cheap, "tier": fast}
     except HandsError:
         pass
     entry = {"text": text, "escalated": True, "from_tier": fast, "to_tier": smart, "reason": reason,
              "cheap_steps": len(cheap["steps"]) if cheap else None,
              "cheap_actions_heard": cheap["actions_heard"] if cheap else None}
-    smart_reply = None
+    smart_reply, smart_err = None, None
     try:
-        smart_reply = parse_reply(model_call(smart, system, user))  # one escalation
+        smart_reply = attempt(smart)  # one escalation
+    except HandsError as exc:
+        smart_err = exc
     finally:  # log even when the smart call fails; redact if either reply is WhatsApp
-        _log(_private(entry, (cheap["steps"] if cheap else []) + (smart_reply["steps"] if smart_reply else [])))
+        _log(_private(with_retry(entry), (cheap["steps"] if cheap else []) + (smart_reply["steps"] if smart_reply else []), tried_wa))
+    if smart_reply is None:  # never end on "could not decide": one short question built from the error
+        return {"steps": [], "say": "", "ask": question_from_error(str(smart_err) if isinstance(smart_err, ArgError) else ""),
+                "actions_heard": 0,
+                "unsure": None, "tier": smart, "arg_failed": True}
     return {**smart_reply, "tier": smart}
 
 
@@ -718,6 +791,7 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="no_speech")
         return _fail("No speech heard.")
     try:
+        saved_payload = None if from_phone() else peek_payload()  # take_pending_full keeps it; restore needs it
         taken = None if from_phone() else take_pending_full()
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
@@ -727,9 +801,11 @@ def _run(text: str) -> int:
             hands_trace.note(tier=reply.get("tier"), model_ms=int((_time.monotonic() - t_model) * 1000),
                              actions_heard=reply.get("actions_heard"))
         except (HandsError, ProviderError):
-            if taken:  # the model call failed: keep the question for a retry
-                set_pending(taken[0], now=taken[1])
+            if taken:  # the model call failed: keep the question, with its payload, for a retry
+                set_pending(taken[0], now=taken[1], payload=saved_payload)
             raise
+        if reply.get("arg_failed") and taken:  # a garbled or bad-arg reply never replaces his pending question
+            return _ask_again(taken, saved_payload)
         held = [s["tool"] for s in reply["steps"] if s["tool"] in PHONE_HELD_TOOLS] if from_phone() else []
         if held:  # checked in code before any step runs; names only, never message text
             hands_trace.note(outcome="phone_held")
@@ -751,7 +827,10 @@ def _run(text: str) -> int:
             ran = []
             before = _running()
             unexpected: list[str] = []
-            for s in reply["steps"]:
+            queue, pos, retried = list(reply["steps"]), 0, False
+            while pos < len(queue):
+                s = queue[pos]
+                pos += 1
                 t_step = _time.monotonic()
                 try:
                     out = REGISTRY[s["tool"]][1](s["args"])
@@ -767,6 +846,19 @@ def _run(text: str) -> int:
                         print(why)
                         banner(why)
                         return 0
+                    if isinstance(exc, ArgError):  # bad argument: one retry, then one question; ran steps never rerun
+                        hands_trace.step(s["tool"], s["args"], None, False,
+                                         int((_time.monotonic() - t_step) * 1000), why, status="failed")
+                        ran_before = [(_hide_wa(t, o)) for t, _, o in ran if t != "none"]
+                        fixed = None
+                        if not retried:
+                            retried = True
+                            hands_trace.note(arg_retry=_arg_error_log(s["tool"], why))
+                            fixed = _retry_step(text, taken[0] if taken else None, reply.get("tier"), s, why, queue[pos:])
+                        if fixed is None or fixed["ask"]:
+                            return _ask_arg_error(fixed["ask"] if fixed else question_from_error(why), ran_before)
+                        queue, pos = fixed["steps"], 0
+                        continue
                     hands_trace.step(s["tool"], s["args"], None, False,
                                      int((_time.monotonic() - t_step) * 1000), why, status="failed")
                     hands_trace.note(outcome="step_failed", error_class=type(exc).__name__)
@@ -787,6 +879,8 @@ def _run(text: str) -> int:
                     before = after
                 done.append(f"{s['tool']} {out}")
                 ran.append((s["tool"], s["args"], str(out)))
+            if retried:  # the spoken line and checks follow what actually ran
+                reply = {**reply, "steps": [{"tool": t, "args": a} for t, a, _ in ran]}
             if all(s["tool"] == "none" for s in reply["steps"]):
                 line = f"Did not catch: {text}"
             else:
@@ -795,9 +889,10 @@ def _run(text: str) -> int:
                 hands_trace.note(unexpected_launch=unexpected)
                 extra = f". Also opened {', '.join(unexpected)} (not asked)"
                 line += extra
-    except HandsError:
-        hands_trace.note(outcome="could_not_decide")
-        return _fail(f"Kai could not decide: {text}")
+    except HandsError as exc:  # backstop: never "could not decide", always one short question
+        if taken:
+            return _ask_again(taken, saved_payload)
+        return _ask_arg_error(question_from_error(str(exc) if isinstance(exc, ArgError) else ""), [])
     except ProviderError:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
@@ -824,6 +919,40 @@ def _run(text: str) -> int:
     banner(line)
     if not reply["ask"]:
         _start_verify(ran)
+    return 0
+
+
+def _retry_step(text: str, pending: str | None, tier: str | None, step: dict, why: str, later: list[dict]) -> dict | None:
+    """A tool refused a step's arguments. Re-ask the model once, on the tier that made the plan.
+    Returns the new reply (only this step and later ones), or None when the retry fails."""
+    user = f"Open question: {pending}\nUser answer: {text}" if pending else text
+    try:
+        return parse_reply(model_call(tier or os.environ.get("HANDS_FAST", "cheap"), build_system(build_context()),
+                                      _retry_user(user, step, why, later)))
+    except (HandsError, ProviderError):
+        return None
+
+
+def _ask_again(taken: tuple[str, float], payload: dict | None) -> int:
+    """The model reply was unusable. Put his pending question back (with its payload) and say it again."""
+    question = taken[0]
+    set_pending(question, now=taken[1], payload=payload)
+    hands_trace.note(outcome="ask")
+    print(question)
+    phone_say(question)
+    banner(question)
+    return 0
+
+
+def _ask_arg_error(question: str, ran_before: list[str]) -> int:
+    """End on one short question through the ask path (the phone can answer it). Keeps the "Already ran:" line."""
+    if not from_phone():
+        set_pending(question)
+    hands_trace.note(outcome="ask")
+    note = f" Already ran: {'; '.join(ran_before)}" if ran_before else ""
+    print(question + note)
+    phone_say(question)
+    banner(question + note)
     return 0
 
 

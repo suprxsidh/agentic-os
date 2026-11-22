@@ -15,6 +15,14 @@ class HandsError(Exception):
     pass
 
 
+class ArgError(HandsError):
+    """A step's arguments are bad (missing, wrong type, unknown value). One retry with the error text may fix it."""
+
+    def __init__(self, message: str, step: dict | None = None):
+        super().__init__(message)
+        self.step = step
+
+
 def _kai_file(env_name: str, default: str) -> Path:
     return Path(os.environ.get(env_name) or brain_root() / "kai" / default).expanduser()
 

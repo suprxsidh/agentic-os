@@ -578,7 +578,7 @@ def test_run_allowlist_failure_is_one_line(run, monkeypatch, capsys):
     monkeypatch.setenv("KAI_STUB_BIN", "/nonexistent")
     monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps(
         {"steps": [{"tool": "open_app", "args": {"name": "Evil Thing"}}], "actions_heard": 1}))
-    assert hands.run("open evil") == 1
+    assert hands.run("open evil") == 0  # bad argument: one retry, then one question
     assert "not on the installed list" in capsys.readouterr().out
 
 

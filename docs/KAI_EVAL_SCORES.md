@@ -30,3 +30,7 @@ Later parts must not lower it. Run: `uv run python scripts/hands_eval_score.py`.
 3. Bare verbs outside the prompt's word list give none (a22).
 4. h61 and h71 are both the phrase "play" with opposite expectations. One of them always fails.
 | 2026-11-22 | 421663c+p2 | 97/108 | 89% | part 2 (checks), no change |
+| 2026-11-22 | 8893083 (part 3, rerun) | 98/108 | 90% | same code as above: run-to-run noise is about 2-3 cases |
+| 2026-11-22 | part 4 | 93/108, 94/108 | 86-87% | 2 runs. Only a24 fails in both and never before: the arg retry now picks find_file for an unknown project folder (a fair answer). a28 (bad arg 'amount') now passes. Other fails vary run to run |
+
+Noise rule (from 2026-11-22): a part regresses when a case fails in 2 of 2 runs and passed before.

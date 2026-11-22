@@ -17,7 +17,7 @@ from .config import brain_root
 
 SCHEMA = 2
 REDACTED = "[whatsapp redacted]"
-_WA_TOOLS = ("whatsapp_send", "confirm")
+_WA_TOOLS = ("whatsapp_send", "confirm", "remember_name")
 _MSG_WORDS = re.compile(r"\b(message|text|tell|send|whatsapp|say)\b", re.I)  # privacy only, never routing
 _state: dict = {}
 
@@ -43,6 +43,12 @@ def start(text: str, source: str | None = None) -> None:
 def note(**kv) -> None:
     if _state:
         _state["notes"].update(kv)
+
+
+def mark_private() -> None:
+    """The row must not keep his text (a WhatsApp tool was tried, even if the reply failed parsing)."""
+    if _state:
+        _state["wa"] = True
 
 
 def step(tool: str, args: dict, result: str | None, ok: bool, ms: int, error: str | None = None,

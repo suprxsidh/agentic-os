@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from .config import brain_root
 from . import hands_trace
-from .hands_store import (HandsError, get_alias, peek_sendable_question, set_alias, set_pending,
+from .hands_store import (ArgError, HandsError, get_alias, peek_sendable_question, set_alias, set_pending,
                           take_pending_payload)
 
 WAIT_S = 5
@@ -264,10 +264,10 @@ def remember_name(args: dict) -> str:
     """Teach Kai a nickname: "remember that bro is Hrishikesh". Saved as an alias, used from then on."""
     alias, who = (args.get("alias") or "").strip(), (args.get("contact") or "").strip()
     if not alias or not who:
-        raise HandsError("remember_name: needs a nickname and a contact")
+        raise ArgError("remember_name: needs a nickname and a contact")
     found = _candidates(CONTACTS_READER(), who)
     if not found:
-        raise HandsError(f"No contact called {who}. Say the name as it is saved in WhatsApp.")
+        raise ArgError(f"No contact called {who}. Say the name as it is saved in WhatsApp.")
     if len(found) > 1:
         raise HandsError(_or_list([c["name"] for c in found]) + "?")
     set_alias(alias.lower(), found[0]["name"])

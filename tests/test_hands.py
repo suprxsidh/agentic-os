@@ -87,9 +87,9 @@ def test_parse_rejects(raw, msg):
 
 def test_bad_json_fails_with_line_and_banner(env, monkeypatch, capsys):
     monkeypatch.setenv("HANDS_STUB_REPLY", "garbage")
-    assert hands.run("do a thing") == 1
+    assert hands.run("do a thing") == 0  # ends on a question, never "could not decide"
     out = capsys.readouterr().out.strip()
-    assert out == "Kai could not decide: do a thing"
+    assert out == "I did not get that. Can you say it again?"
     assert out in banner_log(env)
 
 
@@ -240,9 +240,9 @@ def test_escalation_really_calls_smart(env, spy, monkeypatch, capsys):
 
 def test_smart_also_bad_exactly_two_calls(env, spy, monkeypatch, capsys):
     monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"cheap": "garbage", "smart": "also garbage"}))
-    assert hands.run("x") == 1
+    assert hands.run("x") == 0
     assert spy == ["cheap", "smart"]
-    assert "could not decide" in capsys.readouterr().out
+    assert "Can you say it again?" in capsys.readouterr().out
 
 
 def test_stub_bin_without_notifier_never_uses_real(env, monkeypatch, tmp_path):
@@ -267,8 +267,8 @@ def test_pending_restored_when_model_raises(env, monkeypatch):
 def test_pending_restored_on_bad_model_reply(env, monkeypatch):
     hands.set_pending("Which mail?")
     monkeypatch.setenv("HANDS_STUB_REPLY", "garbage")
-    assert hands.run("the first one") == 1
-    assert hands.take_pending() == "Which mail?"
+    assert hands.run("the first one") == 0
+    assert hands.take_pending() == "Which mail?"  # a garbled answer keeps his pending question
 
 
 def test_pending_and_alias_writes_are_atomic(env, monkeypatch):
@@ -313,8 +313,8 @@ def test_dry_run_reports_smart_tier(env, monkeypatch, capsys):
 def test_dry_run_errors_are_one_line_no_banner(env, monkeypatch, capsys):
     monkeypatch.setattr(hands, "banner", lambda t: pytest.fail("banner posted"))
     monkeypatch.setenv("HANDS_STUB_REPLY", "garbage")
-    assert hands.run_dry("do a thing") == 1
-    assert capsys.readouterr().out.strip() == "Kai could not decide: do a thing"
+    assert hands.run_dry("do a thing") == 0
+    assert json.loads(capsys.readouterr().out)["ask"] == "I did not get that. Can you say it again?"
     assert hands.run_dry("  ") == 1
 
 

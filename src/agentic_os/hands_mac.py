@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .brain import BrainStore
 from .config import brain_root
-from .hands_store import HandsError
+from .hands_store import ArgError, HandsError
 from .task_model import Task
 
 
@@ -47,16 +47,16 @@ def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
 
 def _int_in(tool: str, key: str, value, low: int, high: int) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-        raise HandsError(f"{tool}: {key} must be a whole number from {low} to {high}")
+        raise ArgError(f"{tool}: {key} must be a whole number from {low} to {high}")
     return value
 
 
 def _clean_text(tool: str, value) -> str:
     text = value.strip() if isinstance(value, str) else ""
     if not text:
-        raise HandsError(f"{tool}: text is empty")
+        raise ArgError(f"{tool}: text is empty")
     if any(ord(c) < 32 or ord(c) == 127 for c in text):
-        raise HandsError(f"{tool}: text has control characters")
+        raise ArgError(f"{tool}: text has control characters")
     return text
 
 
@@ -72,14 +72,14 @@ def _volume(value: str) -> str:
              "if v > 100 then set v to 100\nif v < 0 then set v to 0\nset volume output volume v")
         return f"volume {value}"
     if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 100:
-        raise HandsError("mac_control: volume needs a number from 0 to 100")
+        raise ArgError("mac_control: volume needs a number from 0 to 100")
     _osa(f"set volume output volume {int(value)}")
     return f"volume {int(value)}"
 
 
 def _dark_mode(value: str) -> str:
     if value not in _DARK:
-        raise HandsError("mac_control: dark_mode needs on, off or toggle")
+        raise ArgError("mac_control: dark_mode needs on, off or toggle")
     _osa(f"tell application \"System Events\" to tell appearance preferences to set dark mode to {_DARK[value]}")
     return f"dark mode {value}"
 
@@ -87,7 +87,7 @@ def _dark_mode(value: str) -> str:
 def _brightness(value: str) -> str:
     m = re.fullmatch(r"(up|down)(?: ([1-8]))?", value)
     if not m:
-        raise HandsError("mac_control: brightness needs up or down, then 1 to 8 steps")
+        raise ArgError("mac_control: brightness needs up or down, then 1 to 8 steps")
     steps = int(m.group(2) or 1)
     _osa(f'tell application "System Events"\nrepeat {steps} times\nkey code {_KEYS[m.group(1)]}\n'
          "end repeat\nend tell")
@@ -96,7 +96,7 @@ def _brightness(value: str) -> str:
 
 def _wifi(value: str) -> str:
     if value not in ("on", "off"):
-        raise HandsError("mac_control: wifi needs on or off")
+        raise ArgError("mac_control: wifi needs on or off")
     _run(["networksetup", "-setairportpower", "en0", value])
     return f"wifi {value}"
 
@@ -133,7 +133,7 @@ _HANDLERS = {
 def mac_control(args: dict) -> str:
     action = args.get("action")
     if action not in ACTIONS:
-        raise HandsError("mac_control: action is not allowed")
+        raise ArgError("mac_control: action is not allowed")
     value = args.get("value")
     return _HANDLERS[action](value if isinstance(value, str) else "")
 
@@ -154,9 +154,9 @@ def _future(tool: str, when) -> datetime:
     try:
         at = datetime.fromisoformat(when)
     except (TypeError, ValueError):
-        raise HandsError(f"{tool}: time must be ISO, like 2026-11-20T15:30:00") from None
+        raise ArgError(f"{tool}: time must be ISO, like 2026-11-20T15:30:00") from None
     if at.tzinfo is not None or at <= NOW():
-        raise HandsError(f"{tool}: time must be in the future")
+        raise ArgError(f"{tool}: time must be in the future")
     return at
 
 
@@ -178,6 +178,6 @@ def run_shortcut(args: dict) -> str:
     listed = [ln.strip() for ln in (_run(["shortcuts", "list"]).stdout or "").splitlines() if ln.strip()]
     match = next((n for n in listed if wanted and n.lower() == wanted.lower()), None)
     if match is None:
-        raise HandsError(f"no Shortcut named {wanted!r}")
+        raise ArgError(f"no Shortcut named {wanted!r}")
     _run(["shortcuts", "run", match], timeout=60)
     return f"ran Shortcut {match}"

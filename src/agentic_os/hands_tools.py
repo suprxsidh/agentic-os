@@ -18,7 +18,7 @@ from urllib.parse import quote_plus, urlparse
 from . import hands_prefs, mac_apps, meeting
 from .applescript import applescript_string
 from .config import brain_root
-from .hands_store import HandsError, get_alias, set_alias, set_pending
+from .hands_store import ArgError, HandsError, get_alias, set_alias, set_pending
 
 try:  # wezterm_launch moved from meeting to room_actions
     from . import room_actions as _launcher
@@ -70,15 +70,15 @@ def _osa(script: str) -> None:
 def check_text(tool: str, key: str, value: str) -> None:
     limit = MAX_PROMPT if key == "prompt" else MAX_TEXT
     if len(value) > limit:
-        raise HandsError(f"{tool}: arg {key!r} longer than {limit} characters")
+        raise ArgError(f"{tool}: arg {key!r} longer than {limit} characters")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
-        raise HandsError(f"{tool}: arg {key!r} has control characters")
+        raise ArgError(f"{tool}: arg {key!r} has control characters")
 
 
 def _need(tool: str, key: str, value: str) -> str:
     value = value.strip()
     if not value:
-        raise HandsError(f"{tool}: arg {key!r} is empty")
+        raise ArgError(f"{tool}: arg {key!r} is empty")
     return value
 
 
@@ -120,7 +120,7 @@ def _exact_app(name: str) -> str:
     lowered = {a.lower(): a for a in _apps()}
     hit = lowered.get(name.strip().lower())
     if hit is None:
-        raise HandsError(f"app not on the installed list: {name}")
+        raise ArgError(f"app not on the installed list: {name}")
     return hit
 
 
@@ -256,7 +256,7 @@ def arc_open(args: dict) -> str:
         hit = [t for t in titles if t.lower() == space.lower()] or \
               [t for t in titles if space.lower() in t.lower()]
         if not hit:
-            raise HandsError(f"not found: Arc Space {space!r} is not on the list")
+            raise ArgError(f"not found: Arc Space {space!r} is not on the list")
         if len(hit) > 1:
             raise _ask(f"Which Space: {' or '.join(hit)}?", "ambiguous")
         entries = [e for e in entries if e["space"] == hit[0]]
@@ -267,7 +267,7 @@ def arc_open(args: dict) -> str:
         if len(mine) == 1:
             found = mine
     if not found:
-        raise HandsError(f"not found: no Arc item matches {item!r}")
+        raise ArgError(f"not found: no Arc item matches {item!r}")
     if len(found) > 1:
         raise _ask(f"Which {item}: {' or '.join(dict.fromkeys(e['space'] for e in found))}?",
                    "ambiguous")
@@ -361,7 +361,7 @@ def open_url(args: dict) -> str:
     url = _need("open_url", "url", args["url"]).strip()
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname:
-        raise HandsError(f"open_url: {url!r} is not an http or https address")
+        raise ArgError(f"open_url: {url!r} is not an http or https address")
     # A site with saved defaults (a Space, a profile) is a logged-in site: open it there, on its
     # profile, whichever tool the model picked. The incognito default is for sites with no defaults.
     space = _site_space(url)
@@ -470,7 +470,7 @@ def play(args: dict) -> str:
     query = _need("play", "query", args["query"])
     typ = args.get("type", "song")
     if query.startswith("-"):
-        raise HandsError("play: query cannot start with '-'")
+        raise ArgError("play: query cannot start with '-'")
     ensure_sonora()
     if typ != "playlist":
         _sonora_do("play", "--search", query, "--type", typ)
@@ -481,7 +481,7 @@ def play(args: dict) -> str:
         return f"playing playlist {query} (alias)"
     hits = _hits(_sonora_do("--json", "search", "-t", "playlist", "-n", "5", query))
     if not hits:
-        raise HandsError(f"not found: no playlist matches {query!r}")
+        raise ArgError(f"not found: no playlist matches {query!r}")
     me = os.environ.get("KAI_SPOTIFY_USER", "Suprxsidh").lower()
     want = _norm_title(query)
     exact = [h for h in hits if _norm_title(str(h.get("title", ""))) == want]
@@ -511,7 +511,7 @@ def transport(args: dict) -> str:
         if action == "volume" and value is not None:
             # Never open Sonora for a volume change (bug 2026-11-20: "volume 100" opened it over YouTube).
             if not 0 <= value <= 100:
-                raise HandsError("transport: volume must be 0 to 100")
+                raise ArgError("transport: volume must be 0 to 100")
             from . import hands_mac
 
             return hands_mac.mac_control({"action": "volume", "value": str(value)}) + \
@@ -540,7 +540,7 @@ def transport(args: dict) -> str:
         return "restarted"
     if action == "volume" and value is not None:
         if not 0 <= value <= 100:
-            raise HandsError("transport: volume must be 0 to 100")
+            raise ArgError("transport: volume must be 0 to 100")
         _sonora_do("volume", str(value))
         return f"volume {value}"
     _sonora_do(action)
@@ -583,7 +583,7 @@ def _project(tool: str, name: str) -> tuple[str, str]:
     folders = project_folders()
     hit = [k for k in folders if _norm(k) == _norm(name)]
     if len(hit) != 1:
-        raise HandsError(f"project not on the list: {name}")
+        raise ArgError(f"project not on the list: {name}")
     return hit[0], folders[hit[0]]
 
 
@@ -606,7 +606,7 @@ def _wezterm_spawn(folder: str, prompt: str) -> bool:
 def claude_in_wezterm(args: dict) -> str:
     name, prompt = args["project"].strip(), args.get("prompt", "").strip()
     if prompt.startswith("-"):
-        raise HandsError("claude_in_wezterm: prompt cannot start with '-'")
+        raise ArgError("claude_in_wezterm: prompt cannot start with '-'")
     if prompt and not args.get("_confirmed"):  # a prompt is an instruction to an agent that can push or delete: one tap
         question = f"Start Claude in {name or 'home'} with: {prompt}?"
         set_pending(question, payload={"claude": {"project": name, "prompt": prompt}})
