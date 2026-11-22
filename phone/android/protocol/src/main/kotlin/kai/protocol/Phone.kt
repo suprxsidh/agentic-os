@@ -7,6 +7,8 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
     /** Short line to speak aloud, if the Mac sent one. */
     val say: String? get() = message["say"]?.takeIf { it.isJsonPrimitive }?.asString
+    /** True when the Mac says the action was simple and finished cleanly: play a tone, do not speak. Old Macs omit it. */
+    val quiet: Boolean get() = message["quiet"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)

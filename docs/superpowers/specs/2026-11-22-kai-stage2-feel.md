@@ -42,8 +42,8 @@ Terms:
 
 ## Part 4: now playing
 
-1. agentd reads now playing every 3 s while the Mac is awake and writes it to a small file.
-2. Hands reads the file (0 ms) and puts `now_playing` in the prompt Data.
+1. When the phone mic opens, the phone sends a "listening" ping. agentd then reads now playing once (about 1.5 s) while he talks, and writes it to a small file. No poller runs.
+2. Hands reads the file (0 ms) and puts `now_playing` in the prompt Data. Mac voice commands (no ping) read it in a thread started at once.
 3. A reading older than 10 s counts as unknown. This fixes a22 without trigger words.
 
 ## Part 5: follow-ups

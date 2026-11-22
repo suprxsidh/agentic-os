@@ -328,6 +328,7 @@ def tick() -> dict | None:
 
 
 SAY_PREFIX = "PHONE_SAY: "
+QUIET_PREFIX = "PHONE_QUIET: "  # hands prints this just before PHONE_SAY when the phone should only play a tone
 
 
 def _listen_url(pair: dict) -> str:
@@ -398,7 +399,12 @@ def run_command(text: str) -> tuple[bool, str]:
 
 
 def run_command_full(text: str, alts: list[str] | None = None) -> tuple[bool, str, str]:
-    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line, say).
+    """Three-value form of run_command_quiet: (ok, reply line, say)."""
+    return run_command_quiet(text, alts)[:3]
+
+
+def run_command_quiet(text: str, alts: list[str] | None = None) -> tuple[bool, str, str, bool]:
+    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line, say, quiet).
 
     HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
     exe = Path(sys.executable).with_name("agentic")
@@ -412,14 +418,17 @@ def run_command_full(text: str, alts: list[str] | None = None) -> tuple[bool, st
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
                            env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out."
+        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out.", False
     except OSError as e:
-        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start."
+        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False
     lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
-    say = ""
+    say, quiet = "", False
     if lines and lines[-1].startswith(SAY_PREFIX):
         say = lines.pop()[len(SAY_PREFIX):].strip()
-    return r.returncode == 0, (lines[-1] if lines else "No reply.")[:1000], say[:300]
+        if lines and lines[-1].startswith(QUIET_PREFIX):
+            quiet = lines.pop().endswith("1")
+    ok = r.returncode == 0
+    return ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok)
 
 
 def _drain_locked(wait: int, runner=None) -> dict:
@@ -427,7 +436,7 @@ def _drain_locked(wait: int, runner=None) -> dict:
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))
     result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0, "commands": 0}
-    runner = runner or run_command_full
+    runner = runner or run_command_quiet
     envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
     top = last
     for env in envs:
@@ -472,7 +481,7 @@ def _drain_locked(wait: int, runner=None) -> dict:
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice
             _save_pair(fresh)
             text = msg.get("text")
-            say = ""
+            say, quiet = "", False
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
@@ -483,12 +492,13 @@ def _drain_locked(wait: int, runner=None) -> dict:
                     out = runner(text.strip(), alts) if alts else runner(text.strip())
                     ok, line = out[0], out[1]
                     say = out[2] if len(out) > 2 else ""  # old two-value runners still work
+                    quiet = bool(out[3]) if len(out) > 3 else False
                 except Exception as e:  # never lose the reply
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
                 finally:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
-                  "ts": int(time.time())})
+                  "quiet": quiet, "ts": int(time.time())})
             result["commands"] += 1
         elif msg.get("type") in ("sessions", "tail", "say"):
             fresh = _paired()

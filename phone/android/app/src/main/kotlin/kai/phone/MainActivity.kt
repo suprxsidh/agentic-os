@@ -81,6 +81,11 @@ class MainActivity : FragmentActivity() {
     private var voiceNote by mutableStateOf("")
     private var speechIn: SpeechInput? = null
     private var speechOut: SpeechOutput? = null
+    private var feedback: Feedback? = null
+    /** True from the moment a command is sent until its reply arrives. */
+    private var onIt by mutableStateOf(false)
+    private val stillWorking = Runnable { if (onIt) speechOut?.speak("still working") }
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startListening()
         else voiceNote = "Microphone permission denied. Turn it on in Settings > Apps > Kai > Permissions, or type below."
@@ -99,6 +104,7 @@ class MainActivity : FragmentActivity() {
         paired = store.loadPair() != null
         speechIn = Voice.input(this)
         speechOut = Voice.output(this)
+        feedback = Feedback(this)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { if (!paired) PairScreen() else if (!onSessionsTab) Home() else SessionsTab() } } }
     }
 
@@ -125,6 +131,8 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         speechIn?.cancel()
         speechOut?.shutdown()
+        mainHandler.removeCallbacks(stillWorking)
+        feedback?.release()
         super.onDestroy()
     }
 
@@ -182,7 +190,13 @@ class MainActivity : FragmentActivity() {
                         }
                         withContext(Dispatchers.Main) {
                             inbox.add(0, "#${r.seq} $line")
-                            if (r.type == "reply") speechOut?.speak(r.say?.takeIf { it.isNotBlank() } ?: r.text ?: "")
+                            if (r.type == "reply") {
+                                onIt = false
+                                mainHandler.removeCallbacks(stillWorking)
+                                speechOut?.stop()  // drop a pending "still working"
+                                if (r.ok && r.quiet) feedback?.done()
+                                else speechOut?.speak(r.say?.takeIf { it.isNotBlank() } ?: r.text ?: "")
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -255,7 +269,10 @@ class MainActivity : FragmentActivity() {
                 if (micForReply) {
                     // Fills the box only. The user taps Send.
                     sessions.replyText = (sessions.replyText + " " + text).trim().take(SessionMessages.MAX_TEXT_CHARS)
-                } else sendCommand(text, heardAlts)
+                } else {
+                    feedback?.heard()  // before the send: instant, phone only
+                    sendCommand(text, heardAlts)
+                }
                 heardAlts = emptyList()
             }
             override fun onError(message: String) {
@@ -278,12 +295,18 @@ class MainActivity : FragmentActivity() {
     private fun sendCommand(raw: String, alts: List<String> = emptyList()) {
         val text = raw.trim().take(PhoneClient.MAX_COMMAND_CHARS)
         if (text.isEmpty()) return
+        onIt = true
+        mainHandler.removeCallbacks(stillWorking)
+        mainHandler.postDelayed(stillWorking, 4000)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val seq = phone.command(text, alts = alts)
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
-            } catch (e: Exception) { status = "Send failed: ${e.message}" }
+            } catch (e: Exception) {
+                status = "Send failed: ${e.message}"
+                withContext(Dispatchers.Main) { onIt = false; mainHandler.removeCallbacks(stillWorking) }
+            }
         }
     }
 
@@ -411,6 +434,7 @@ class MainActivity : FragmentActivity() {
             }
             Text(if (listening && partial.isEmpty()) "Listening..." else partial,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            if (onIt) Text("On it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
             OutlinedTextField(commandText, { commandText = it.take(PhoneClient.MAX_COMMAND_CHARS) },
                 label = { Text("Or type (for example: volume 30)") }, modifier = Modifier.fillMaxWidth(),

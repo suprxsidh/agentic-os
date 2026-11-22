@@ -216,10 +216,34 @@ def from_phone() -> bool:
     return os.environ.get("HANDS_SOURCE") == "phone"
 
 
+QUIET_LINE = "PHONE_QUIET: 1"
+
+
 def phone_say(say: str) -> None:
     """Phone only: the last stdout line is the spoken reply (run_command parses it)."""
     if from_phone():
         print("PHONE_SAY: " + " ".join(str(say).split())[:300], flush=True)
+
+
+QUIET_TOOLS = {"transport", "open_app", "close_app", "arc_open", "open_url", "web_search"}
+QUIET_MAC_ACTIONS = {"volume", "mute", "unmute", "brightness", "dark_mode"}
+
+
+def is_quiet(ran: list[tuple], partial: bool = False, extra: str = "", asked: bool = False) -> bool:
+    """True when every step is a simple action he can hear or see and all finished cleanly.
+    Decided from tool names, args and tool results, never from his words."""
+    steps = [r for r in ran if r[0] != "none"]
+    if not steps or partial or extra or asked:
+        return False
+    for tool, args, out in steps:
+        if tool == "mac_control":
+            if (args or {}).get("action") not in QUIET_MAC_ACTIONS:
+                return False
+        elif tool not in QUIET_TOOLS:
+            return False
+        if step_status(tool, str(out)) != "done":
+            return False
+    return True
 
 
 NO_CHECK_OK = ("none", "whatsapp_send", "confirm")  # no verifier here: whatsapp reads its own database
@@ -1013,6 +1037,8 @@ def _run(text: str) -> int:
         spoken = short_say(reply["steps"])
         if partial:
             spoken = spoken.removesuffix(", done") + ", not confirmed"
+        if from_phone() and is_quiet(ran, partial, extra):
+            print(QUIET_LINE, flush=True)  # just before PHONE_SAY: the phone plays a tone and stays silent
         phone_say(spoken + extra)  # built from what ran, never the model's say
     question = peek_sendable_question()
     if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
