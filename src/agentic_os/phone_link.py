@@ -397,13 +397,15 @@ def run_command(text: str) -> tuple[bool, str]:
     return ok, line
 
 
-def run_command_full(text: str) -> tuple[bool, str, str]:
+def run_command_full(text: str, alts: list[str] | None = None) -> tuple[bool, str, str]:
     """Run one phone command through Kai hands, as a child process. Returns (ok, reply line, say).
 
     HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
     exe = Path(sys.executable).with_name("agentic")
     argv = [str(exe) if exe.exists() else "agentic", "hands", "--", text]
     env = {**os.environ, "HANDS_SOURCE": "phone"}
+    if alts:  # other hearings of the same audio; hands treats them as hints
+        env["HANDS_ALTS"] = json.dumps(alts)
     if getattr(_CURRENT, "seq", None) is not None:  # the phone message number is the utterance id
         env["HANDS_UTTERANCE_ID"] = f"phone-{_CURRENT.seq}"
     try:
@@ -476,7 +478,9 @@ def _drain_locked(wait: int, runner=None) -> dict:
             else:
                 try:
                     _CURRENT.seq = seq
-                    out = runner(text.strip())
+                    alts = msg.get("alts")
+                    alts = [a for a in alts if isinstance(a, str)][:5] if isinstance(alts, list) else []
+                    out = runner(text.strip(), alts) if alts else runner(text.strip())
                     ok, line = out[0], out[1]
                     say = out[2] if len(out) > 2 else ""  # old two-value runners still work
                 except Exception as e:  # never lose the reply

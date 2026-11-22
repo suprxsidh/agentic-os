@@ -9,7 +9,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import java.util.Locale
 
-/** Android's own recogniser. Prefers on-device; no paid service. Call from the main thread. */
+/** Android's own recogniser. Online recogniser when there is a network, else on-device; no paid service. Call from the main thread. */
 class AndroidSpeechInput(private val context: Context) : SpeechInput {
     private var recognizer: SpeechRecognizer? = null
 
@@ -28,6 +28,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             override fun onResults(results: Bundle?) {
                 release(r)
                 val t = first(results)
+                listener.onAlternatives(all(results))
                 if (t.isNullOrBlank()) listener.onError("Heard nothing.") else listener.onFinal(t)
             }
             override fun onError(error: Int) {
@@ -50,8 +51,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)  // online by default; Android falls back offline with no network
         })
     }
 
@@ -70,6 +70,11 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
         if (recognizer === r) recognizer = null
         r.destroy()
     }
+
+    /** Every hearing, in order, trimmed, without repeats. */
+    private fun all(b: Bundle?): List<String> =
+        (b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf())
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     private fun first(b: Bundle?): String? =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()

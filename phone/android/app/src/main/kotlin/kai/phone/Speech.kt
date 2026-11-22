@@ -11,6 +11,8 @@ interface SpeechInput {
     interface Listener {
         fun onPartial(text: String)
         fun onFinal(text: String)
+        /** Other hearings of the same audio, top guess first. Called just before onFinal; may not be called. */
+        fun onAlternatives(alts: List<String>) {}
         fun onError(message: String)
     }
 }

@@ -394,6 +394,8 @@ RULES = (
     "Each step also has covers: the exact words of the user's sentence that this step does. "
     "Top level filler lists the words you judged filler, politeness or a self-correction you dropped. "
     "Every word of the sentence must be in some covers or in filler. "
+    "heard_alternatives, when present in Data, are other hearings of the same audio from speech to text: "
+    "the text is only the top guess and is often wrong. Check them before you restore a name or ask: when an alternative is a clear command and the text is not, act on that alternative. "
     "Rules: the text comes from speech to text, so fix small slips. Speech to text often mangles names of "
     "people, channels, brands and sites into ordinary words (\"Linus tech tipps\", \"mark ass brownlee\"): "
     "restore the real name you know before you pick a tool, and use the real name in args. "
@@ -467,7 +469,7 @@ RULES = (
     "transport next, never none (earlier one: prev). Stopping sound, even a bare stop, is transport pause. "
     "whatsapp_send text must be words the user said. If the user names only a thing or topic "
     "(the doc, the photo) and not the words to send, ask what to say. "
-    "Ask a question only when two answers are both likely."
+    "Ask a question only when two answers are both likely. "
 )
 
 
@@ -526,11 +528,12 @@ def _private(entry: dict, steps: list[dict], force: bool = False) -> dict:
     """Log row for a WhatsApp command: no spoken text. Name and text length only.
     force: a WhatsApp tool was tried but the reply failed parsing, so there are no steps to read."""
     wa = [x for x in steps if x["tool"] in _NO_ARG_LOG]
+    n = {"alts_n": len(_ALTS)} if _ALTS else {}  # a count only, never the alternative text
     if force:
-        return {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED}
+        return {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED, **n}
     if not wa:
         return entry
-    entry = {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED}
+    entry = {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED, **n}
     sends = [x for x in wa if x["tool"] == "whatsapp_send" and {"contact", "text"} <= set(x.get("args") or {})]
     if sends:
         entry["name"], entry["text_len"] = hands_trace.name_id(sends[0]["args"]["contact"]), len(sends[0]["args"]["text"])
@@ -584,9 +587,30 @@ def coverage_gap(text: str, reply: dict) -> list[str]:
     return list(dict.fromkeys(w for w in _words(text) if w not in seen))
 
 
+_ALTS: list[str] = []  # other hearings of the current utterance (phone speech to text); set by run/dry_run
+
+
+def clean_alts(alts, text: str = "") -> list[str]:
+    """Strings only, trimmed, deduped in order, never the top text itself, at most 5. Bad input gives []."""
+    if not isinstance(alts, (list, tuple)):
+        return []
+    top = str(text).strip().lower()
+    out: list[str] = []
+    for a in alts:
+        a = a.strip()[:500] if isinstance(a, str) else ""
+        if a and a.lower() != top and a.lower() not in {x.lower() for x in out}:
+            out.append(a)
+    return out[:5]
+
+
 def decide(text: str, pending: str | None) -> dict:
-    system = build_system(build_context())
+    ctx = build_context()
+    if _ALTS and not pending:
+        ctx["heard_alternatives"] = list(_ALTS)
+    system = build_system(ctx)
     user = f"Open question: {pending}\nUser answer: {text}" if pending else text
+    if "heard_alternatives" in ctx:  # said again next to the sentence: the cheap tier otherwise trusts the text
+        user += f"\n[Other hearings of the same audio, same order as heard_alternatives in Data: {json.dumps(ctx['heard_alternatives'])}]"
     fast = os.environ.get("HANDS_FAST", "cheap")
     smart = os.environ.get("HANDS_SMART", "smart")
     reason, cheap = "bad_json", None
@@ -659,28 +683,30 @@ def decide(text: str, pending: str | None) -> dict:
     return {**smart_reply, "tier": smart}
 
 
-def dry_run(text: str) -> dict:
+def dry_run(text: str, alts: list[str] | None = None) -> dict:
     """Build context, call the model, validate. Execute nothing, post no banner, keep pending."""
     import time as _time
 
-    global _DRY
+    global _DRY, _ALTS
     start = _time.monotonic()
     _DRY = True
+    _ALTS = clean_alts(alts, text)
     try:
         reply = decide((text or "").strip(), None)
     finally:
         _DRY = False
+        _ALTS = []
     return {"text": text, "tier": reply["tier"], "elapsed_s": round(_time.monotonic() - start, 2),
             "steps": reply["steps"], "say": reply["say"], "ask": reply["ask"], "unsure": reply.get("unsure")}
 
 
-def run_dry(text: str) -> int:
+def run_dry(text: str, alts: list[str] | None = None) -> int:
     text = (text or "").strip()
     if not text:
         print("No speech heard.")
         return 1
     try:
-        print(json.dumps(dry_run(text), indent=1))
+        print(json.dumps(dry_run(text, alts), indent=1))
     except HandsError:
         print(f"Kai could not decide: {text}")
         return 1
@@ -743,8 +769,17 @@ def _seen_store(seen: dict, uid: str) -> None:
         pass
 
 
-def run(text: str, utterance_id: str | None = None) -> int:
+def run(text: str, utterance_id: str | None = None, alts: list[str] | None = None) -> int:
+    global _ALTS
     text = (text or "").strip()
+    _ALTS = clean_alts(alts, text)
+    try:
+        return _run_once(text, utterance_id)
+    finally:
+        _ALTS = []
+
+
+def _run_once(text: str, utterance_id: str | None) -> int:
     uid = _utterance_id(text, utterance_id)
     lock = _take_lock()
     if lock is None:

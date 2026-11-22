@@ -248,13 +248,15 @@ class MainActivity : FragmentActivity() {
         listening = true
         speechIn?.start(object : SpeechInput.Listener {
             override fun onPartial(text: String) { partial = text }
+            override fun onAlternatives(alts: List<String>) { heardAlts = alts }
             override fun onFinal(text: String) {
                 listening = false
                 partial = ""
                 if (micForReply) {
                     // Fills the box only. The user taps Send.
                     sessions.replyText = (sessions.replyText + " " + text).trim().take(SessionMessages.MAX_TEXT_CHARS)
-                } else sendCommand(text)
+                } else sendCommand(text, heardAlts)
+                heardAlts = emptyList()
             }
             override fun onError(message: String) {
                 listening = false
@@ -271,12 +273,14 @@ class MainActivity : FragmentActivity() {
         sendCommand(text)
     }
 
-    private fun sendCommand(raw: String) {
+    private var heardAlts: List<String> = emptyList()
+
+    private fun sendCommand(raw: String, alts: List<String> = emptyList()) {
         val text = raw.trim().take(PhoneClient.MAX_COMMAND_CHARS)
         if (text.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val seq = phone.command(text)
+                val seq = phone.command(text, alts = alts)
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) { status = "Send failed: ${e.message}" }

@@ -491,6 +491,9 @@ def main(argv: list[str] | None = None) -> int:
     p_hands.add_argument("--id", dest="utterance_id", default=None,
                          help="id of the dictation or phone message; the same id inside 10 s runs once")
 
+    p_hands.add_argument("--alts", default=None,
+                         help="JSON list of other speech to text hearings of the same audio (or env HANDS_ALTS)")
+
     args = ap.parse_args(argv)
     if args.cmd == "doctor":
         from . import doctor
@@ -501,11 +504,15 @@ def main(argv: list[str] | None = None) -> int:
 
         text = " ".join(args.text)
         uid = args.utterance_id or os.environ.get("HANDS_UTTERANCE_ID") or None
+        try:
+            alts = json.loads(args.alts or os.environ.get("HANDS_ALTS") or "[]")
+        except ValueError:
+            alts = []
         if args.dry_run:
-            return hands.run_dry(text)
+            return hands.run_dry(text, alts) if alts else hands.run_dry(text)
         hands.DETACH_VERIFY = True  # checks run in a child process after this one exits: no wait
         try:
-            return hands.run(text, utterance_id=uid)
+            return hands.run(text, utterance_id=uid, **({"alts": alts} if alts else {}))
         finally:
             hands.DETACH_VERIFY = False
     if args.cmd == "phone":

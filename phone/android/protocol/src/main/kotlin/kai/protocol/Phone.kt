@@ -59,10 +59,14 @@ class PhoneClient(
         send(mapOf("type" to "ping", "text" to text), expiresIn, forceSeq)
 
     /** Sends typed text to Kai hands on the Mac. The reply comes back as type "reply" with the same ack. */
-    fun command(text: String, expiresIn: Long = 7 * 86400): Long {
+    fun command(text: String, expiresIn: Long = 7 * 86400, alts: List<String> = emptyList()): Long {
         val t = text.trim()
         if (t.isEmpty() || t.length > MAX_COMMAND_CHARS) throw ProtocolException("command must be 1-$MAX_COMMAND_CHARS characters")
-        return send(mapOf("type" to "command", "text" to t), expiresIn)
+        // Other speech to text hearings; the text above stays the top guess. An old Mac ignores the field.
+        val a = alts.map { it.trim().take(MAX_COMMAND_CHARS) }.filter { it.isNotEmpty() && it != t }.distinct().take(5)
+        val msg = mutableMapOf<String, Any?>("type" to "command", "text" to t)
+        if (a.isNotEmpty()) msg["alts"] = a
+        return send(msg, expiresIn)
     }
 
     /** Sends any signed message (Sessions tab shapes). Returns the seq; the Mac echoes it as `ack`. */
