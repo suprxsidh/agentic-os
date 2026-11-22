@@ -336,18 +336,11 @@ def _cap_reply(text: str, sentences: int, chars: int) -> str:
     return text
 
 
-_LIVE_Q = re.compile(
-    r"\b(did|have|has|had)\s+(i|we|it|you)\b.*\b(test|tested|try|tried|run|ran|play|played|"
-    r"check|checked|use|used|ship|shipped|deploy|deployed|release|released)\b", re.I)
-
-
-def _proof_hint(text: str) -> str:
-    """A reminder line for "did I test X" asks: unit tests are not a live test."""
-    if _LIVE_Q.search(text or ""):
-        return ("\nCheck: he asks if something really happened. Unit tests or a build are not "
-                "a live test. If the text does not say he did it live, say you do not know "
-                "and ask him one question.")
-    return ""
+def _proof_hint() -> str:
+    """Standing rule for the manager call. The model decides if his text asks it."""
+    return ("\nCheck: if he asks whether something really happened, unit tests or a build are "
+            "not a live test. If the text does not say he did it live, say you do not know "
+            "and ask him one question.")
 
 
 def _path_line(brain_root: Path, project: str) -> str:
@@ -460,7 +453,7 @@ def say_many(brain_root: Path, projects: list[str], text: str, chain,
     if live:
         owner = ((f"\n\n{history}" if history else "") +
                  f"\n\nKai's voice: {voice_lines(brain_root)}" +
-                 f"\n\nHe says: {_one_line(text)}{_proof_hint(text)}")
+                 f"\n\nHe says: {_one_line(text)}{_proof_hint()}")
         reply = _complete(brain_root, chain, _MANY_SYSTEM, "\n\n".join(blocks[p] for p in live) + owner,
                           today, many_reserve(len(live)))
         if reply is None:
@@ -494,21 +487,15 @@ def broadcast(brain_root: Path, text: str, chain, today: date) -> dict[str, str]
 # ---- walk-through: Kai asks the state of each project, one at a time ---------------
 
 
-_BIG = re.compile(r"\b(app|platform|system|engine|pipeline|agent|dashboard|game|backend|"
-                  r"full|multi|service)\b", re.I)
-
-
 def ideas_path(brain_root: Path) -> Path:
     env = os.environ.get("KAI_IDEAS_FILE")
     return Path(env) if env else brain_root / "ideas.md"
 
 
-def idea_size(text: str) -> str:
-    """S, M or L, by code, from length and big words. A guess, not a promise."""
-    n = len(text.split())
-    if _BIG.search(text) and n > 12:
-        return "L"
-    return "S" if n <= 14 and not _BIG.search(text) else "M"
+def norm_size(v) -> str:
+    """The model fills the idea size. Anything but S, M or L becomes M."""
+    v = str(v or "").strip().upper()
+    return v if v in ("S", "M", "L") else "M"
 
 
 def _plain(note: str, project: str = "", **kw) -> dict:

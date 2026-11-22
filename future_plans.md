@@ -140,3 +140,5 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 6. Esc once does not clear typed text in Claude's box. Consider a "clear line" button.
 7. Not tested live: Mic and speech, a real permission prompt (auto mode skips them), the lock window reprompt, work-pane filter on a real work pane.
 - Trust-folder menu (and similar arrow-only menus) ignore the 1/2/3 keys: the phone has no Up/Down buttons, so it cannot answer them. Add Up and Down buttons to the detail screen (tap rule applies). Found 2026-11-20.
+
+- 2026-11-22 Kai: give the model what is playing now (Sonora state, browser video state) so "skip this" / "stop" resolve without trigger words. Cost today: +1.5 s per command if read serially (0.6 s tabs, 0.9 s Sonora); needs a cached or parallel read. Eval case a22.

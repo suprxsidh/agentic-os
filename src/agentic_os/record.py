@@ -366,7 +366,7 @@ def _resolve_plain(root: Path, name: str) -> str | None:
 def apply_idea(ctx: Ctx, u: dict) -> None:
     text = managers._one_line(u["text"])
     proj = f" ({u['project']})" if u.get("project") else ""
-    line = f"- {ctx.today.isoformat()} [{meeting.idea_size(text)}]{proj} {text}"
+    line = f"- {ctx.today.isoformat()} [{meeting.norm_size(u.get('size'))}]{proj} {text}"
     file_append(ctx, meeting.ideas_path(ctx.root), line, "idea")
 
 
@@ -783,6 +783,7 @@ def validate(root: Path, raw: list, today: date, default_project: str | None = N
             if len(text.split()) < 3:
                 asks.append("What is the idea? Say it in one line.")
                 continue
+            u["size"] = meeting.norm_size(item.get("size"))
         else:  # decision, preference, fact
             if not text:
                 continue

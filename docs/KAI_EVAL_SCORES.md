@@ -35,3 +35,4 @@ Later parts must not lower it. Run: `uv run python scripts/hands_eval_score.py`.
 
 Noise rule (from 2026-11-22): a part regresses when a case fails in 2 of 2 runs and passed before.
 | 2026-11-22 | part 5 | 96/108 | 88% | coverage check; no false escalation on 5 everyday commands (1.8-2.7 s) |
+| 2026-11-22 | part 6 | 95, 98, 98, 95 /108 | 88-91% | 4 runs; stop now pauses; a22 skip this still none (needs playing state, see future_plans) |

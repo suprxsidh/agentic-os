@@ -48,7 +48,7 @@ _ROUTER_SYSTEM = (
     "Your voice: {voice} "
     "Split his message into items, in the order he said them. Every question and every "
     "request gets its own item. Never drop one. Reply with ONLY a JSON list, no other text: "
-    '[{{"project": "name or null", "kind": "...", "text": "...", "what": "only for remember and confirm", "date": "only for a deadline", "id": "only for inbox_answer", "how": "only for app_add", "value": "only for app_add", "open_work": "only for set_status done or closed", "list": "only for portfolio", "need_detail": "only for portfolio"}}, ...]. '
+    '[{{"project": "name or null", "kind": "...", "text": "...", "what": "only for remember and confirm", "date": "only for a deadline", "size": "only for an idea: S, M or L build size", "id": "only for inbox_answer", "how": "only for app_add", "value": "only for app_add", "open_work": "only for set_status done or closed", "list": "only for portfolio", "need_detail": "only for portfolio"}}, ...]. '
     "Use only project names from the project list. Kinds: "
     "answer = a question about one project. text = his question, rewritten to stand alone "
     "(name the project, resolve words like it or that from the recent chat). The project's "
@@ -341,6 +341,7 @@ def validate(reply: str, names: dict[str, str], een: set[str] | None = None,
             what = str(it.get("what") or "fact").strip().lower()
             extra["what"] = what if what in room_actions.SAVE_WHAT else "fact"
             extra["date"] = str(it.get("date") or "").strip()
+            extra["size"] = meeting.norm_size(it.get("size"))
         if kind == "confirm":
             what = str(it.get("what") or "").strip().lower()
             extra["what"] = what if what in CONFIRM_WHAT else ""
@@ -477,7 +478,7 @@ def ask_manager(brain_root: Path, project: str, question: str, chain, today: dat
     if hist:
         user += f"\n{hist}"
     user += f"\nKai's voice: {meeting.voice_lines(brain_root)}\nHe asks: {_one_line(question)}" \
-        f"{meeting._proof_hint(question)}"
+        f"{meeting._proof_hint()}"
     reply = meeting._complete(brain_root, chain, system, user, today, ANSWER_RESERVE, ROOM_TIER)
     if reply is None:
         return meeting.OUT_OF_BUDGET
@@ -754,7 +755,8 @@ def run_item(brain_root: Path, it: dict, chain, today: date, hist: str,
             return room_actions.propose_commit(brain_root, proj, today), True, []
         if kind == "remember":
             return room_actions.propose_remember(brain_root, proj, it.get("what", "fact"), text,
-                                                 quote or text, today, it.get("date", "")), True, []
+                                                 quote or text, today, it.get("date", ""),
+                                                 it.get("size", "")), True, []
         if kind == "confirm":
             out, rows = confirm_any(brain_root, proj, text, it.get("what", ""), today)
             return out, True, rows

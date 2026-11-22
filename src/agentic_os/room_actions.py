@@ -105,13 +105,13 @@ def propose_commit(root: Path, project: str, today: date) -> str:
 
 # ---- remember: propose, then save on yes ------------------------------------------------------
 def propose_remember(root: Path, project: str, what: str, text: str, quote: str,
-                     today: date, due: str = "") -> str:
+                     today: date, due: str = "", size: str = "") -> str:
     """Check the item with record.validate, store it as the one pending save, ask yes/no.
     due = YYYY-MM-DD, only for a deadline."""
     if what not in SAVE_WHAT:
         what = "fact"
     ups, asks = record.validate(root, [{"kind": what, "project": project, "text": text,
-                                        "date": due}], today)
+                                        "date": due, "size": size}], today)
     if not ups:
         return " ".join(asks) or "I have nothing to save from that."
     meeting.save_pending_set(root, {"updates": ups, "quote": quote, "source": "room"})
