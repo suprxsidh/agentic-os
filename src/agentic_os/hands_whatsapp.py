@@ -137,9 +137,20 @@ def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
 
 
 # ---- resolving a name ----
-def _ask(question: str, text: str, alias: str, options: list[str] | None = None) -> HandsError:
-    set_pending(question, payload={"text": text, "alias": alias}, waiting_tool="whatsapp_send", options=options)
+def _ask(question: str, text: str, alias: str, options: list[str] | None = None, contact: str | None = None) -> HandsError:
+    payload = {"text": text, "alias": alias}
+    if contact:  # "What should I say?": the contact stays here, the answer is the text
+        payload["contact"] = contact
+    set_pending(question, payload=payload, waiting_tool="whatsapp_send", options=options)
     return HandsError(question)
+
+
+_PLACEHOLDERS = {"", "saved", "saved text", "saved message", "the saved text", "the saved message", "placeholder", "tbd", "none"}
+
+
+def _is_placeholder(text) -> bool:
+    """Empty, blank or a stand-in word (the model wrote "saved" for text that code holds)."""
+    return not isinstance(text, str) or text.strip().strip("<>[]()\"'`.*_-").strip().lower() in _PLACEHOLDERS
 
 
 def _or_list(names: list[str]) -> str:
@@ -305,12 +316,17 @@ def _saved_front_app() -> str:
 
 def whatsapp_send(args: dict) -> str:
     """Prepare a message. Saves {number, text, name}. Never sends."""
-    spoken, text = args["contact"].strip(), args["text"]
+    spoken, text = args["contact"].strip(), args.get("text", "")
     saved = take_pending_payload()
     follow_up = bool(saved and saved.get("alias") and "number" not in saved and "text" in saved)
     if follow_up:
-        text = saved["text"]  # the saved text wins over what the model repeats
+        if not _is_placeholder(saved["text"]):
+            text = saved["text"]  # the saved text wins over what the model repeats
         original = saved["alias"]
+        if saved.get("contact"):  # answering "What should I say to X?": X is kept, the answer is the text
+            spoken = saved["contact"]
+    if _is_placeholder(text):  # never prepare an empty or stand-in message
+        raise _ask(f"What should I say to {spoken}?", "", original if follow_up else spoken, contact=spoken)
     contacts = CONTACTS_READER()
     found = _candidates(contacts, spoken)
     if not found:
@@ -457,6 +473,8 @@ def _send(payload: dict) -> str:
 
 def _send_in_front(payload: dict) -> str:
     name, text = payload["name"], payload["text"]
+    if not isinstance(text, str) or not text.strip():  # defence in depth: never press Return on an empty box
+        raise HandsError("Nothing to send: the message is empty")
     digits = re.sub(r"\D", "", payload["number"])
     _log(name, text)
     since = time.time() - 2

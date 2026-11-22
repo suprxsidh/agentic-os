@@ -147,3 +147,4 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 ## Next after stage 2 (2026-11-22, his order)
 - Stage 3: phone app UI redesign. "once functionality is set, ui next, pretier ui will make me wanna use it too".
 - Masters watcher (July idea): parked. He does Masters work in the Claude desktop app; Claude Code data on it is stale.
+- 2026-11-22 Kai: an `unsure` ("did you mean X?") reply while a WhatsApp payload is pending still replaces the saved message. Carry it inside the unsure payload.

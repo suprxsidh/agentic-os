@@ -638,7 +638,7 @@ def pending_block(question: str, meta: dict | None) -> str:
         block["waiting_tool"] = meta["waiting_tool"]
         block["saved_by_code"] = ("every other part of the request (such as a message) is already saved and code fills it. "
                                   "Never ask for it. Call waiting_tool with the answer in the arg it asked about, "
-                                  "and the word saved in any other required text arg")
+                                  "and an empty string in any other required text arg. Never write a placeholder word")
     if meta.get("options"):
         block["options"] = meta["options"]
     return json.dumps(block)
@@ -963,7 +963,8 @@ def _run(text: str) -> int:
                 if reply.get("unsure"):  # a yes re-runs this request with the guess (see run_guess)
                     set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text}})
                 else:
-                    set_pending(reply["ask"])
+                    # a model question never drops the saved payload, waiting tool or options
+                    set_pending(reply["ask"], payload=saved_payload, **saved_meta)
             line = reply["ask"]
             hands_trace.note(outcome="ask")
         else:
