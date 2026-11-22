@@ -309,9 +309,15 @@ def aliases(brain_root: Path) -> dict[str, str]:
 
 def folder_notes(brain_root: Path) -> set[str]:
     """Notes that stand for a folder of projects, never a project to work on."""
+    from .project_list import folder_kind
+
     extra = _alias_file(brain_root).get("_folders")
-    return set(DEFAULT_FOLDER_NOTES) | {x for x in (extra if isinstance(extra, list) else [])
-                                         if isinstance(x, str)}
+    out = set(DEFAULT_FOLDER_NOTES) | {x for x in (extra if isinstance(extra, list) else [])
+                                       if isinstance(x, str)}
+    for name, path in project_paths(brain_root).items():      # a note whose folder holds projects
+        if os.path.isdir(path) and folder_kind(path) == "container":
+            out.add(name)
+    return out
 
 
 def _project_for_cwd(paths: dict[str, str], cwd: str) -> str | None:

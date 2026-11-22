@@ -554,25 +554,23 @@ def _roots() -> list[Path]:
     return [Path(p).expanduser() for p in parts if p]
 
 
-def project_folders() -> dict[str, str]:
-    """project name -> existing folder. Brain notes with a Path line, plus folders in the roots."""
+def project_entries() -> list[dict]:
+    """Every folder Kai knows: {kind, path, name}, kind "project" or "container"."""
+    from . import project_list
     from .managers import project_paths
 
-    out: dict[str, str] = {}
-    for root in _roots():
-        try:
-            for d in sorted(root.iterdir()):
-                if d.is_dir() and not d.name.startswith("."):
-                    out[d.name] = str(d)
-        except OSError:
-            continue
     try:
-        for name, folder in project_paths(Path(brain_root())).items():
-            if os.path.isdir(folder):
-                out[name] = folder
+        brain = project_paths(Path(brain_root()))
     except OSError:
-        pass
-    return out
+        brain = {}
+    return project_list.list_entries(_roots(), brain)
+
+
+def project_folders() -> dict[str, str]:
+    """project name -> existing folder. Containers (folders of projects) are left out."""
+    from . import project_list
+
+    return project_list.projects_only(project_entries())
 
 
 def _norm(s: str) -> str:

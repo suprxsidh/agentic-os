@@ -155,14 +155,85 @@ def _is_claude(p: dict) -> bool:
     return bool(tty) and "claude" in _foreground_commands(tty)
 
 
+def _process_table() -> list[dict]:
+    """All processes: pid, ppid, tty, program path. [] when ps fails."""
+    try:
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,tty=,comm="], capture_output=True, text=True,
+                           timeout=WEZTERM_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    rows = []
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append({"pid": int(parts[0]), "ppid": int(parts[1]), "tty": parts[2], "comm": parts[3]})
+    return rows
+
+
+def _proc_cwd(pid: int) -> str:
+    try:
+        r = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True,
+                           text=True, timeout=WEZTERM_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return next((ln[1:] for ln in r.stdout.splitlines() if ln.startswith("n")), "")
+
+
+def _terminal_app(pid: int, table: dict[int, dict]) -> str:
+    """Name of the app (from the nearest ancestor inside an .app bundle) that hosts a process."""
+    seen = set()
+    while pid in table and pid not in seen:
+        seen.add(pid)
+        head, sep, _ = table[pid]["comm"].partition(".app/")
+        if sep:
+            return head.rsplit("/", 1)[-1]
+        pid = table[pid]["ppid"]
+    return "unknown terminal"
+
+
+def other_terminal_sessions(covered_ttys: set[str]) -> list[dict]:
+    """Claude processes on a tty that WezTerm does not drive (Terminal, iTerm, Ghostty, an IDE
+    terminal). Listed read-only: they cannot be read or typed into. One entry per tty."""
+    procs = _process_table()
+    table = {p["pid"]: p for p in procs}
+    out, seen_tty = [], set()
+    for p in sorted(procs, key=lambda x: x["pid"]):
+        tty = p["tty"]
+        if Path(p["comm"]).name != "claude" or tty in ("??", "?", "") or tty in seen_tty:
+            continue
+        if tty.removeprefix("/dev/") in covered_ttys:
+            continue
+        seen_tty.add(tty)
+        cwd = _proc_cwd(p["pid"])
+        out.append({"pane_id": -p["pid"], "title": "", "cwd": cwd, "is_work": is_work_cwd(cwd),
+                    "read_only": True, "terminal": _terminal_app(p["pid"], table)})
+    return out
+
+
 def list_sessions() -> list[dict]:
-    """Panes whose foreground process is `claude`."""
-    rows = [_pane_info(p) for p in _panes() if _is_claude(p)]
+    """Claude sessions: WezTerm panes whose foreground process is `claude` (one entry per pane and
+    per tty), then Claude in other terminal apps, marked read_only."""
+    try:
+        panes = _panes()
+    except SessionError:
+        panes = []                       # WezTerm not running: other terminals still count
+    rows, seen_pane, seen_tty = [], set(), set()
+    for p in panes:
+        tty = (p.get("tty_name") or "").removeprefix("/dev/")
+        if p["pane_id"] in seen_pane or (tty and tty in seen_tty) or not _is_claude(p):
+            continue
+        seen_pane.add(p["pane_id"])
+        seen_tty.add(tty)
+        rows.append({**_pane_info(p), "read_only": False, "terminal": "WezTerm"})
+    covered = {(p.get("tty_name") or "").removeprefix("/dev/") for p in panes} - {""}
+    rows += other_terminal_sessions(covered)
     pl.log_event("claude_list", ok=True, count=len(rows))
     return rows
 
 
 def _find_claude_pane(pane_id: int) -> dict:
+    if pane_id < 0:
+        raise SessionError("that session runs in another terminal app: read-only, Kai cannot read or type there")
     for p in _panes():
         if p["pane_id"] == pane_id:
             if not _is_claude(p):
@@ -436,11 +507,16 @@ def phone_sessions() -> list[dict]:
     panes = []
     for s in sorted(list_sessions(), key=lambda x: x["pane_id"]):
         try:
+            if s.get("read_only"):
+                raise SessionError("read-only")
             state, last = _state_and_last(_get_text(s["pane_id"], 15))
         except SessionError:
             state, last = "unknown", ""
         row = {"pane_id": s["pane_id"], "title": s["title"], "folder": _home_short(s["cwd"]),
                "state": state, "last": last, "is_work": s["is_work"], "kind": "pane"}
+        if s.get("read_only"):
+            row["read_only"] = True
+            row["terminal"] = s.get("terminal", "")
         panes.append((s, row))
 
     def take(s: dict, row: dict, t: dict) -> None:

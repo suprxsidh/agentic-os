@@ -55,6 +55,7 @@ def fake(monkeypatch, tmp_path):
     f = Fake()
     monkeypatch.setattr(cs, "_wezterm", f.wezterm)
     monkeypatch.setattr(cs, "_foreground_commands", f.fg)
+    monkeypatch.setattr(cs, "_process_table", lambda: [])     # no real ps: no other terminals
     monkeypatch.setenv("PHONE_LOG_PATH", str(tmp_path / "phone_log.jsonl"))
     monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
     f.log = tmp_path / "phone_log.jsonl"
