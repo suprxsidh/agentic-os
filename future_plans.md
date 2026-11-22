@@ -142,3 +142,4 @@ Explicit decisions reserved for user: (a) ~~voice at all~~ DECIDED — hold for 
 - Trust-folder menu (and similar arrow-only menus) ignore the 1/2/3 keys: the phone has no Up/Down buttons, so it cannot answer them. Add Up and Down buttons to the detail screen (tap rule applies). Found 2026-11-20.
 
 - 2026-11-22 Kai: give the model what is playing now (Sonora state, browser video state) so "skip this" / "stop" resolve without trigger words. Cost today: +1.5 s per command if read serially (0.6 s tabs, 0.9 s Sonora); needs a cached or parallel read. Eval case a22.
+- 2026-11-22 Tests: phone/relay tests leave orphan `wrangler dev` servers (ppid 1) when safe_pytest kills a run at its time cap; found 2 alive 13 h and 38 h. Fix: safe_pytest kills the whole process group.

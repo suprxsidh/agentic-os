@@ -22,6 +22,15 @@ _MSG_WORDS = re.compile(r"\b(message|text|tell|send|whatsapp|say)\b", re.I)  # p
 _state: dict = {}
 
 
+def _version() -> str:
+    try:
+        from . import code_version
+
+        return code_version.current()
+    except Exception:
+        return "unknown"
+
+
 def _path() -> Path:
     return Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
 
@@ -85,7 +94,7 @@ def finish(rc: int) -> None:
     try:
         notes = _state["notes"]
         row = {"kind": "result", "schema": SCHEMA, "cmd": _state["cmd"], "ts": _state["ts"],
-               "source": _state["source"], "text": _text_for_log(), "rc": rc,
+               "source": _state["source"], "version": _version(), "text": _text_for_log(), "rc": rc,
                "total_ms": int((time.monotonic() - _state["t0"]) * 1000), "steps": _state["steps"], **notes}
         path = _path()
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -118,7 +118,29 @@ def _install_edit_menu(app) -> None:
     app.setMainMenu_(main_menu)
 
 
+def _watch_code_version() -> None:
+    """Record the version agentd started with. Warn once (stderr, so the launchd log) when code on disk is newer."""
+    import sys
+    import threading
+
+    from .. import code_version
+
+    rec = code_version.record_start()
+
+    def check() -> None:
+        if code_version.is_stale(rec["started"]):
+            print(f"agentd WARNING: code on disk is newer than the code running ({rec['version']}). "
+                  "Restart: launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd", file=sys.stderr, flush=True)
+            return
+        t = threading.Timer(300, check)
+        t.daemon = True
+        t.start()
+
+    check()
+
+
 def main() -> None:
+    _watch_code_version()
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     _install_edit_menu(app)

@@ -85,6 +85,34 @@ MAY_LAUNCH: dict[str, object] = {
 }
 RUNNING_APPS = hands_tools.running_apps  # tests replace this
 
+# What each tool needs from outside. `agentic doctor` checks these, read-only. A need is one of:
+#   ("binary", name_or_path)
+#   ("permission", "automation" | "accessibility", target_app)   (accessibility: target_app is "")
+#   ("app_setting", app, setting_key)   (setting_key is a check in doctor.SETTING_CHECKS)
+_SONORA = hands_tools._sonora()[0]
+_OSA = ("binary", "osascript")
+_ARC = ("permission", "automation", "Arc")
+_ARC_JS = ("app_setting", "Arc", "allow_js_apple_events")
+NEEDS: dict[str, list[tuple]] = {
+    "open_app": [("binary", "open")],
+    "close_app": [_OSA],
+    "arc_open": [_OSA, _ARC],
+    "web_search": [("binary", "open")],
+    "open_url": [("binary", "open")],
+    "play": [("binary", _SONORA)],
+    "transport": [("binary", _SONORA), _OSA, _ARC, _ARC_JS],
+    "claude_in_wezterm": [("binary", "wezterm"), ("binary", "claude")],
+    "antigravity_open": [("binary", "open")],
+    "whatsapp_send": [_OSA, ("permission", "accessibility", ""), ("permission", "automation", "System Events"),
+                      ("permission", "automation", "Contacts")],
+    "confirm": [_OSA, ("permission", "accessibility", ""), ("permission", "automation", "System Events")],
+    "remember_name": [_OSA, ("permission", "automation", "Contacts")],
+    "mac_control": [_OSA],
+    "run_shortcut": [("binary", "shortcuts")],
+    "reminder": [_OSA, ("permission", "automation", "Reminders")],
+    "find_file": [("binary", "mdfind")],
+}
+
 
 def _may_launch(tool: str, args: dict) -> set[str] | None:
     """Lowercase app names the step may start. None means any app."""

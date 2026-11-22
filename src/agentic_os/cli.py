@@ -482,6 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     p_claude.add_argument("pane", nargs="?", type=int)
     p_claude.add_argument("text", nargs="*")
 
+    sub.add_parser("doctor", help="check what Kai's tools need (binaries, permissions, settings) and agentd's code version")
     p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
     p_hands.add_argument("text", nargs="*")
     p_hands.add_argument("--dry-run", action="store_true",
@@ -491,6 +492,10 @@ def main(argv: list[str] | None = None) -> int:
                          help="id of the dictation or phone message; the same id inside 10 s runs once")
 
     args = ap.parse_args(argv)
+    if args.cmd == "doctor":
+        from . import doctor
+
+        return doctor.main()
     if args.cmd == "hands":
         from . import hands
 
