@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ from urllib.parse import quote
 
 from .config import brain_root
 from . import hands_trace
-from .hands_store import (ArgError, HandsError, get_alias, peek_sendable_question, set_alias, set_pending,
+from .hands_store import (ArgError, HandsError, get_alias, peek_payload, peek_sendable_question, set_alias, set_pending,
                           take_pending_payload)
 
 WAIT_S = 5
@@ -347,7 +348,8 @@ def whatsapp_send(args: dict) -> str:
         set_alias(original, contact["name"])
     _remember_front_app()
     question = f"Send to {contact['name']}: {text}?"
-    set_pending(question, payload={"number": number, "text": text, "name": contact["name"]},
+    set_pending(question, payload={"number": number, "text": text, "name": contact["name"],
+                                   "id": secrets.token_hex(4)},  # the phone card carries this id; a tap must match it
                 waiting_tool="confirm")  # live 2026-11-22: "whatsapp_send" here re-prepared on every reply, even "play"
     return question
 
@@ -516,6 +518,16 @@ def confirm(args: dict) -> str:
     if not said_yes or not payload or not all(k in payload for k in ("number", "text", "name")):
         return "Okay, nothing sent."
     return _send(payload)
+
+
+def confirm_tap(card_id: str, answer: str) -> tuple[bool, str]:
+    """A signed tap from the phone card. (False, reason) when the card is not the saved message: nothing
+    is sent and the saved message stays. Otherwise (True, confirm's own result text)."""
+    payload = peek_payload()
+    if not card_id or not payload or not isinstance(payload.get("id"), str) or payload["id"] != card_id \
+            or not all(k in payload for k in ("number", "text", "name")):
+        return False, "That card is old. Nothing sent."
+    return True, confirm({"answer": "yes" if answer == "yes" else "no"})
 
 
 def confirm_button(question: str, choice: str) -> str:

@@ -207,9 +207,12 @@ def _check_unsure(raw) -> dict | None:
 
 
 # ---- banner ----
-# Tier 2 (spec 2026-11-19-kai-phone-app): these need a signed tap on the phone (block 3). Until then the
-# phone cannot run them, and a phone command never answers a question the Mac is holding.
-PHONE_HELD_TOOLS = ("whatsapp_send", "confirm", "claude_in_wezterm")
+# Tier 2 (spec 2026-11-19-kai-phone-app): these need a signed tap on the phone. A phone command answers
+# the pending question like Mac voice does. whatsapp_send is NOT held: from the phone it only prepares the
+# message and returns a card; the send itself needs a signed `confirm` message with tap=true (see _run_tap).
+# confirm with answer yes stays held: a spoken or typed yes from the phone is never enough.
+PHONE_HELD_TOOLS = ("confirm", "claude_in_wezterm")
+CARD_PREFIX = "PHONE_CONFIRM: "  # printed just before PHONE_SAY: the card for the phone's Send and Cancel buttons
 
 
 def from_phone() -> bool:
@@ -223,6 +226,29 @@ def phone_say(say: str) -> None:
     """Phone only: the last stdout line is the spoken reply (run_command parses it)."""
     if from_phone():
         print("PHONE_SAY: " + " ".join(str(say).split())[:300], flush=True)
+
+
+def phone_card() -> bool:
+    """Phone only: print the card for the saved WhatsApp message (exact recipient and text, one id)."""
+    payload = peek_payload()
+    if not from_phone() or not payload or not payload.get("id") \
+            or not all(isinstance(payload.get(k), str) and payload[k] for k in ("name", "text")):
+        return False
+    print(CARD_PREFIX + json.dumps({"kind": "whatsapp", "to": payload["name"], "text": payload["text"],
+                                    "id": payload["id"]}, ensure_ascii=False), flush=True)
+    return True
+
+
+def _phone_held(steps: list[dict]) -> list[str]:
+    """Phone steps that need a tap. confirm with anything but yes only drops a message, so it may run."""
+    out = []
+    for s in steps:
+        if s["tool"] not in PHONE_HELD_TOOLS:
+            continue
+        if s["tool"] == "confirm" and str((s.get("args") or {}).get("answer", "")).strip().lower() != "yes":
+            continue
+        out.append(s["tool"])
+    return out
 
 
 QUIET_TOOLS = {"transport", "open_app", "close_app", "arc_open", "open_url", "web_search"}
@@ -933,9 +959,11 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="no_speech")
         return _fail("No speech heard.")
     try:
-        saved_payload = None if from_phone() else peek_payload()  # take_pending_full keeps it; restore needs it
-        saved_meta = {} if from_phone() else peek_pending_meta()
-        taken = None if from_phone() else take_pending_full()
+        if from_phone() and os.environ.get("HANDS_TAP"):
+            return _run_tap(os.environ["HANDS_TAP"])
+        saved_payload = peek_payload()  # take_pending_full keeps it; restore needs it
+        saved_meta = peek_pending_meta()
+        taken = take_pending_full()
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
         try:
@@ -950,21 +978,27 @@ def _run(text: str) -> int:
             raise
         if reply.get("arg_failed") and taken:  # a garbled or bad-arg reply never replaces his pending question
             return _ask_again(taken, saved_payload, saved_meta)
-        held = [s["tool"] for s in reply["steps"] if s["tool"] in PHONE_HELD_TOOLS] if from_phone() else []
+        held = _phone_held(reply["steps"]) if from_phone() else []
         if held:  # checked in code before any step runs; names only, never message text
             hands_trace.note(outcome="phone_held")
-            print(f"Needs a tap on the phone, not built yet: {', '.join(sorted(set(held)))}. Nothing done.")
-            phone_say("That needs a tap on the phone. Nothing done.")
+            if taken:  # the question and its payload stay: the tap on the card still answers it
+                set_pending(taken[0], now=taken[1], payload=saved_payload, **saved_meta)
+            if "confirm" in held and saved_payload and saved_payload.get("id") and phone_card():
+                print("Tap Send on the card. Nothing sent.")
+                phone_say("Tap Send on the card.")
+            else:
+                print(f"Needs a tap on the phone: {', '.join(sorted(set(held)))}. Nothing done.")
+                phone_say("That needs a tap on the phone. Nothing done.")
             return 0
         partial = False
         extra = ""  # code-built note naming an app a step opened without being asked
         if reply["ask"]:
-            if not from_phone():  # the phone cannot answer a held question yet: it asks again in full
-                if reply.get("unsure"):  # a yes re-runs this request with the guess (see run_guess)
+            if reply.get("unsure"):  # a yes re-runs this request with the guess (see run_guess); Mac only
+                if not from_phone():
                     set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text}})
-                else:
-                    # a model question never drops the saved payload, waiting tool or options
-                    set_pending(reply["ask"], payload=saved_payload, **saved_meta)
+            else:
+                # a model question never drops the saved payload, waiting tool or options
+                set_pending(reply["ask"], payload=saved_payload, **saved_meta)
             line = reply["ask"]
             hands_trace.note(outcome="ask")
         else:
@@ -985,7 +1019,7 @@ def _run(text: str) -> int:
                         hands_trace.step(s["tool"], s["args"], None, True,
                                          int((_time.monotonic() - t_step) * 1000))
                         hands_trace.note(outcome="ask")
-                        if peek_sendable_question() == why:  # a held request: one tap answers it
+                        if not from_phone() and peek_sendable_question() == why:  # a held request: one tap answers it
                             print("Held for your tap." if s["tool"] == "claude_in_wezterm" else "Asked.")
                             return _ask_with_buttons(why, "Start" if s["tool"] == "claude_in_wezterm" else "Send")
                         print(why)
@@ -1049,8 +1083,13 @@ def _run(text: str) -> int:
         no_check = list(dict.fromkeys(t for t, _, _ in ran if t != "none" and t not in VERIFY)) if not reply["ask"] else []
         if no_check:
             hands_trace.note(unverified=no_check)
+    question = peek_sendable_question()
+    card = (from_phone() and not reply["ask"] and bool(question)
+            and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line)
     if reply["ask"]:
         phone_say(reply["ask"])
+    elif card and phone_card():  # prepared, not sent: the phone shows the card, the tap sends
+        phone_say(question)
     elif wa:
         phone_say(("whatsapp, typed but not confirmed" if partial else "whatsapp, done") + extra)
     else:
@@ -1060,8 +1099,8 @@ def _run(text: str) -> int:
         if from_phone() and is_quiet(ran, partial, extra):
             print(QUIET_LINE, flush=True)  # just before PHONE_SAY: the phone plays a tone and stays silent
         phone_say(spoken + extra)  # built from what ran, never the model's say
-    question = peek_sendable_question()
-    if question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line:
+    if not from_phone() and question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) \
+            and question in line:
         return _ask_with_buttons(question)
     banner(line)
     if not reply["ask"]:
@@ -1080,6 +1119,38 @@ def _retry_step(text: str, pending: str | None, meta: dict | None, tier: str | N
         return None
 
 
+def _run_tap(tap: str) -> int:
+    """A signed confirm message with tap=true arrived. HANDS_TAP is "<card id>:<yes|no>".
+
+    Sends only when the id matches the saved message. Never prints a name or the text."""
+    import time as _time
+
+    card_id, _, answer = tap.partition(":")
+    answer = "yes" if answer == "yes" else "no"
+    t0 = _time.monotonic()
+    try:
+        ok, result = hands_whatsapp.confirm_tap(card_id, answer)
+    except Exception as exc:  # a send handler broke: say so, never claim a send
+        ok, result = False, "Send failed. Check WhatsApp."
+        hands_trace.note(error_class=type(exc).__name__)
+    ms = int((_time.monotonic() - t0) * 1000)
+    if not ok:
+        line, status, rc = result, "failed", 1  # stale card: short reason, pending untouched
+    elif answer == "no":
+        line, status, rc = "Cancelled. Nothing sent.", "done", 0
+    elif result.startswith("Sent to"):  # only a verified send says sent
+        line, status, rc = "Sent.", "done", 0
+    elif result.startswith(("Okay", "Already")):
+        line, status, rc = "Nothing sent.", "done", 0
+    else:
+        line, status, rc = "Not confirmed. Check WhatsApp.", "partial", 1
+    hands_trace.step("confirm", {"answer": answer}, result, rc == 0, ms, status=status)
+    hands_trace.note(outcome="tap_" + status, source="phone")
+    print(line)
+    phone_say(line)
+    return rc
+
+
 def _ask_again(taken: tuple[str, float], payload: dict | None, meta: dict | None = None) -> int:
     """The model reply was unusable. Put his pending question back (with its payload) and say it again."""
     question = taken[0]
@@ -1093,8 +1164,7 @@ def _ask_again(taken: tuple[str, float], payload: dict | None, meta: dict | None
 
 def _ask_arg_error(question: str, ran_before: list[str]) -> int:
     """End on one short question through the ask path (the phone can answer it). Keeps the "Already ran:" line."""
-    if not from_phone():
-        set_pending(question)
+    set_pending(question)
     hands_trace.note(outcome="ask")
     note = f" Already ran: {'; '.join(ran_before)}" if ran_before else ""
     print(question + note)

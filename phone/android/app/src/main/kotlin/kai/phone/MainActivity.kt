@@ -18,6 +18,7 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,9 @@ class MainActivity : FragmentActivity() {
     private var commandText by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private val inbox = mutableStateListOf<String>()
+    /** The WhatsApp card the Mac is waiting on. Only a tap on its buttons sends or cancels. */
+    private var card by mutableStateOf<kai.protocol.ConfirmCard?>(null)
+    private var cardSeq by mutableStateOf(0L)  // seq of our tap while its reply is pending; 0 = not tapped
     private var pollJob: Job? = null
     private val sessions = SessionsModel()
     private var onSessionsTab by mutableStateOf(false)
@@ -193,6 +197,9 @@ class MainActivity : FragmentActivity() {
                             if (r.type == "reply") {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
+                                val c = r.card
+                                if (c != null) { card = c; cardSeq = 0L }
+                                else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) { card = null; cardSeq = 0L }
                                 speechOut?.stop()  // drop a pending "still working"
                                 if (r.ok && r.quiet) feedback?.done()
                                 else speechOut?.speak(r.say?.takeIf { it.isNotBlank() } ?: r.text ?: "")
@@ -281,6 +288,21 @@ class MainActivity : FragmentActivity() {
                 voiceNote = message
             }
         })
+    }
+
+    private fun tapCard(yes: Boolean) {
+        val c = card ?: return
+        if (cardSeq != 0L) return
+        cardSeq = -1L  // buttons off until the Mac answers
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val seq = phone.confirm(c.id, yes)
+                withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: " + if (yes) "Send" else "Cancel") }
+            } catch (e: Exception) {
+                status = "Send failed: ${e.message}"
+                withContext(Dispatchers.Main) { cardSeq = 0L }
+            }
+        }
     }
 
     private fun doCommand() {
@@ -434,6 +456,17 @@ class MainActivity : FragmentActivity() {
             }
             Text(if (listening && partial.isEmpty()) "Listening..." else partial,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            card?.let { c ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text("WhatsApp to ${c.to}", style = MaterialTheme.typography.titleMedium)
+                    Text(c.text, modifier = Modifier.padding(vertical = 4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text("Send") }
+                        OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text("Cancel") }
+                    }
+                    if (cardSeq != 0L) Text("Waiting for the Mac...")
+                }
+            }
             if (onIt) Text("On it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
             OutlinedTextField(commandText, { commandText = it.take(PhoneClient.MAX_COMMAND_CHARS) },

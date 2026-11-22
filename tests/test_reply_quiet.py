@@ -50,7 +50,7 @@ def test_phone_link_parses_quiet_line(monkeypatch):
     def fake(argv, **kw):
         return subprocess.CompletedProcess(argv, 0, stdout="Heard: x. Did: y\nPHONE_QUIET: 1\nPHONE_SAY: volume 30, done\n")
     monkeypatch.setattr(phone_link.subprocess, "run", fake)
-    assert phone_link.run_command_quiet("x") == (True, "Heard: x. Did: y", "volume 30, done", True)
+    assert phone_link.run_command_quiet("x") == (True, "Heard: x. Did: y", "volume 30, done", True, None)
     assert phone_link.run_command_full("x") == (True, "Heard: x. Did: y", "volume 30, done")
 
 

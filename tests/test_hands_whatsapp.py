@@ -59,6 +59,8 @@ import subprocess
 import time
 from urllib.parse import quote
 
+import re
+
 import pytest
 
 from agentic_os import hands_trace, hands, hands_store, hands_tools, mac_apps
@@ -224,7 +226,9 @@ def test_whatsapp_send_never_sends(env):
     out = send("Priya Nair")
     assert out == f"Send to Priya Nair: {TEXT}?"
     assert env.calls == []
-    assert hands_store.take_pending_payload() == {"number": "+91 90000 11111", "text": TEXT, "name": "Priya Nair"}
+    payload = hands_store.take_pending_payload()
+    assert re.fullmatch(r"[0-9a-f]{8}", payload.pop("id"))  # the phone card carries this id
+    assert payload == {"number": "+91 90000 11111", "text": TEXT, "name": "Priya Nair"}
 
 
 def test_confirm_yes_sends_exactly_saved_number_and_text(env):

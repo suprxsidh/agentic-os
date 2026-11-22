@@ -11,6 +11,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -251,9 +252,32 @@ def pair_confirm(phone_sign: str, phone_box: str) -> None:
 
 # ---------- send, drain, revoke ----------
 
-def _loggable(message: dict) -> dict:
-    """Copy of a message for the log: pane text cut to 200 chars per line, secret text hidden."""
+_WA_WORDS = re.compile(r"\b(whatsapp|send|message|text|tell)\b", re.I)
+
+
+def _wa_pending() -> bool:
+    """True while Kai holds a WhatsApp question or saved message: words he says now may be the message."""
+    try:
+        from . import hands_store
+        return hands_store.peek_pending_meta().get("waiting_tool") in ("whatsapp_send", "confirm")
+    except Exception:
+        return False
+
+
+def _loggable(message: dict, private: bool = False) -> dict:
+    """Copy of a message for the log: pane text cut to 200 chars per line, secret text hidden.
+
+    private: a WhatsApp turn. Message text, recipient name and the spoken question never reach the log."""
     out = dict(message)
+    if isinstance(out.get("confirm"), dict):  # the card holds the name and the exact text
+        c = out["confirm"]
+        out["confirm"] = {"kind": c.get("kind"), "id": c.get("id"), "to": "[hidden]", "text": "[hidden]"}
+        private = True
+    if private and out.get("type") in ("reply", "command"):
+        for k in ("text", "say", "alts"):
+            if k in out:
+                out[k] = "[hidden]"
+        return out
     cut = lambda x: x[:200] if isinstance(x, str) else x
     if isinstance(out.get("lines"), list):
         out["lines"] = [cut(x) for x in out["lines"]]
@@ -272,7 +296,8 @@ def send(message: dict, ttl: int = DEFAULT_TTL_S) -> int:
     _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
     env = seal(pair, message, pair["send_seq"], ttl)
     _post("/send", env, relay=pair.get("relay"))
-    log_event("sent", seq=pair["send_seq"], type=message.get("type"), message=_loggable(message))
+    log_event("sent", seq=pair["send_seq"], type=message.get("type"),
+              message=_loggable(message, private=message.get("type") == "reply" and _wa_pending()))
     return pair["send_seq"]
 
 
@@ -296,7 +321,7 @@ class DrainBusy(PhoneError):
     """Another drain holds the lock."""
 
 
-def drain(wait: int = 0, block: bool = True, runner=None) -> dict:
+def drain(wait: int = 0, block: bool = True, runner=None, tapper=None) -> dict:
     """Fetch queued phone messages, check them, answer pings, ack the relay.
 
     One drain at a time (agentd and the CLI share a file lock), so a message
@@ -307,7 +332,7 @@ def drain(wait: int = 0, block: bool = True, runner=None) -> dict:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
         except BlockingIOError as e:
             raise DrainBusy("another drain is running") from e
-        return _drain_locked(wait, runner)
+        return _drain_locked(wait, runner, tapper)
     finally:
         os.close(fd)  # closing releases the lock
 
@@ -328,6 +353,7 @@ def tick() -> dict | None:
 
 
 SAY_PREFIX = "PHONE_SAY: "
+CARD_PREFIX = "PHONE_CONFIRM: "  # hands prints the WhatsApp card as one JSON line before PHONE_SAY
 QUIET_PREFIX = "PHONE_QUIET: "  # hands prints this just before PHONE_SAY when the phone should only play a tone
 
 
@@ -403,13 +429,17 @@ def run_command_full(text: str, alts: list[str] | None = None) -> tuple[bool, st
     return run_command_quiet(text, alts)[:3]
 
 
-def run_command_quiet(text: str, alts: list[str] | None = None) -> tuple[bool, str, str, bool]:
-    """Run one phone command through Kai hands, as a child process. Returns (ok, reply line, say, quiet).
+def run_command_quiet(text: str, alts: list[str] | None = None, tap: str | None = None) -> tuple[bool, str, str, bool, dict | None]:
+    """Run one phone command through Kai hands, as a child process.
+    Returns (ok, reply line, say, quiet, card). card is the WhatsApp confirm card, else None.
 
-    HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners."""
+    HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners.
+    tap is "<card id>:<yes|no>" from a signed confirm message: hands then skips the model and answers the card."""
     exe = Path(sys.executable).with_name("agentic")
     argv = [str(exe) if exe.exists() else "agentic", "hands", "--", text]
     env = {**os.environ, "HANDS_SOURCE": "phone"}
+    if tap:
+        env["HANDS_TAP"] = tap
     if alts:  # other hearings of the same audio; hands treats them as hints
         env["HANDS_ALTS"] = json.dumps(alts)
     if getattr(_CURRENT, "seq", None) is not None:  # the phone message number is the utterance id
@@ -418,25 +448,49 @@ def run_command_quiet(text: str, alts: list[str] | None = None) -> tuple[bool, s
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
                            env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out.", False
+        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out.", False, None
     except OSError as e:
-        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False
+        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False, None
     lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
-    say, quiet = "", False
+    say, quiet, card = "", False, None
     if lines and lines[-1].startswith(SAY_PREFIX):
         say = lines.pop()[len(SAY_PREFIX):].strip()
         if lines and lines[-1].startswith(QUIET_PREFIX):
             quiet = lines.pop().endswith("1")
+        if lines and lines[-1].startswith(CARD_PREFIX):
+            card = _parse_card(lines.pop()[len(CARD_PREFIX):])
     ok = r.returncode == 0
-    return ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok)
+    return ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok), card if ok else None
 
 
-def _drain_locked(wait: int, runner=None) -> dict:
+def _parse_card(raw: str) -> dict | None:
+    """The card from hands: exact recipient, text and id, all strings. Anything else is dropped."""
+    try:
+        c = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(c, dict) or c.get("kind") != "whatsapp":
+        return None
+    if not all(isinstance(c.get(k), str) and c[k] for k in ("to", "text", "id")):
+        return None
+    return {"kind": "whatsapp", "to": c["to"][:200], "text": c["text"][:MAX_COMMAND_CHARS * 4], "id": c["id"][:32]}
+
+
+_CARD_ID = re.compile(r"^[0-9a-f]{4,32}$")
+
+
+def run_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | None]:
+    """Answer a WhatsApp card. Only called for a signed confirm message with tap=true."""
+    return run_command_quiet("[tap]", tap=f"{card_id}:{answer}")
+
+
+def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
     retry_pending_revoke()
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))
     result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0, "commands": 0}
     runner = runner or run_command_quiet
+    tapper = tapper or run_tap
     envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
     top = last
     for env in envs:
@@ -469,7 +523,8 @@ def _drain_locked(wait: int, runner=None) -> dict:
             log_event("rejected", seq=seq, reason=str(e))
             continue
         result["received"] += 1
-        log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg))
+        wa_turn = msg.get("type") == "command" and (_wa_pending() or bool(_WA_WORDS.search(str(msg.get("text", "")))))
+        log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg, private=wa_turn))
         if msg.get("type") == "ping":
             fresh = _paired()
             fresh["last_seen_seq"] = last
@@ -481,7 +536,7 @@ def _drain_locked(wait: int, runner=None) -> dict:
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice
             _save_pair(fresh)
             text = msg.get("text")
-            say, quiet = "", False
+            say, quiet, card = "", False, None
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
@@ -493,12 +548,34 @@ def _drain_locked(wait: int, runner=None) -> dict:
                     ok, line = out[0], out[1]
                     say = out[2] if len(out) > 2 else ""  # old two-value runners still work
                     quiet = bool(out[3]) if len(out) > 3 else False
+                    card = out[4] if len(out) > 4 and isinstance(out[4], dict) else None
                 except Exception as e:  # never lose the reply
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
                 finally:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
-                  "quiet": quiet, "ts": int(time.time())})
+                  "quiet": quiet, "ts": int(time.time()), **({"confirm": card} if card else {})})
+            result["commands"] += 1
+        elif msg.get("type") == "confirm":
+            fresh = _paired()
+            fresh["last_seen_seq"] = last  # saved first: a crash mid-send never sends twice
+            _save_pair(fresh)
+            card_id, answer = msg.get("id"), msg.get("answer")
+            if msg.get("tap") is not True:  # only a tap on the card counts; words never do
+                ok, line, say = False, "Tap Send on the card.", "Tap Send on the card."
+            elif not isinstance(card_id, str) or not _CARD_ID.match(card_id) or answer not in ("yes", "no"):
+                ok, line, say = False, "Bad confirm message.", "That confirm was not valid."
+            else:
+                try:
+                    _CURRENT.seq = seq  # the message number is the run-once id: two taps never share one
+                    out = tapper(card_id, answer)
+                    ok, line, say = out[0], out[1], out[2] if len(out) > 2 else ""
+                except Exception as e:  # never lose the reply, never claim a send
+                    ok, line, say = False, f"Kai hands failed: {type(e).__name__}", "Not confirmed."
+                finally:
+                    _CURRENT.seq = None
+            send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
+                  "quiet": False, "ts": int(time.time())})
             result["commands"] += 1
         elif msg.get("type") in ("sessions", "tail", "say"):
             fresh = _paired()

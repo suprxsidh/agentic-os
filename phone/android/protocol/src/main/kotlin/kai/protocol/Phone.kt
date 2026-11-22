@@ -2,6 +2,9 @@ package kai.protocol
 
 import com.google.gson.JsonObject
 
+/** A WhatsApp message the Mac prepared and has not sent. The exact recipient and text, one short id. */
+data class ConfirmCard(val to: String, val text: String, val id: String)
+
 data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {
     /** Reply text from the Mac, if this is a reply. */
     val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
@@ -9,6 +12,13 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     val say: String? get() = message["say"]?.takeIf { it.isJsonPrimitive }?.asString
     /** True when the Mac says the action was simple and finished cleanly: play a tone, do not speak. Old Macs omit it. */
     val quiet: Boolean get() = message["quiet"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+    /** The WhatsApp card on a reply, or null. Needs kind "whatsapp" and non-empty to, text and id. */
+    val card: ConfirmCard? get() {
+        val c = message["confirm"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        fun f(k: String) = c[k]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+        if (f("kind") != "whatsapp" || f("to").isEmpty() || f("text").isEmpty() || f("id").isEmpty()) return null
+        return ConfirmCard(f("to"), f("text"), f("id"))
+    }
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
@@ -70,6 +80,11 @@ class PhoneClient(
         if (a.isNotEmpty()) msg["alts"] = a
         return send(msg, expiresIn)
     }
+
+    /** The tap on a card's Send (yes) or Cancel (no). The Mac sends only when tap is true and the id is the saved
+     *  message's. Short expiry: a tap that waits on the relay must not run later. Returns the seq. */
+    fun confirm(cardId: String, yes: Boolean, expiresIn: Long = 120): Long =
+        send(mapOf("type" to "confirm", "tap" to true, "id" to cardId, "answer" to if (yes) "yes" else "no"), expiresIn)
 
     /** Sends any signed message (Sessions tab shapes). Returns the seq; the Mac echoes it as `ack`. */
     fun sendMessage(message: Map<String, Any?>, expiresIn: Long): Long = send(message, expiresIn)

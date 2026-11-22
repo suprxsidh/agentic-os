@@ -39,3 +39,4 @@
 | 2026-11-22 | "sure, go ahead n start" | Stage 2 feel started; part 2 warm claude process measured first, kept only with numbers and his yes; now-playing read on mic-open ping, no poller; simple actions tone only |
 | 2026-11-22 | "yes" | Stage 2 part 6 includes a new phone voice (Android TTS was muted 2026-11-20) |
 | 2026-11-22 | "once functionality is set, ui next" | Stage 3 = phone UI redesign, after stage 2 |
+| 2026-11-22 | "sure" | Order after phone WhatsApp card: warm model, now playing, follow-ups, voice + spoken replies, ntfy, then stage 3 UI; mockups offered after stage 2 |

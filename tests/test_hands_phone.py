@@ -46,10 +46,9 @@ def _stub_decide(monkeypatch, reply, seen=None):
 
 
 HELD = [
-    [("whatsapp_send", {"contact": "Mum", "text": "hi"})],
     [("claude_in_wezterm", {"project": "kai"})],
     [("confirm", {"answer": "yes"})],
-    [("open_app", {"name": "Arc"}), ("whatsapp_send", {"contact": "Mum", "text": "hi"})],  # mixed: nothing runs
+    [("open_app", {"name": "Arc"}), ("confirm", {"answer": "yes"})],  # mixed: nothing runs
 ]
 
 
@@ -73,30 +72,29 @@ def test_phone_banner_posts_nothing(env, monkeypatch):
 
 
 # 3
-def test_phone_command_leaves_pending_mac_question(env, monkeypatch, capsys):
+def test_phone_yes_does_not_run_confirm_and_keeps_pending(env, monkeypatch, capsys):
     hands_store.set_pending("Send to Mum?")
     monkeypatch.setenv("HANDS_SOURCE", "phone")
     seen = []
     _stub_decide(monkeypatch, _steps(("confirm", {"answer": "yes"})), seen)
     hands.run("yes")
-    assert seen == [None]  # decide never saw the question
+    assert seen == ["Send to Mum?"]  # the phone answers the question like Mac voice
     assert env["calls"] == []  # confirm did not run
-    assert hands_store.take_pending() == "Send to Mum?"  # still there, untouched
+    assert hands_store.take_pending() == "Send to Mum?"  # restored
 
 
-def test_phone_safe_step_runs_but_pending_question_stays(env, monkeypatch):
+def test_phone_safe_step_runs_and_takes_pending_like_mac(env, monkeypatch):
     hands_store.set_pending("Send to Mum?")
     monkeypatch.setenv("HANDS_SOURCE", "phone")
     seen = []
     _stub_decide(monkeypatch, _steps(("open_app", {"name": "Arc"})), seen)
     hands.run("open arc")
-    assert seen == [None]
-    assert env["calls"] == [("open_app", {"name": "Arc"})]
-    assert hands_store.take_pending() == "Send to Mum?"
+    assert seen == ["Send to Mum?"]
+    assert env["calls"] == [("open_app", {"name": "Arc"})]  # a new request wins
 
 
 # control: the same steps run normally on the Mac
-@pytest.mark.parametrize("steps", HELD[:3])
+@pytest.mark.parametrize("steps", HELD[:2])
 def test_same_steps_run_without_phone_source(env, monkeypatch, steps):
     _stub_decide(monkeypatch, _steps(*steps))
     monkeypatch.setattr(hands, "banner", lambda *a, **k: None)
