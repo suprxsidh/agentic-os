@@ -203,9 +203,16 @@ def _tail_lines(screen: str) -> list[str]:
     return [ln for ln in screen.rstrip().splitlines() if ln.strip()][-12:]
 
 
+# Parts of a screen that change every second without changing the question: digits (timers, token
+# counts), bar and shade blocks (progress bars) and spinner glyphs. Live test 2026-11-22: the status
+# line ticked between the phone's read and the tap, so every tap was refused.
+_VOLATILE = re.compile(r"[0-9▀-▟⠀-⣿✢-✽·•⏵]+")
+
+
 def screen_hash(screen: str) -> str:
-    """Short hash of what the bottom of the pane shows. The phone sends it back with a tap."""
-    block = "\n".join(ln.rstrip() for ln in _tail_lines(screen))
+    """Short hash of what the bottom of the pane shows, without the ticking parts. The phone sends
+    it back with a tap."""
+    block = "\n".join(_VOLATILE.sub("#", ln).rstrip() for ln in _tail_lines(screen))
     return hashlib.sha256(block.encode()).hexdigest()[:12]
 
 

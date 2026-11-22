@@ -219,3 +219,12 @@ def test_unknown_pane_folder_gets_work_filter(fake):
 
 def test_known_personal_folder_not_work():
     assert cs.is_work_cwd("/Users/x/coding-projects/app") is False
+
+
+def test_hash_ignores_ticking_status_line_but_not_the_question():
+    """Live 2026-11-22: a ticking timer and progress bar refused every tap."""
+    a = "Delete it?\n ❯ 1. Yes\n   2. No\n  Opus 5.5 [█░░] 12% 124k est ░░ 5/150m\n ✻ Working (12s)"
+    b = "Delete it?\n ❯ 1. Yes\n   2. No\n  Opus 5.5 [██░] 13% 125k est █░ 6/150m\n ✽ Working (13s)"
+    c = a.replace("Delete it?", "Push it?")
+    assert cs.screen_hash(a) == cs.screen_hash(b)
+    assert cs.screen_hash(a) != cs.screen_hash(c)
