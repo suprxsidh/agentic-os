@@ -364,7 +364,17 @@ def _real_model(tier: str, system: str, user: str) -> str:
 
     load_env()
     os.environ.setdefault("CLAUDE_CLI_TIMEOUT_S", "20")  # a voice command must not wait a minute
+    system, user = split_data(system, user)
     return ProviderChain(provider_chain_config()).complete(tier, system, [ChatMessage("user", user)])
+
+
+def split_data(system: str, user: str) -> tuple[str, str]:
+    """Move the live Data block from the system prompt to the front of the user message.
+    The system prompt then stays fixed, so the warm claude process can live across commands."""
+    head, sep, data = system.rpartition("\nData: ")
+    if not sep:
+        return system, user
+    return head, f"Data: {data}\n\n{user}"
 
 
 def _stub_reply(tier: str) -> str | None:
@@ -493,6 +503,8 @@ RULES = (
     "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
     "remember_name teaches a nickname for a contact: \"remember that bro is Rahul Sharma\", \"Bunty is Amit Gupta\" "
     "(when it answers a \"Who is X?\" question, call whatsapp_send with the contact name instead). "
+    "whatsapp_send contact is the name or nickname exactly as the user said it, even if it is not in Data: "
+    "the tool finds the person and asks who it is when nobody matches, so never ask who a person is yourself. "
     "If the words to send are themselves about Kai or her behaviour, ask: message to the person, or a note to Kai? "
     "Speech often hears dictated commas as Kamma, coma or comma-like names: in a message these are commas; "
     "full stop and period are the mark. "

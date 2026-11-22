@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from . import ChatMessage, ProviderError, ProviderTimeoutError, safe_reason
+from ..obs import get_logger
 from .config import ProviderConfig
 
 # Same idea as builds._job_env (copied, not imported: builds pulls in dispatch/managers).
@@ -81,9 +82,24 @@ def _run_until_json(argv, input, cwd, timeout, env, capture_output=True, text=Tr
 class ClaudeCliAdapter:
     """Runs `claude -p` with the owner's login. No API key, no tools, no session saved."""
 
-    def __init__(self, config: ProviderConfig, runner=None):
+    def __init__(self, config: ProviderConfig, runner=None, warm=None):
         self._config = config
         self._runner = runner or _run_until_json
+        # Warm process: only on the real path (an injected runner means a test), off with CLAUDE_CLI_WARM=0.
+        if warm is None and runner is None and os.environ.get("CLAUDE_CLI_WARM", "1") != "0":
+            from .claude_warm import shared
+            warm = shared()
+        self._warm = warm
+
+    def _try_warm(self, model: str, system: str, text: str) -> str | None:
+        """The warm answer, or None when the warm path failed (the caller then runs the cold call)."""
+        try:
+            # a share of the budget, so a stuck warm process leaves time for the cold call
+            out = self._warm.ask(model, system, text, _timeout_s() * 0.6)
+        except Exception as exc:  # any warm failure: a command must not fail because of it
+            get_logger().warning("claude warm path failed, using cold call: %s: %s", type(exc).__name__, exc)
+            return None
+        return out if out.strip() else None
 
     def complete(self, tier: str, system: str, messages: list[ChatMessage]) -> str:
         model = self._config.model_smart if tier == "smart" else self._config.model_cheap
@@ -91,6 +107,10 @@ class ClaudeCliAdapter:
             text = messages[0].content
         else:
             text = "\n".join(f"{m.role}: {m.content}" for m in messages)
+        if self._warm is not None and tier != "smart" and len(messages) == 1:
+            warm_out = self._try_warm(model, system, text)
+            if warm_out is not None:
+                return warm_out
         argv = [
             "claude", "-p",
             # --bare would skip hooks, but it also stops reading the login ("Not logged in"),
