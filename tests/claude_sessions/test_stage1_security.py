@@ -228,3 +228,11 @@ def test_hash_ignores_ticking_status_line_but_not_the_question():
     c = a.replace("Delete it?", "Push it?")
     assert cs.screen_hash(a) == cs.screen_hash(b)
     assert cs.screen_hash(a) != cs.screen_hash(c)
+
+
+def test_tap_without_hash_sends_screen_and_hash_so_next_tap_works(fake):
+    """Live 2026-11-22: the first tap on a new session came before the first screen read."""
+    r = tap()
+    assert r["ok"] is False and fake.sent() == []
+    assert r["screen_hash"] == cs.screen_hash(CLAUDE_PROMPT) and r["lines"]
+    assert tap(screen_hash=r["screen_hash"])["ok"] is True

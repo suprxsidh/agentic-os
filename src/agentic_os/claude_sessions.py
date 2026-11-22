@@ -551,9 +551,15 @@ def handle_phone_message(msg: dict) -> dict | None:
                 pl.log_event("claude_say", ok=False, pane=pane, text=value, why="approval key needs a tap")
                 raise SessionError("approval key needs a tap")
             want = msg.get("screen_hash")
-            if not isinstance(want, str) or not want:   # an old phone app sends no hash: safe default
+            if not isinstance(want, str) or not want:
+                # No hash: the phone tapped before its first screen read arrived (live 2026-11-22),
+                # or an old app. Refuse, and send the screen and hash so the next tap can go through.
                 pl.log_event("claude_say", ok=False, pane=pane, text=value, why="tap without screen hash")
-                raise SessionError("update the phone app")
+                screen = _get_text(pane, TAIL_MAX_LINES)
+                fresh = ScreenChanged(screen)
+                return {"type": reply_type, "ok": False, "pane_id": pane, "lines": fresh.lines,
+                        "screen_hash": fresh.hash,
+                        "text": "the screen was not loaded yet: look at it, then tap"}
         return {"type": reply_type, "ok": True, "pane_id": pane, "text": say(pane, value, want)}
     except ScreenChanged as e:
         pl.log_event("claude_say", ok=False, pane=pane, text=value, why="screen changed since the tap")
