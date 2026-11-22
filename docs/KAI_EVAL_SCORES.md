@@ -34,3 +34,4 @@ Later parts must not lower it. Run: `uv run python scripts/hands_eval_score.py`.
 | 2026-11-22 | part 4 | 93/108, 94/108 | 86-87% | 2 runs. Only a24 fails in both and never before: the arg retry now picks find_file for an unknown project folder (a fair answer). a28 (bad arg 'amount') now passes. Other fails vary run to run |
 
 Noise rule (from 2026-11-22): a part regresses when a case fails in 2 of 2 runs and passed before.
+| 2026-11-22 | part 5 | 96/108 | 88% | coverage check; no false escalation on 5 everyday commands (1.8-2.7 s) |

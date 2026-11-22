@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import string
 import subprocess
 import sys
 import threading
@@ -153,8 +154,12 @@ def parse_reply(raw: str) -> dict:
     heard = data.get("actions_heard")
     if not ask and (not isinstance(heard, int) or isinstance(heard, bool) or heard < 0):
         raise HandsError("actions_heard must be a whole number, 0 or more")
+    covers = [s.get("covers") for s in steps]
+    filler = data.get("filler")
+    ok = steps and all(isinstance(c, str) for c in covers) and isinstance(filler, list) and all(isinstance(w, str) for w in filler)
     return {"steps": [{"tool": s["tool"], "args": s.get("args", {})} for s in steps],
-            "say": str(say), "ask": str(ask), "actions_heard": heard, "unsure": unsure}
+            "say": str(say), "ask": str(ask), "actions_heard": heard, "unsure": unsure,
+            "covers": covers if ok else None, "filler": filler if ok else None}  # None: old-style reply, no check
 
 
 def _check_unsure(raw) -> dict | None:
@@ -358,6 +363,9 @@ RULES = (
     'Example 1: "pause" is 1 action: actions_heard 1, one step. '
     'Example 2: "open sonora, play my english playlist, then play closer" is 3 actions: '
     "actions_heard 3, three steps. Filler or nonsense is 0 actions: actions_heard 0, step none. "
+    "Each step also has covers: the exact words of the user's sentence that this step does. "
+    "Top level filler lists the words you judged filler, politeness or a self-correction you dropped. "
+    "Every word of the sentence must be in some covers or in filler. "
     "Rules: the text comes from speech to text, so fix small slips. Speech to text often mangles names of "
     "people, channels, brands and sites into ordinary words (\"Linus tech tipps\", \"mark ass brownlee\"): "
     "restore the real name you know before you pick a tool, and use the real name in args. "
@@ -438,7 +446,7 @@ def build_system(ctx: dict) -> str:
     tools = {n: {k: (t.__name__, req) for k, (t, req) in sch.items()} for n, (sch, _) in REGISTRY.items()}
     return (
         "You are Kai's hands. Turn the user's spoken text into steps. Reply with JSON only: "
-        '{"steps":[{"tool":"<name>","args":{}}],"say":"<short note>","actions_heard":<int>}. '
+        '{"steps":[{"tool":"<name>","args":{},"covers":"<his words>"}],"say":"<short note>","actions_heard":<int>,"filler":["<word>"]}. '
         f"Use at most {MAX_STEPS} steps. Use tool none if you cannot act. "
         'To ask one short question first, reply {"steps":[],"say":"","ask":"<question>"}. '
         f"{RULES}\n"
@@ -490,10 +498,10 @@ def _private(entry: dict, steps: list[dict], force: bool = False) -> dict:
     force: a WhatsApp tool was tried but the reply failed parsing, so there are no steps to read."""
     wa = [x for x in steps if x["tool"] in _NO_ARG_LOG]
     if force:
-        return {**entry, "text": _WA_REDACTED}
+        return {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED}
     if not wa:
         return entry
-    entry = {**entry, "text": _WA_REDACTED}
+    entry = {**{k: v for k, v in entry.items() if k != "gap_words"}, "text": _WA_REDACTED}
     sends = [x for x in wa if x["tool"] == "whatsapp_send" and {"contact", "text"} <= set(x.get("args") or {})]
     if sends:
         entry["name"], entry["text_len"] = hands_trace.name_id(sends[0]["args"]["contact"]), len(sends[0]["args"]["text"])
@@ -534,12 +542,27 @@ def _retry_user(user: str, step: dict | None, err: str, later: list[dict] | None
             "If you cannot know the right value, reply with an ask: one short question.]")
 
 
+def _words(text: str) -> list[str]:
+    return [w for w in (t.strip(string.punctuation) for t in str(text).lower().split()) if len(w) > 1]
+
+
+def coverage_gap(text: str, reply: dict) -> list[str]:
+    """Words of his sentence that no step covers and the model did not call filler. [] when the reply has no
+    covers (old style), no real step, or no gap. The model fills the fields; code only compares them."""
+    if not reply.get("covers") or reply.get("filler") is None or all(x["tool"] == "none" for x in reply["steps"]):
+        return []
+    seen = {w for c in [*reply["covers"], *reply["filler"]] for w in _words(c)}
+    return list(dict.fromkeys(w for w in _words(text) if w not in seen))
+
+
 def decide(text: str, pending: str | None) -> dict:
     system = build_system(build_context())
     user = f"Open question: {pending}\nUser answer: {text}" if pending else text
     fast = os.environ.get("HANDS_FAST", "cheap")
     smart = os.environ.get("HANDS_SMART", "smart")
     reason, cheap = "bad_json", None
+    smart_steps: list[dict] = []
+    gap_words: list[str] = []  # words of his sentence no step covers (cheap tier, then smart tier)
     retry_note: str | None = None  # the argument error text of the one retry, for the log row
     tried_wa = False  # a WhatsApp tool name appeared in a raw reply, even one that failed parsing
 
@@ -569,6 +592,10 @@ def decide(text: str, pending: str | None) -> dict:
     try:
         cheap = attempt(fast)
         reason = _escalation_reason(cheap)
+        if reason is None and not pending and not cheap["ask"]:
+            gap = coverage_gap(text, cheap)
+            if gap:  # a part of the sentence has no step: one escalation
+                reason, gap_words = "coverage_gap", gap
         if reason is None:
             _log(_private(with_retry({"text": text, "escalated": False, "from_tier": fast, "to_tier": None,
                            "reason": None, "cheap_steps": len(cheap["steps"]),
@@ -582,10 +609,20 @@ def decide(text: str, pending: str | None) -> dict:
     smart_reply, smart_err = None, None
     try:
         smart_reply = attempt(smart)  # one escalation
+        if not pending and not smart_reply["ask"]:
+            still = coverage_gap(text, smart_reply)
+            if still:  # still a gap: ask before anything runs, so nothing half-runs
+                gap_words, smart_steps = still, smart_reply["steps"]
+                q = "Did you ask for more than I heard? Say the rest." if tried_wa else \
+                    f"Did you also want me to {' '.join(still)}?"
+                smart_reply = {**smart_reply, "steps": [], "say": "", "unsure": None, "ask": q}
+                entry = {**entry, "reason": "coverage_gap_ask"}
     except HandsError as exc:
         smart_err = exc
     finally:  # log even when the smart call fails; redact if either reply is WhatsApp
-        _log(_private(with_retry(entry), (cheap["steps"] if cheap else []) + (smart_reply["steps"] if smart_reply else []), tried_wa))
+        if gap_words:
+            entry = {**entry, "gap_words": gap_words, "gap_count": len(gap_words)}
+        _log(_private(with_retry(entry), (cheap["steps"] if cheap else []) + (smart_reply["steps"] or smart_steps if smart_reply else []), tried_wa))
     if smart_reply is None:  # never end on "could not decide": one short question built from the error
         return {"steps": [], "say": "", "ask": question_from_error(str(smart_err) if isinstance(smart_err, ArgError) else ""),
                 "actions_heard": 0,
