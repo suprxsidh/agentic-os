@@ -4,7 +4,8 @@
 Make Kai feel fast and aware. Stage 1 reliability is done (8 parts, pushed). Order agreed with Suprasidh:
 1. ✅ Part 1 instant ack (tone, buzz, "On it", tone-only for simple actions) 498c8cd
 2. ✅ Live fixes: pending answers continue the asking tool (be17e86), empty WhatsApp text (1773b43), phone WhatsApp Send/Cancel card (f7abfd7)
-3. ⏳ Install the card APK: phone was not on USB. `adb install -r phone/android/app/build/outputs/apk/debug/app-debug.apk`, then he tests "send mukku hi from kai" + tap Send
+3. ✅ Card APK installed, mukku send passed live (2026-11-22). Fix on the way: launchd-run agentd lacked macOS access to WhatsApp's Group Container; he granted Python 3.12 access in Privacy settings.
+3b. ⏳ Reported-speech WhatsApp rule ("tell/ask X ..." gets rewritten as the message X receives; "you" = Kai). Prompt + eval cases r01-r08 uncommitted; eval x2 running. Then commit + push (6 commits ahead) on his yes.
 4. ⬜ Part 2 warm `claude` process (approved: 320 MB only while in use, quits after 10 min idle, restart every 20 commands; live Data goes in each user message, not the system prompt). Measured: 1.74 s to 1.04 s median
 5. ⬜ Part 4 now playing (phone "listening" ping on mic open; Mac reads once while he talks; no poller)
 6. ⬜ Part 5 follow-ups (last_target)

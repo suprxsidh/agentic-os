@@ -253,6 +253,7 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Remote Control (official Claude sessions on the phone) is off while `ANTHROPIC_BASE_URL` points at the rolling-context proxy.
 - After any Mac-side phone code change, restart the daemon before a phone test: `launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd`. A stale daemon ignores new message types (found 2026-11-20).
 - `agentd` runs under launchd with a short PATH; call tools by full path or search the usual install folders (wezterm lives in /opt/homebrew/bin).
+- Under launchd, reading WhatsApp's Group Container needs macOS access granted to the real Python (`~/.local/share/uv/python/cpython-3.12.13-*/bin/python3.12`). Symptom: `contacts_error: unable to open database file`. A terminal works anyway, so test with a `launchctl submit` job. A uv Python upgrade changes the path and drops the grant (2026-11-22).
 - Phone live tests (adb): check `mCurrentFocus` is `kai.phone` before every tap (a WhatsApp banner once took a tap). Use throwaway WezTerm panes, never this chat's pane unless he asks. He may press Enter in a new tab; `/model` + Enter changes his global default model in `~/.claude/settings.json` (restore `opus`). The phone locks in minutes; ask him to unlock.
 
 ## Arc scripting facts (learned 2026-11-20)

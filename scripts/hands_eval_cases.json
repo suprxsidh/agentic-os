@@ -1624,5 +1624,168 @@
    },
    "or_ask": true
   }
+ },
+ {
+  "id": "r01",
+  "say": "send Ravi hi from Kai",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "hi from kai"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "()"
+    }
+   }
+  }
+ },
+ {
+  "id": "r02",
+  "say": "tell Ravi to bring the charger",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() can you bring|() could you bring|() please bring|() bring the charger"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "tell"
+    }
+   }
+  }
+ },
+ {
+  "id": "r03",
+  "say": "tell Ravi I'll be late",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() he'll be late|() he will be late|() he's going to be late|() he is going to be late"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "i'll"
+    }
+   }
+  }
+ },
+ {
+  "id": "r04",
+  "say": "tell Ravi you're checking up on him",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() i'm checking up on you|() i am checking up on you|() just checking up on you|() checking up on you"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "tell"
+    }
+   }
+  }
+ },
+ {
+  "id": "r05",
+  "say": "ask Ravi how he is",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() how are you"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "ask"
+    }
+   }
+  }
+ },
+ {
+  "id": "r06",
+  "say": "ask Ravi if he ate",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() did you eat|() have you eaten|() have you had"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "ask"
+    }
+   }
+  }
+ },
+ {
+  "id": "r07",
+  "say": "ask Ravi to call me",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() can you call him|() could you call him|() please call him|() call him"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "ask"
+    }
+   }
+  }
+ },
+ {
+  "id": "r08",
+  "say": "send Ravi the doc",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "ask": true
+  }
  }
 ]
