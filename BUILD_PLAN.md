@@ -5,8 +5,10 @@ Make Kai feel fast and aware. Stage 1 reliability is done (8 parts, pushed). Ord
 1. ✅ Part 1 instant ack (tone, buzz, "On it", tone-only for simple actions) 498c8cd
 2. ✅ Live fixes: pending answers continue the asking tool (be17e86), empty WhatsApp text (1773b43), phone WhatsApp Send/Cancel card (f7abfd7)
 3. ✅ Card APK installed, mukku send passed live (2026-11-22). Fix on the way: launchd-run agentd lacked macOS access to WhatsApp's Group Container; he granted Python 3.12 access in Privacy settings.
-3b. ⏳ Reported-speech WhatsApp rule ("tell/ask X ..." gets rewritten as the message X receives; "you" = Kai). Prompt + eval cases r01-r08 uncommitted; eval x2 running. Then commit + push (6 commits ahead) on his yes.
-4. ⬜ Part 2 warm `claude` process (approved: 320 MB only while in use, quits after 10 min idle, restart every 20 commands; live Data goes in each user message, not the system prompt). Measured: 1.74 s to 1.04 s median
+3b. ✅ Reported-speech WhatsApp rule 97c738d: "ask pinky how she is" drafts "() How are you?"; "()" marks Kai speaking (never her name); user's I becomes he; dictation stays exact. Live-tested.
+4. ✅ Part 2 warm `claude` 96f66b1: broker + one stream-json process, cheap tier only, CLAUDE_CLI_WARM=0 turns off. 2.21 s to 1.65 s median; he felt it faster. Plus "never ask who a contact is" rule (warm broke h52). Eval 99/108 x2.
+4b. ✅ Plate drops events that already ended 55f308b.
+NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS=1500 scripts/safe_pytest.sh`), then push on his yes. Part 4 now playing: he tests at work tomorrow. Then part 5.
 5. ⬜ Part 4 now playing (phone "listening" ping on mic open; Mac reads once while he talks; no poller)
 6. ⬜ Part 5 follow-ups (last_target)
 7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20)
