@@ -1,5 +1,18 @@
 # BUILD_PLAN
 
+## CURRENT (2026-11-22): Kai stage 2 "feel" (spec docs/superpowers/specs/2026-11-22-kai-stage2-feel.md)
+Make Kai feel fast and aware. Stage 1 reliability is done (8 parts, pushed). Order agreed with Suprasidh:
+1. ✅ Part 1 instant ack (tone, buzz, "On it", tone-only for simple actions) 498c8cd
+2. ✅ Live fixes: pending answers continue the asking tool (be17e86), empty WhatsApp text (1773b43), phone WhatsApp Send/Cancel card (f7abfd7)
+3. ⏳ Install the card APK: phone was not on USB. `adb install -r phone/android/app/build/outputs/apk/debug/app-debug.apk`, then he tests "send mukku hi from kai" + tap Send
+4. ⬜ Part 2 warm `claude` process (approved: 320 MB only while in use, quits after 10 min idle, restart every 20 commands; live Data goes in each user message, not the system prompt). Measured: 1.74 s to 1.04 s median
+5. ⬜ Part 4 now playing (phone "listening" ping on mic open; Mac reads once while he talks; no poller)
+6. ⬜ Part 5 follow-ups (last_target)
+7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20)
+8. ⬜ Part 7 ntfy alerts (generic text only)
+9. ⬜ Stage 3 phone UI redesign: offer 2-3 mockups after stage 2
+
+
 Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/brain/` — tasks, "what's on my plate", chat with memory, morning digest. Spec: `docs/superpowers/specs/2026-07-03-agentic-os-design.md` (approved). Phase 1 plan: `docs/superpowers/plans/2026-07-03-phase1-brain-io-cli.md` (executed).
 
 ## Build order

@@ -262,3 +262,14 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Closing a pinned or Top App tab by script can unpin it. Never close tabs Kai did not open.
 - A new tab shows no address for about 4 s. Effect checks run in a detached child (`DETACH_VERIFY`).
 - Incognito tabs are readable via `URL of every tab of every window`.
+
+## Kai working rules (set 2026-11-22)
+- Post at most 5 decisions in chat with price and default. He does not read specs.
+- Check speed: run tests for changed files while building, the full suite once before commit, the eval only when prompt or tool choice changes. Full suite: `SAFE_PYTEST_SECONDS=1500 scripts/safe_pytest.sh -q`.
+- Eval noise is 2 to 3 of 108 cases. A regression means a case fails in 2 of 2 runs after passing before.
+- A confirm question uses waiting_tool `confirm`, never the tool that prepared it.
+- A saved payload survives any follow-up question.
+- Phone WhatsApp sends only on a signed tap with a matching card id.
+- Restart agentd after Mac phone-code changes. The phone app needs USB (`adb devices`). Build it with `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
+- Known failure: test_dispatch `normal_dev_tools` (sandbox blocks the venv).
+- Contact nicknames live in `~/brain/kai/hands_aliases.json`.
