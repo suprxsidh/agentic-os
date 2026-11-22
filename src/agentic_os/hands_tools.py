@@ -241,8 +241,8 @@ NORMAL_WINDOW = "(first window whose incognito is false)"
 NEED_NORMAL_WINDOW = "if (count of (windows whose incognito is false)) = 0 then make new window"
 
 
-def _ask(question: str, kind: str) -> HandsError:
-    set_pending(question)
+def _ask(question: str, kind: str, waiting_tool: str | None = None, options: list[str] | None = None) -> HandsError:
+    set_pending(question, waiting_tool=waiting_tool, options=options)
     return HandsError(f"{kind}: {question}")
 
 
@@ -258,7 +258,7 @@ def arc_open(args: dict) -> str:
         if not hit:
             raise ArgError(f"not found: Arc Space {space!r} is not on the list")
         if len(hit) > 1:
-            raise _ask(f"Which Space: {' or '.join(hit)}?", "ambiguous")
+            raise _ask(f"Which Space: {' or '.join(hit)}?", "ambiguous", "arc_open", hit)
         entries = [e for e in entries if e["space"] == hit[0]]
     found = list({(e["space"], e["url"]): e for e in _match_items(entries, item)}.values())
     if len(found) > 1 and not named:  # no Space named: the site's default Space settles it
@@ -269,8 +269,8 @@ def arc_open(args: dict) -> str:
     if not found:
         raise ArgError(f"not found: no Arc item matches {item!r}")
     if len(found) > 1:
-        raise _ask(f"Which {item}: {' or '.join(dict.fromkeys(e['space'] for e in found))}?",
-                   "ambiguous")
+        spaces = list(dict.fromkeys(e["space"] for e in found))
+        raise _ask(f"Which {item}: {' or '.join(spaces)}?", "ambiguous", "arc_open", spaces)
     e = found[0]
     url, profile = e["url"], ""
     target = hands_prefs.profile_url(url, args.get("profile") or "")  # any site with a profile_url
@@ -491,7 +491,7 @@ def play(args: dict) -> str:
     if pick is None:
         top = hits[0]
         q = f"Save {query} as {top.get('title', '')} by {top.get('by', '')}?"
-        set_pending(q)
+        set_pending(q, waiting_tool="play")
         return f"asked: {q}"
     link = _safe_link(pick.get("link"))
     set_alias(query, link)
@@ -607,7 +607,7 @@ def claude_in_wezterm(args: dict) -> str:
         raise ArgError("claude_in_wezterm: prompt cannot start with '-'")
     if prompt and not args.get("_confirmed"):  # a prompt is an instruction to an agent that can push or delete: one tap
         question = f"Start Claude in {name or 'home'} with: {prompt}?"
-        set_pending(question, payload={"claude": {"project": name, "prompt": prompt}})
+        set_pending(question, payload={"claude": {"project": name, "prompt": prompt}}, waiting_tool="claude_in_wezterm")
         raise HandsError(question)
     if name:
         name, folder = _project("claude_in_wezterm", name)

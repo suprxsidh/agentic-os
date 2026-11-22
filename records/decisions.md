@@ -37,3 +37,5 @@
 | 2026-11-20 | "ur call" | Phone alerts via ntfy (instant, no account, generic text only); runner-up count peek. Built in stage 2 |
 | 2026-11-21 | "sure do whatever" | Stage 1 reliability approved: eval set runs after every part; part 3.3 phone app installed over USB (phone connected) |
 | 2026-11-22 | "sure, go ahead n start" | Stage 2 feel started; part 2 warm claude process measured first, kept only with numbers and his yes; now-playing read on mic-open ping, no poller; simple actions tone only |
+| 2026-11-22 | "yes" | Stage 2 part 6 includes a new phone voice (Android TTS was muted 2026-11-20) |
+| 2026-11-22 | "once functionality is set, ui next" | Stage 3 = phone UI redesign, after stage 2 |

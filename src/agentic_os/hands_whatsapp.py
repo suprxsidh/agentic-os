@@ -137,8 +137,8 @@ def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
 
 
 # ---- resolving a name ----
-def _ask(question: str, text: str, alias: str) -> HandsError:
-    set_pending(question, payload={"text": text, "alias": alias})
+def _ask(question: str, text: str, alias: str, options: list[str] | None = None) -> HandsError:
+    set_pending(question, payload={"text": text, "alias": alias}, waiting_tool="whatsapp_send", options=options)
     return HandsError(question)
 
 
@@ -316,12 +316,13 @@ def whatsapp_send(args: dict) -> str:
     if not found:
         near = closest_names(contacts, spoken)
         hint = f" Closest: {', '.join(near)}. Say the name." if near else ""
-        raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original)
+        raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original, options=near)
     if len(found) > 1:
         found = _by_frequency(found)  # the people he writes to most come first
         top, second = _sent(found[0]), _sent(found[1])
         if not (top >= 100 and top >= 3 * max(second, 1)):  # one clear favourite is picked; the notice names them
-            raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original)
+            raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original,
+                       options=[c["name"] for c in found])
         found = found[:1]
     contact = found[0]
     alias = original if follow_up else spoken
@@ -330,7 +331,8 @@ def whatsapp_send(args: dict) -> str:
         set_alias(original, contact["name"])
     _remember_front_app()
     question = f"Send to {contact['name']}: {text}?"
-    set_pending(question, payload={"number": number, "text": text, "name": contact["name"]})
+    set_pending(question, payload={"number": number, "text": text, "name": contact["name"]},
+                waiting_tool="confirm")  # live 2026-11-22: "whatsapp_send" here re-prepared on every reply, even "play"
     return question
 
 

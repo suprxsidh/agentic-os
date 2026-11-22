@@ -18,7 +18,7 @@ from pathlib import Path
 from . import hands_brain, hands_files, hands_mac, hands_prefs, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
-                          peek_payload, peek_sendable_question, set_pending, take_pending, take_pending_full)
+                          peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
 from .task_model import CATEGORIES
 
@@ -428,6 +428,9 @@ RULES = (
     '{"steps":[],"say":"","unsure":{"heard":"<the words you heard>","guess":"<your best real name>"}}: '
     "code then asks the user to confirm your guess. Never fall back to a web search for a name you could not place. "
     "A request that was reworded after a failure is a new request: read it by itself. "
+    "A Pending block is a question one tool asked. When his words answer it, continue that waiting_tool with the answer filled in: call that tool, never only remember_name. Code already holds the rest of the request: never ask for it again. "
+    "When his words are a new, unrelated request instead (play music, open an app), do that request and ignore the Pending block. "
+    "When options exist and the answer sounds like one of them (speech to text mangles names), use that option exactly. If it sounds like none, ask once more naming the options. "
     "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
     "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
     "the Dock or the login window, reply with the single step none. "
@@ -627,12 +630,26 @@ def clean_alts(alts, text: str = "") -> list[str]:
     return out[:5]
 
 
-def decide(text: str, pending: str | None) -> dict:
+def pending_block(question: str, meta: dict | None) -> str:
+    """The open question as structured data for the model. Never holds the saved message or any number."""
+    meta = meta or {}
+    block = {"question": question}
+    if meta.get("waiting_tool"):
+        block["waiting_tool"] = meta["waiting_tool"]
+        block["saved_by_code"] = ("every other part of the request (such as a message) is already saved and code fills it. "
+                                  "Never ask for it. Call waiting_tool with the answer in the arg it asked about, "
+                                  "and the word saved in any other required text arg")
+    if meta.get("options"):
+        block["options"] = meta["options"]
+    return json.dumps(block)
+
+
+def decide(text: str, pending: str | None, meta: dict | None = None) -> dict:
     ctx = build_context()
     if _ALTS and not pending:
         ctx["heard_alternatives"] = list(_ALTS)
     system = build_system(ctx)
-    user = f"Open question: {pending}\nUser answer: {text}" if pending else text
+    user = f"Pending: {pending_block(pending, meta)}\nUser answer: {text}" if pending else text
     if "heard_alternatives" in ctx:  # said again next to the sentence: the cheap tier otherwise trusts the text
         user += f"\n[Other hearings of the same audio, same order as heard_alternatives in Data: {json.dumps(ctx['heard_alternatives'])}]"
     fast = os.environ.get("HANDS_FAST", "cheap")
@@ -917,20 +934,22 @@ def _run(text: str) -> int:
         return _fail("No speech heard.")
     try:
         saved_payload = None if from_phone() else peek_payload()  # take_pending_full keeps it; restore needs it
+        saved_meta = {} if from_phone() else peek_pending_meta()
         taken = None if from_phone() else take_pending_full()
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
         try:
             t_model = _time.monotonic()
-            reply = decide(text, taken[0] if taken else None)
+            reply = (decide(text, taken[0], saved_meta) if taken and saved_meta
+                     else decide(text, taken[0] if taken else None))
             hands_trace.note(tier=reply.get("tier"), model_ms=int((_time.monotonic() - t_model) * 1000),
                              actions_heard=reply.get("actions_heard"))
         except (HandsError, ProviderError):
             if taken:  # the model call failed: keep the question, with its payload, for a retry
-                set_pending(taken[0], now=taken[1], payload=saved_payload)
+                set_pending(taken[0], now=taken[1], payload=saved_payload, **saved_meta)
             raise
         if reply.get("arg_failed") and taken:  # a garbled or bad-arg reply never replaces his pending question
-            return _ask_again(taken, saved_payload)
+            return _ask_again(taken, saved_payload, saved_meta)
         held = [s["tool"] for s in reply["steps"] if s["tool"] in PHONE_HELD_TOOLS] if from_phone() else []
         if held:  # checked in code before any step runs; names only, never message text
             hands_trace.note(outcome="phone_held")
@@ -979,7 +998,7 @@ def _run(text: str) -> int:
                         if not retried:
                             retried = True
                             hands_trace.note(arg_retry=_arg_error_log(s["tool"], why))
-                            fixed = _retry_step(text, taken[0] if taken else None, reply.get("tier"), s, why, queue[pos:])
+                            fixed = _retry_step(text, taken[0] if taken else None, saved_meta, reply.get("tier"), s, why, queue[pos:])
                         if fixed is None or fixed["ask"]:
                             return _ask_arg_error(fixed["ask"] if fixed else question_from_error(why), ran_before)
                         queue, pos = fixed["steps"], 0
@@ -1016,7 +1035,7 @@ def _run(text: str) -> int:
                 line += extra
     except HandsError as exc:  # backstop: never "could not decide", always one short question
         if taken:
-            return _ask_again(taken, saved_payload)
+            return _ask_again(taken, saved_payload, saved_meta)
         return _ask_arg_error(question_from_error(str(exc) if isinstance(exc, ArgError) else ""), [])
     except ProviderError:
         hands_trace.note(outcome="model_failed")
@@ -1049,10 +1068,10 @@ def _run(text: str) -> int:
     return 0
 
 
-def _retry_step(text: str, pending: str | None, tier: str | None, step: dict, why: str, later: list[dict]) -> dict | None:
+def _retry_step(text: str, pending: str | None, meta: dict | None, tier: str | None, step: dict, why: str, later: list[dict]) -> dict | None:
     """A tool refused a step's arguments. Re-ask the model once, on the tier that made the plan.
     Returns the new reply (only this step and later ones), or None when the retry fails."""
-    user = f"Open question: {pending}\nUser answer: {text}" if pending else text
+    user = f"Pending: {pending_block(pending, meta)}\nUser answer: {text}" if pending else text
     try:
         return parse_reply(model_call(tier or os.environ.get("HANDS_FAST", "cheap"), build_system(build_context()),
                                       _retry_user(user, step, why, later)))
@@ -1060,10 +1079,10 @@ def _retry_step(text: str, pending: str | None, tier: str | None, step: dict, wh
         return None
 
 
-def _ask_again(taken: tuple[str, float], payload: dict | None) -> int:
+def _ask_again(taken: tuple[str, float], payload: dict | None, meta: dict | None = None) -> int:
     """The model reply was unusable. Put his pending question back (with its payload) and say it again."""
     question = taken[0]
-    set_pending(question, now=taken[1], payload=payload)
+    set_pending(question, now=taken[1], payload=payload, **(meta or {}))
     hands_trace.note(outcome="ask")
     print(question)
     phone_say(question)

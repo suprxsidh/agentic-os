@@ -45,10 +45,16 @@ def _write_json(path: Path, data) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def set_pending(question: str, now: float | None = None, payload: dict | None = None) -> None:
+def set_pending(question: str, now: float | None = None, payload: dict | None = None,
+                waiting_tool: str | None = None, options: list[str] | None = None) -> None:
+    """Save the open question. waiting_tool is the tool that asked; options are the choices it offers (set by the tool)."""
     data = {"question": question, "asked_at": now if now is not None else time.time()}
     if payload is not None:
         data["payload"] = payload
+    if waiting_tool:
+        data["waiting_tool"] = waiting_tool
+    if options:
+        data["options"] = [str(o) for o in options][:8]
     _write_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"), data)
 
 
@@ -73,7 +79,8 @@ def take_pending_full(now: float | None = None) -> tuple[str, float] | None:
     data = _read_json(path)
     got = _fresh(data, now)
     if got and isinstance(data.get("payload"), dict):
-        _write_json(path, {"asked_at": got[1], "payload": data["payload"]})
+        _write_json(path, {"asked_at": got[1], "payload": data["payload"],
+                           **{k: data[k] for k in ("waiting_tool", "options") if k in data}})
     else:
         path.unlink(missing_ok=True)
     return got
@@ -115,6 +122,25 @@ def peek_payload(now: float | None = None) -> dict | None:
         return payload if 0 <= now - float(data.get("asked_at", 0)) <= PENDING_TTL_S else None
     except (TypeError, ValueError):
         return None
+
+
+def peek_pending_meta(now: float | None = None) -> dict:
+    """{waiting_tool, options} of the open question when fresh, else {}. Clears nothing."""
+    data = _read_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"))
+    if not isinstance(data, dict):
+        return {}
+    now = now if now is not None else time.time()
+    try:
+        if not 0 <= now - float(data.get("asked_at", 0)) <= PENDING_TTL_S:
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    out = {}
+    if isinstance(data.get("waiting_tool"), str):
+        out["waiting_tool"] = data["waiting_tool"]
+    if isinstance(data.get("options"), list):
+        out["options"] = [o for o in data["options"] if isinstance(o, str)]
+    return out
 
 
 def take_pending(now: float | None = None) -> str | None:
