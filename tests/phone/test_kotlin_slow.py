@@ -45,5 +45,6 @@ def test_debug_apk_builds_and_is_under_25mb():
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     assert APK.exists(), f"missing {APK}"
     size = APK.stat().st_size
-    # 25 MB: ML Kit keep rules (scan crash fix, 2026-11-19) took it from 11.8 to 21.8 MB
-    assert 0 < size < 25 * 1024 * 1024, f"APK is {size} bytes"
+    # 110 MB: ML Kit keep rules (2026-11-19) took it from 11.8 to 21.8 MB; the Piper voice
+    # (63 MB model + 25 MB sherpa library, Part 6, 2026-11-23) took it to 95 MB.
+    assert 0 < size < 110 * 1024 * 1024, f"APK is {size} bytes"
