@@ -1,6 +1,42 @@
+import java.net.URL
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Piper voice (Part 6). The files are big, so git does not hold them (see .gitignore): this block downloads
+// them once from official sources when they are missing. The voice name is read from PIPER_VOICE in
+// Voice.kt, so changing the voice is a one-line edit there. Needs a build without --offline the first time.
+val sherpaVersion = "2.0.3"
+val sherpaAarSha256 = "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+val piperVoice: String = Regex("""PIPER_VOICE\s*=\s*"([^"]+)"""")
+    .find(file("src/main/kotlin/kai/phone/Voice.kt").readText())!!.groupValues[1]
+
+fun fetchOnce(url: String, to: File) {
+    to.parentFile.mkdirs()
+    val tmp = File(to.parentFile, to.name + ".part")
+    logger.lifecycle("Downloading $url")
+    URL(url).openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+    tmp.renameTo(to)
+}
+
+val sherpaAar = file("libs/sherpa-onnx-$sherpaVersion.aar")
+if (!sherpaAar.exists()) {
+    fetchOnce("https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-static-link-onnxruntime-$sherpaVersion.aar", sherpaAar)
+    val sha = MessageDigest.getInstance("SHA-256").digest(sherpaAar.readBytes()).joinToString("") { "%02x".format(it) }
+    if (sha != sherpaAarSha256) { sherpaAar.delete(); throw GradleException("sherpa-onnx AAR checksum mismatch: $sha") }
+}
+fun temporaryDir0(): File = layout.buildDirectory.get().asFile.also { it.mkdirs() }
+val voiceDir = file("src/main/assets/$piperVoice")
+if (!voiceDir.exists()) {
+    val tar = File(temporaryDir0(), "$piperVoice.tar.bz2")
+    fetchOnce("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$piperVoice.tar.bz2", tar)
+    val ok = ProcessBuilder("tar", "xjf", tar.absolutePath, "-C", file("src/main/assets").also { it.mkdirs() }.absolutePath)
+        .inheritIO().start().waitFor() == 0
+    tar.delete()
+    if (!ok || !voiceDir.exists()) throw GradleException("Could not unpack the Piper voice $piperVoice")
 }
 
 android {
@@ -12,7 +48,9 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"
+        ndk { abiFilters += "arm64-v8a" }  // his phone is arm64; drops 3 other copies of the voice engine
     }
+    androidResources { noCompress += listOf("onnx") }
     buildTypes {
         // Shrink the debug build too: the plan wants the debug APK under 15 MB.
         debug {
@@ -33,6 +71,7 @@ android {
 
 dependencies {
     implementation(project(":protocol"))
+    implementation(files("libs/sherpa-onnx-$sherpaVersion.aar"))  // official k2-fsa release, fetched above
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
