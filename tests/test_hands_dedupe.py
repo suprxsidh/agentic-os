@@ -2,7 +2,7 @@
 
 Interfaces these tests expect (the implementer must match them):
 - hands.run(text, utterance_id: str | None = None) -> int. The CLI passes the dictation or phone message id.
-  When None, the id is a hash of (source, text); source is HANDS_SOURCE, default "voice".
+  When None, nothing is deduped (M8: "next" twice, volume up twice, must each run).
 - Lock file: config.state_dir() / "hands.lock" (tests set env AGENTIC_STATE). run() takes it before
   hands_trace.start, so two runs never share the trace state. It is released in a finally block.
   A crash, or a file left behind by a dead process, must never block the next run for more than 30 s.
@@ -99,14 +99,15 @@ def test_same_id_after_window_runs_again(env):
     assert starts(env) == ["Sonora", "Sonora"]
 
 
-def test_no_id_means_hash_of_source_and_text(env):
+def test_no_id_means_no_dedupe(env):
+    """M8: without a caller id the same words run each time, even 1 s apart."""
     hands.run("open Sonora")
     env["clock"]["t"] += 1
-    hands.run("open Sonora")  # same words, 1 s apart: one utterance
-    assert starts(env) == ["Sonora"]
-    env["clock"]["t"] += 12
-    hands.run("open Sonora")  # real repeat after 10 s
-    assert starts(env) == ["Sonora", "Sonora"]
+    hands.run("open Sonora")
+    env["clock"]["t"] += 1
+    hands.run("open Sonora")
+    assert starts(env) == ["Sonora", "Sonora", "Sonora"]
+    assert not [r for r in result_rows(env) if r.get("duplicate")]
 
 
 def test_same_text_from_phone_is_another_utterance(env, monkeypatch):

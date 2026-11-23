@@ -837,11 +837,9 @@ LOCK_WAIT_S = 30  # a different utterance waits this long for the lock
 DEDUPE_CLOCK = time.time  # tests replace this
 
 
-def _utterance_id(text: str, utterance_id: str | None) -> str:
-    if utterance_id:
-        return str(utterance_id)
-    source = os.environ.get("HANDS_SOURCE") or "voice"
-    return "h-" + hashlib.sha256(f"{source}\0{text}".encode()).hexdigest()[:16]
+def _utterance_id(text: str, utterance_id: str | None) -> str | None:
+    """The caller's real id, else None: with no id, nothing is deduped ("next" twice must run twice)."""
+    return str(utterance_id) if utterance_id else None
 
 
 def _take_lock():
@@ -903,22 +901,24 @@ def _run_once(text: str, utterance_id: str | None) -> int:
         print("Kai is busy with another command. Try again.")
         return 1
     try:
-        seen = _seen_load()
-        last = seen.get(uid)
+        seen = _seen_load() if uid else {}
+        last = seen.get(uid) if uid else None
         if text and isinstance(last, (int, float)) and 0 <= DEDUPE_CLOCK() - last < DEDUPE_WINDOW_S:
             hands_trace.start(text)
             hands_trace.note(outcome="duplicate", duplicate=True)
             hands_trace.finish(0)
             print("Same command just ran. Ignored.")
             return 0
-        _seen_store(seen, uid)
+        if uid:
+            _seen_store(seen, uid)
         hands_trace.start(text)
         rc = 1
         try:
             rc = _run(text)
         finally:
             hands_trace.finish(rc)
-        _seen_store(_seen_load(), uid)  # a long run counts from its end
+        if uid:
+            _seen_store(_seen_load(), uid)  # a long run counts from its end
         return rc
     finally:
         lock.close()
