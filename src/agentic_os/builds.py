@@ -319,6 +319,11 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
                else f"Build {job.status}: {job.request[:80]}")
     except Exception:
         pass
+    try:
+        from . import ntfy
+        ntfy.alert_ask() if doubt else ntfy.alert_done()
+    except Exception:
+        pass
     return code
 
 

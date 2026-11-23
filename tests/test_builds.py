@@ -381,3 +381,18 @@ def test_run_job_env_is_allowlist(env, monkeypatch, tmp_path):
         assert bad not in e
     assert e["HOME"] == "/h" and e["USER"] == "u"
     assert e["PATH"] == f"{tmp_path}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+
+
+def test_run_job_sends_ntfy_alert(env, monkeypatch):
+    from agentic_os import ntfy
+    root, _ = env
+    got = []
+    monkeypatch.setattr(ntfy, "alert_done", lambda: got.append("done"))
+    monkeypatch.setattr(ntfy, "alert_ask", lambda: got.append("ask"))
+    for text, want in (("all good", "done"), ("DOUBT: which db?", "ask")):
+        builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+        out = '{"result": "' + text + '"}'
+        monkeypatch.setattr(builds.subprocess, "run",
+                            lambda *a, _o=out, **k: subprocess.CompletedProcess(a, 0, _o, ""))
+        builds.run_job(root, "proj", "ab", lambda t, b: None)
+        assert got[-1] == want

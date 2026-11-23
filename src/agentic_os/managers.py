@@ -721,6 +721,15 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
     return fired
 
 
+def _ntfy_ask() -> None:
+    """Fixed generic phone alert, only if the Mac is idle. Never raises."""
+    try:
+        from . import ntfy
+        ntfy.alert_ask()
+    except Exception as exc:
+        _log(f"ntfy failed: {type(exc).__name__}")
+
+
 def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list[str]:
     today = now.date()
 
@@ -779,6 +788,7 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
         try:
             notify(f"Kai: {project}", text)
             fired.append(project)
+            _ntfy_ask()
         except Exception as exc:
             _log(f"notification failed for {project}: {exc}")
     return fired
@@ -819,6 +829,7 @@ def _send_repeats(brain_root: Path, now, notify) -> list[str]:
     except Exception as exc:
         _log(f"repeat notification failed: {exc}")
         return []
+    _ntfy_ask()
     return [m.project for m in waiting]
 
 

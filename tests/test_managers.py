@@ -789,3 +789,13 @@ def test_tick_survives_failing_seed(tmp_path, monkeypatch, capsys):
     notes = _tick(root)
     assert [t for t, _ in notes.sent] == ["Kai: a"]
     assert "seed failed: disk gone" in capsys.readouterr().out
+
+
+def test_ntfy_ask_never_raises(monkeypatch):
+    from agentic_os import managers, ntfy
+    calls = []
+    monkeypatch.setattr(ntfy, "alert_ask", lambda: calls.append(1))
+    managers._ntfy_ask()
+    monkeypatch.setattr(ntfy, "alert_ask", lambda: 1 / 0)
+    managers._ntfy_ask()
+    assert calls == [1]

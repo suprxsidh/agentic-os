@@ -477,6 +477,9 @@ def main(argv: list[str] | None = None) -> int:
     p_phone = sub.add_parser("phone", help="Kai phone link: pair, status, drain, revoke")
     p_phone.add_argument("action", choices=["pair", "status", "drain", "revoke"])
 
+    p_ntfy = sub.add_parser("ntfy", help="phone alerts through ntfy.sh: setup, test")
+    p_ntfy.add_argument("action", choices=["setup", "test"])
+
     p_claude = sub.add_parser("claude", help="Live Claude sessions in WezTerm: list, tail, say")
     p_claude.add_argument("action", choices=["list", "tail", "say"])
     p_claude.add_argument("pane", nargs="?", type=int)
@@ -520,6 +523,10 @@ def main(argv: list[str] | None = None) -> int:
 
         load_env()  # PHONE_RELAY_URL lives in .env; real env vars still win
         return phone_cli.run(args)
+    if args.cmd == "ntfy":
+        from . import ntfy
+
+        return ntfy.run(args.action)
     if args.cmd == "claude":
         from . import claude_cli
 
