@@ -43,6 +43,18 @@ def current() -> str:
     return _cache["v"]
 
 
+def recorded() -> str:
+    """The version agentd recorded at its start (env AGENTD_CODE_VERSION wins). Never runs git or any
+    subprocess, so short-lived `agentic hands` processes use it. "unknown" when nothing is recorded."""
+    import os
+
+    env = os.environ.get("AGENTD_CODE_VERSION")
+    if env:
+        return env
+    rec = read_record()
+    return str(rec.get("version") or "unknown") if isinstance(rec, dict) else "unknown"
+
+
 def is_stale(started_at: float, slack: float = 2.0) -> bool:
     """True when a source file changed after the process started."""
     return newest_src_mtime() > started_at + slack

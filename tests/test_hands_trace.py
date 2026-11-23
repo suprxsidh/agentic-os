@@ -159,3 +159,21 @@ def test_finish_without_start_is_a_noop():
     hands_trace.finish(0)
     hands_trace.note(x=1)
     hands_trace.step("t", {}, "r", True, 1)
+
+
+def test_finish_never_runs_git(tmp_path, monkeypatch):
+    """M5: the trace row takes the version from agentd's record, with no subprocess."""
+    import subprocess
+    from agentic_os import code_version
+    monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+    monkeypatch.delenv("AGENTD_CODE_VERSION", raising=False)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("subprocess in finish"))
+    monkeypatch.setattr(code_version, "_cache", {})
+    code_version.read_record  # state dir exists via config
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "agentd_version.json").write_text('{"version": "abc1234"}')
+    hands_trace.start("hello")
+    hands_trace.finish(0)
+    row = json.loads((tmp_path / "log.jsonl").read_text().splitlines()[-1])
+    assert row["version"] == "abc1234"

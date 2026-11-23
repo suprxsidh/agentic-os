@@ -26,7 +26,7 @@ def _version() -> str:
     try:
         from . import code_version
 
-        return code_version.current()
+        return code_version.recorded()  # no git in this short-lived process
     except Exception:
         return "unknown"
 
