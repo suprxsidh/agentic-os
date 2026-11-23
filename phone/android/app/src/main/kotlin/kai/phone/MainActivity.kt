@@ -568,6 +568,19 @@ class MainActivity : FragmentActivity() {
             Text("Phone fingerprint: $phoneFp")
             if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")
             Text(MacStatus.line(macSeen, clockNow))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (alertsOn) "Alerts on" else "Alerts off")
+                    if (!hasTopic) Text("No alert topic yet", color = Night.TextDim,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                androidx.compose.material3.Switch(checked = alertsOn, onCheckedChange = {
+                    alertsOn = it
+                    AlertService.setEnabled(this@MainActivity, it)
+                    AlertService.sync(this@MainActivity)
+                })
+            }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val bg = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
