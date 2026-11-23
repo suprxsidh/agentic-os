@@ -248,6 +248,7 @@ class MainActivity : FragmentActivity() {
                             if (r.type != "pong" || manualPing) inbox.add(0, "#${r.seq} $line")
                             if (r.type == "pong" && manualPing) { manualPing = false; status = "Pong received. The Mac is awake." }
                             if (r.type == "reply") {
+                                Latency.replyReceived(r.macTs)
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
                                 val c = r.card
@@ -399,6 +400,7 @@ class MainActivity : FragmentActivity() {
             override fun onPartial(text: String) { partial = text }
             override fun onAlternatives(alts: List<String>) { heardAlts = alts }
             override fun onFinal(text: String) {
+                val speechEndMs = System.currentTimeMillis()
                 listening = false
                 partial = ""
                 if (micForReply) {
@@ -406,7 +408,7 @@ class MainActivity : FragmentActivity() {
                     sessions.replyText = (sessions.replyText + " " + text).trim().take(SessionMessages.MAX_TEXT_CHARS)
                 } else {
                     feedback?.heard()  // before the send: instant, phone only
-                    sendCommand(text, heardAlts)
+                    sendCommand(text, heardAlts, speechEndMs)
                 }
                 heardAlts = emptyList()
             }
@@ -442,7 +444,7 @@ class MainActivity : FragmentActivity() {
 
     private var heardAlts: List<String> = emptyList()
 
-    private fun sendCommand(raw: String, alts: List<String> = emptyList()) {
+    private fun sendCommand(raw: String, alts: List<String> = emptyList(), speechEndMs: Long = 0L) {
         val text = raw.trim().take(PhoneClient.MAX_COMMAND_CHARS)
         if (text.isEmpty()) return
         onIt = true
@@ -450,7 +452,8 @@ class MainActivity : FragmentActivity() {
         mainHandler.postDelayed(stillWorking, 4000)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val seq = phone.command(text, alts = alts)
+                val ts = buildMap { if (speechEndMs > 0) put("speech_end_ms", speechEndMs); put("send_ms", System.currentTimeMillis()) }
+                val seq = phone.command(text, alts = alts, phoneTs = ts)
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) {

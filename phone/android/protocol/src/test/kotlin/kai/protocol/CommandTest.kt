@@ -73,6 +73,18 @@ class CommandTest {
         assertEquals("volume 30", msg["text"].asString)
     }
 
+    @Test fun commandCarriesPhoneTsAndReplyExposesMacTs() {
+        client().command("hi", phoneTs = mapOf("speech_end_ms" to 1000L, "send_ms" to 1500L, "" to 5L, "x".repeat(25) to 6L))
+        val env = Envelope.fromJson(sent[0])
+        val msg = Protocol.gson.fromJson(String(Crypto.sealOpen(macKeys.boxSecret, macKeys.boxPub, unb64(env.ciphertext)), Charsets.UTF_8), JsonObject::class.java)
+        val ts = msg["phone_ts"].asJsonObject
+        assertEquals(setOf("speech_end_ms", "send_ms"), ts.keySet())
+        assertEquals(1500L, ts["send_ms"].asLong)
+        queued += macReply(1, """{"type":"reply","ack":"1","text":"ok","mac_ts":{"recv_ms":10,"hands_start_ms":20,"reply_ms":30}}""")
+        val r = client().poll(0).single()
+        assertEquals(mapOf("recv_ms" to 10L, "hands_start_ms" to 20L, "reply_ms" to 30L), r.macTs)
+    }
+
     @Test fun eachCommandGetsAHigherSeq() {
         val c = client()
         val a = c.command("one"); val b = c.command("two")

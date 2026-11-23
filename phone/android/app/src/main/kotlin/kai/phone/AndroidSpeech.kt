@@ -99,7 +99,7 @@ class AndroidSpeechOutput(context: Context, usage: Int = android.media.AudioAttr
 
     init {
         tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
+            override fun onStart(utteranceId: String?) { Latency.firstAudio() }
             override fun onDone(utteranceId: String?) { finished() }
             @Deprecated("old callback") override fun onError(utteranceId: String?) { finished() }
         })

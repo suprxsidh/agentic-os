@@ -145,6 +145,7 @@ class PiperSpeechOutput(
             // The callback gets chunks while synthesis runs; returning 0 stops synthesis (a newer line or stop).
             engine.generateWithCallback(text, 0, 1.0f) { chunk ->
                 if (gen != generation) 0 else {
+                    if (frames == 0) Latency.firstAudio()
                     t.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
                     frames += chunk.size
                     1

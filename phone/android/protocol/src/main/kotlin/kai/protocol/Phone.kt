@@ -23,6 +23,13 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     }
     /** Seconds the Mac has been idle, on a pong. Null from an old Mac. */
     val idleSeconds: Long? get() = message["idle_s"]?.takeIf { it.isJsonPrimitive }?.asLong
+    /** Mac stage times on a reply: recv_ms, hands_start_ms, reply_ms (epoch ms). Empty from an old Mac. */
+    val macTs: Map<String, Long> get() {
+        val o = message["mac_ts"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyMap()
+        val out = mutableMapOf<String, Long>()
+        for ((k, v) in o.entrySet()) if (v.isJsonPrimitive && v.asJsonPrimitive.isNumber) out[k] = v.asLong
+        return out
+    }
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
@@ -79,13 +86,16 @@ class PhoneClient(
     fun listening(expiresIn: Long = 30): Long = send(mapOf("type" to "listening"), expiresIn)
 
     /** Sends typed text to Kai hands on the Mac. The reply comes back as type "reply" with the same ack. */
-    fun command(text: String, expiresIn: Long = 7 * 86400, alts: List<String> = emptyList()): Long {
+    fun command(text: String, expiresIn: Long = 7 * 86400, alts: List<String> = emptyList(), phoneTs: Map<String, Long> = emptyMap()): Long {
         val t = text.trim()
         if (t.isEmpty() || t.length > MAX_COMMAND_CHARS) throw ProtocolException("command must be 1-$MAX_COMMAND_CHARS characters")
         // Other speech to text hearings; the text above stays the top guess. An old Mac ignores the field.
         val a = alts.map { it.trim().take(MAX_COMMAND_CHARS) }.filter { it.isNotEmpty() && it != t }.distinct().take(5)
         val msg = mutableMapOf<String, Any?>("type" to "command", "text" to t)
         if (a.isNotEmpty()) msg["alts"] = a
+        // Optional stage times (epoch ms), for latency logs. The Mac keeps 8 keys of 24 chars or fewer, so the phone does too.
+        val ts = phoneTs.filter { it.key.isNotEmpty() && it.key.length <= 24 && it.value > 0 }.entries.take(8).associate { it.key to it.value }
+        if (ts.isNotEmpty()) msg["phone_ts"] = ts
         return send(msg, expiresIn)
     }
 
