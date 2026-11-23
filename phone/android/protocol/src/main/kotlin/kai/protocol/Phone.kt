@@ -70,6 +70,10 @@ class PhoneClient(
     fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long =
         send(mapOf("type" to "ping", "text" to text), expiresIn, forceSeq)
 
+    /** Tells the Mac the mic just opened, so it reads what plays once while he talks. No reply. Short expiry:
+     *  a ping that waits on the relay is useless once he has finished speaking. */
+    fun listening(expiresIn: Long = 30): Long = send(mapOf("type" to "listening"), expiresIn)
+
     /** Sends typed text to Kai hands on the Mac. The reply comes back as type "reply" with the same ack. */
     fun command(text: String, expiresIn: Long = 7 * 86400, alts: List<String> = emptyList()): Long {
         val t = text.trim()

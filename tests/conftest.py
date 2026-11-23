@@ -75,3 +75,11 @@ def _no_real_whatsapp_db(monkeypatch):
     monkeypatch.setattr(hands_whatsapp, "SENT_CHECK", lambda text, since: None)
     monkeypatch.setattr(hands_whatsapp, "FREQ_READER", lambda: {})
     monkeypatch.setattr(hands_whatsapp, "USE_AX_SEND", False)  # tests that cover the button turn it on
+
+
+@pytest.fixture(autouse=True)
+def _no_real_now_playing(monkeypatch):
+    """Tests never ask the real Mac what plays. A test that wants a reading replaces now_playing.READER."""
+    from agentic_os import now_playing
+    monkeypatch.setattr(now_playing, "READER", lambda: {"sonora": "unknown", "browser": "unknown", "other_audio": False})
+    monkeypatch.setenv("NOW_PLAYING", "0")

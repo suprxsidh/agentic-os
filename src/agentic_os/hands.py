@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_prefs, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_prefs, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -443,7 +443,7 @@ def build_context() -> dict:
     from datetime import datetime
     return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
             "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders()),
-            **hands_prefs.context(), "recent": recent_commands()}
+            **hands_prefs.context(), "recent": recent_commands(), "now_playing": now_playing.for_prompt()}
 
 
 RULES = (
@@ -530,6 +530,8 @@ RULES = (
     "recent in Data lists the last commands that ran. Use recent only when the user points back at an earlier command "
     "instead of naming a thing: then repeat or adapt the last command. If recent is empty or does "
     "not settle it, ask. Never copy an argument from recent into a request that names its own thing. "
+    "now_playing in Data says what plays at this moment: sonora, browser (a video page) and other_audio. "
+    "It is the word unknown when it was not read in the last 10 seconds: then guess from the words alone. "
     "Skipping or moving past what plays now (song or video), even said vaguely as 'this' with no name, is "
     "transport next, never none (earlier one: prev). Stopping sound, even a bare stop, is transport pause. "
     "whatsapp_send text has two modes. Dictation (\"send X hi\", \"message X saying ...\"): use the user's exact words. "
@@ -860,6 +862,8 @@ def run(text: str, utterance_id: str | None = None, alts: list[str] | None = Non
     global _ALTS
     text = (text or "").strip()
     _ALTS = clean_alts(alts, text)
+    if now_playing.latest() is None:  # a phone ping may have read it already
+        now_playing.refresh_async()
     try:
         return _run_once(text, utterance_id)
     finally:

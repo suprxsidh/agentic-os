@@ -531,6 +531,12 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             send({"type": "pong", "ack": seq, "ts": int(time.time())})
             result["pongs"] += 1
+        elif msg.get("type") == "listening":  # mic opened: read now playing once, no reply
+            fresh = _paired()
+            fresh["last_seen_seq"] = last
+            _save_pair(fresh)
+            from . import now_playing
+            now_playing.refresh_async()
         elif msg.get("type") == "command":
             fresh = _paired()
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice

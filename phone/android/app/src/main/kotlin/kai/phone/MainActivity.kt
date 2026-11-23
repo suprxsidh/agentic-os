@@ -267,6 +267,9 @@ class MainActivity : FragmentActivity() {
         partial = ""
         voiceNote = ""
         listening = true
+        if (!micForReply) {  // Mac reads what plays while he talks; failure is harmless
+            lifecycleScope.launch(Dispatchers.IO) { try { phone.listening() } catch (e: Exception) {} }
+        }
         speechIn?.start(object : SpeechInput.Listener {
             override fun onPartial(text: String) { partial = text }
             override fun onAlternatives(alts: List<String>) { heardAlts = alts }
