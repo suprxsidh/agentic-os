@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import state_dir
+from .config import state_dir, write_state
 
 MAX_AGE_S = 10.0
 JOIN_S = 2.5  # the longest hands waits for a read already running
@@ -49,9 +49,7 @@ READER = read_now  # tests replace this
 def _work() -> None:
     try:
         row = {"ts": time.time(), **READER()}
-        tmp = _path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, _path())
+        write_state(_path(), json.dumps(row))
     except Exception:
         pass  # no file means unknown
 

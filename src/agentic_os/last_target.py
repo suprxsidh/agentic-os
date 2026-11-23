@@ -10,7 +10,7 @@ import json
 import os
 import time
 
-from .config import state_dir
+from .config import state_dir, write_state
 
 MAX_AGE_S = 300.0
 _SKIP = ("none", "confirm", "remember_name", "ask")
@@ -27,9 +27,7 @@ def record(tool: str, args: dict, result: str) -> None:
     try:
         row = {"ts": time.time(), "tool": tool, "args": json.dumps(args, ensure_ascii=False)[:120],
                "result": " ".join(str(result).split())[:120]}
-        tmp = _path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(row, ensure_ascii=False))
-        os.replace(tmp, _path())
+        write_state(_path(), json.dumps(row, ensure_ascii=False))
     except Exception:
         pass
 

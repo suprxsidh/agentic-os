@@ -11,8 +11,22 @@ def state_dir() -> Path:
     d = Path(
         os.environ.get("AGENTIC_STATE", str(Path.home() / ".config" / "agentic-os"))
     ).expanduser()
-    d.mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        d.chmod(0o700)  # an older dir may be 0755
+    except OSError:
+        pass
     return d
+
+
+def write_state(path: Path, text: str) -> None:
+    """Write a state file atomically with mode 0600. An older 0644 file is replaced, so it ends 0600."""
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
 
 
 def load_env(path: Path | None = None) -> None:
