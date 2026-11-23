@@ -17,9 +17,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-import anthropic
+from typing import TYPE_CHECKING
 
 from . import config
+
+if TYPE_CHECKING:  # lazy: the anthropic SDK costs about 0.2 s to import and hands never needs it
+    import anthropic
 
 SYSTEM_PROMPT = (
     "You are a coding agent dispatched by Kai to work autonomously on one "
