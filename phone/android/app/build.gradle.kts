@@ -49,6 +49,11 @@ if (!voiceDir.exists()) {
     if (!ok || !voiceDir.exists()) throw GradleException("Could not unpack the Piper voice $piperVoice")
 }
 
+// Piper en_US needs only en_dict plus the shared phoneme files. The other 112 language dictionaries are
+// about 17 MB, so they are deleted from the unpacked voice before packaging. Safe to repeat.
+file("src/main/assets/$piperVoice/espeak-ng-data").listFiles { f -> f.name.endsWith("_dict") && f.name != "en_dict" }
+    ?.forEach { it.delete() }
+
 android {
     namespace = "kai.phone"
     compileSdk = 37
