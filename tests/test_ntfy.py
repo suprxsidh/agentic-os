@@ -77,3 +77,15 @@ def test_idle_seconds_parses_ioreg(monkeypatch):
     class P: stdout = '| |   "HIDIdleTime" = 179460916\n'
     monkeypatch.setattr(ntfy.subprocess, "run", lambda *a, **k: P())
     assert round(ntfy.idle_seconds(), 2) == 0.18
+
+
+def test_cli_setup_never_prints_topic(tmp_path, monkeypatch, capsys):
+    env = tmp_path / ".env"
+    monkeypatch.setattr("agentic_os.config.load_env", lambda *a: None)
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    real = ntfy.setup
+    monkeypatch.setattr(ntfy, "setup", lambda: real(env))
+    assert ntfy.run("setup") == 0
+    topic = env.read_text().split("NTFY_TOPIC=")[1].strip()
+    out = capsys.readouterr().out
+    assert topic not in out and "phone" in out

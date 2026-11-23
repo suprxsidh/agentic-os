@@ -109,7 +109,7 @@ def run(action: str) -> int:
         if t is None:
             print("NTFY_TOPIC is already set in .env. Not changed, not shown.")
             return 0
-        print(f"NTFY_TOPIC created. Subscribe to this topic in the ntfy app (shown once): {t}")
+        print("NTFY_TOPIC created and saved in .env. It reaches the phone when the app next opens.")
         return 0
     if not topic():
         print("NTFY_TOPIC is not set. Run: agentic ntfy setup")
