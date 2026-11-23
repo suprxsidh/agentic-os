@@ -20,6 +20,10 @@ interface SpeechInput {
 /** Speaks to the user. One implementation per engine; `Voice` picks which. */
 interface SpeechOutput {
     fun speak(text: String)
+    /** Like [speak], and calls [onDone] on the main thread when the speech has played to its end (or failed).
+     *  It is not called when a stop or a newer line cuts the speech. An engine that cannot tell keeps this default,
+     *  which never calls it: the caller must keep its own timeout. */
+    fun speak(text: String, onDone: (() -> Unit)?) { speak(text) }
     fun stop()
     fun shutdown()
 }

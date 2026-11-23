@@ -24,8 +24,7 @@ import java.util.concurrent.Executors
 class PiperSpeechOutput(
     context: Context,
     private val voice: String,
-    private val usage: Int,
-    private val fallback: () -> SpeechOutput,
+    private val fallback: (usage: Int) -> SpeechOutput,
 ) : SpeechOutput {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -35,16 +34,24 @@ class PiperSpeechOutput(
     private var track: AudioTrack? = null        // guarded by lock
     private var loadFailed = false               // worker thread only: do not retry a broken model every line
     private var fallbackOut: SpeechOutput? = null
+    private var fallbackUsage = -1
     @Volatile private var generation = 0
 
     private val idleRelease = Runnable { worker.execute { releaseModel() } }
 
-    override fun speak(text: String) {
+    override fun speak(text: String) = speak(text, USAGE_DEFAULT, null)
+
+    /** [onDone] runs on the main thread after the last sample played (or after the Android voice finished).
+     *  A stop or a newer line cancels it. */
+    override fun speak(text: String, onDone: (() -> Unit)?) = speak(text, USAGE_DEFAULT, onDone)
+
+    /** [usage] is the AudioAttributes usage for this line: USAGE_MEDIA for alerts, USAGE_ASSISTANT for replies. */
+    fun speak(text: String, usage: Int, onDone: (() -> Unit)?) {
         if (text.isBlank()) return
         val gen = ++generation
         stopTrack()
         main.removeCallbacks(idleRelease)
-        worker.execute { run(text, gen) }
+        worker.execute { run(text, gen, usage, onDone) }
     }
 
     override fun stop() {
@@ -62,16 +69,17 @@ class PiperSpeechOutput(
         fallbackOut?.shutdown()
     }
 
-    private fun run(text: String, gen: Int) {
+    private fun run(text: String, gen: Int, usage: Int, onDone: (() -> Unit)?) {
         if (gen != generation) return  // a newer line or a stop came first
         try {
             if (loadFailed) throw IllegalStateException("model failed to load earlier")
             val engine = tts ?: load().also { tts = it }
-            synthesize(engine, text, gen)
+            synthesize(engine, text, gen, usage)
+            if (onDone != null) main.post { if (gen == generation) onDone() }
         } catch (e: Throwable) {
             if (gen != generation) return  // stopped on purpose: not an error
             Log.w(TAG, "Piper failed, using Android voice: ${e.message}")
-            main.post { if (gen == generation) fallbackSpeak(text) }
+            main.post { if (gen == generation) fallbackSpeak(text, usage, onDone) }
         } finally {
             main.post { if (gen == generation) main.postDelayed(idleRelease, IDLE_RELEASE_MS) }
         }
@@ -117,7 +125,7 @@ class PiperSpeechOutput(
         for (k in kids) copyAssetDir(assets, "$path/$k", File(to, k))
     }
 
-    private fun synthesize(engine: OfflineTts, text: String, gen: Int) {
+    private fun synthesize(engine: OfflineTts, text: String, gen: Int, usage: Int) {
         val rate = engine.sampleRate()
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         val t = AudioTrack.Builder()
@@ -164,13 +172,17 @@ class PiperSpeechOutput(
         Log.i(TAG, "Piper model released after idle")
     }
 
-    private fun fallbackSpeak(text: String) {
-        val out = fallbackOut ?: fallback().also { fallbackOut = it }
-        out.speak(text)
+    private fun fallbackSpeak(text: String, usage: Int, onDone: (() -> Unit)?) {
+        if (fallbackOut == null || fallbackUsage != usage) {
+            fallbackOut?.shutdown()
+            fallbackOut = fallback(usage); fallbackUsage = usage
+        }
+        fallbackOut?.speak(text, onDone)
     }
 
     private companion object {
         const val TAG = "KaiVoice"
         const val IDLE_RELEASE_MS = 120_000L
+        const val USAGE_DEFAULT = AudioAttributes.USAGE_ASSISTANT
     }
 }

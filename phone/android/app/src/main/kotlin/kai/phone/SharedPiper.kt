@@ -1,0 +1,39 @@
+package kai.phone
+
+import android.content.Context
+import android.media.AudioAttributes
+
+/**
+ * One Piper engine for the whole process. The app screen and AlertPlayer both speak through a [Handle] that
+ * points at it, so a reply and an alert never load two copies of the model (about 60 MB each). The engine loads
+ * on its first line and releases the model after 2 minutes idle (see PiperSpeechOutput). One line plays at a
+ * time: a newer line from either handle replaces the older one. A handle's stop() only stops its own line.
+ * Main thread only.
+ */
+internal object SharedPiper {
+    private var engine: PiperSpeechOutput? = null
+    private var current: Handle? = null
+
+    private fun engine(app: Context): PiperSpeechOutput = engine ?: PiperSpeechOutput(app, Voice.PIPER_VOICE) { usage ->
+        AndroidSpeechOutput(app, usage)
+    }.also { engine = it }
+
+    fun handle(context: Context, media: Boolean): SpeechOutput =
+        Handle(context.applicationContext, if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ASSISTANT)
+
+    private class Handle(private val app: Context, private val usage: Int) : SpeechOutput {
+        override fun speak(text: String) = speak(text, null)
+
+        override fun speak(text: String, onDone: (() -> Unit)?) {
+            current = this
+            engine(app).speak(text, usage, onDone)
+        }
+
+        override fun stop() {
+            if (current === this) { current = null; engine?.stop() }
+        }
+
+        /** The engine is shared, so a handle never shuts it down. Idle release frees the model. */
+        override fun shutdown() = stop()
+    }
+}

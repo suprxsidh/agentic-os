@@ -73,4 +73,13 @@ class VoiceSwapTest {
         val names = Voice::class.java.declaredMethods.filter { !it.isSynthetic && !it.name.contains('$') }.map { it.name }.toSet()
         assertEquals(setOf("input", "output"), names)
     }
+
+    @Test
+    fun engineWithoutAnEndSignalStillSpeaksAndNeverCallsOnDone() {
+        val out = FakeOutput()
+        var done = 0
+        out.speak("hello", { done++ })   // default method: speaks, cannot report the end
+        assertEquals(listOf("hello"), out.spoken)
+        assertEquals(0, done)
+    }
 }

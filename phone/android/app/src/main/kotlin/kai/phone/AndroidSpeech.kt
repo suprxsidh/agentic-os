@@ -84,6 +84,8 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 class AndroidSpeechOutput(context: Context, usage: Int = android.media.AudioAttributes.USAGE_ASSISTANT) : SpeechOutput {
     private var ready = false
     private val waiting = ArrayDeque<String>()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var onDone: (() -> Unit)? = null     // main thread only; for the line now speaking or waiting
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         if (status == TextToSpeech.SUCCESS) {
             ready = true
@@ -95,7 +97,20 @@ class AndroidSpeechOutput(context: Context, usage: Int = android.media.AudioAttr
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
     }
 
-    override fun speak(text: String) {
+    init {
+        tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { finished() }
+            @Deprecated("old callback") override fun onError(utteranceId: String?) { finished() }
+        })
+    }
+
+    private fun finished() = main.post { onDone?.also { onDone = null }?.invoke() }
+
+    override fun speak(text: String) = speak(text, null)
+
+    override fun speak(text: String, onDone: (() -> Unit)?) {
+        this.onDone = onDone
         if (ready) say(text) else waiting.addLast(text)
     }
 
@@ -103,6 +118,6 @@ class AndroidSpeechOutput(context: Context, usage: Int = android.media.AudioAttr
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kai")
     }
 
-    override fun stop() { waiting.clear(); tts.stop() }
-    override fun shutdown() { waiting.clear(); tts.shutdown() }
+    override fun stop() { onDone = null; waiting.clear(); tts.stop() }
+    override fun shutdown() { onDone = null; waiting.clear(); tts.shutdown() }
 }

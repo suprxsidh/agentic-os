@@ -13,8 +13,9 @@ import kotlin.math.sin
 
 /**
  * Plays one alert on the MEDIA stream, so a phone on silent still sounds: duck other audio, lift media volume
- * to at least 50% (restored afterwards), a short chime, then the alert text through Voice.output(media = true).
- * Main thread only.
+ * to at least 50% (restored when the speech ends, or after a 30 s backup timeout), a short chime, then the alert
+ * text through Voice.output(media = true). Main thread only. The caller decides whether to play at all
+ * (AlertLogic.decide: quiet hours, Do Not Disturb, rate limit). Headphones do not change anything: alerts stay loud.
  */
 class AlertPlayer(context: Context) {
     private val app = context.applicationContext
@@ -27,10 +28,10 @@ class AlertPlayer(context: Context) {
     private var original = -1      // the user's volume before we lifted it; -1 = not lifted
     private var raisedTo = -1
     private var pendingSpeak: Runnable? = null
-    private val finish = Runnable { restore() }
+    private val timeout = Runnable { speech?.stop(); restore() }  // backup only: the speech never reported its end
 
     fun play(text: String) {
-        main.removeCallbacks(finish)
+        main.removeCallbacks(timeout)
         pendingSpeak?.let { main.removeCallbacks(it) }
         val req = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attrs).build().also { focus = it }
@@ -39,12 +40,12 @@ class AlertPlayer(context: Context) {
         chime()
         val say = Runnable {
             val out = speech ?: Voice.output(app, media = true).also { speech = it }
-            out.speak(text)
+            out.speak(text) { main.removeCallbacks(timeout); restore() }
         }
         pendingSpeak = say
         main.postDelayed(say, CHIME_MS + 100)
-        // The speech engine reports no end, so wait a fixed time: chime, model load, and a short fixed phrase.
-        main.postDelayed(finish, CHIME_MS + SPEECH_BUDGET_MS)
+        // The volume comes back when the speech reports its end. This long timeout only covers a speech that never does.
+        main.postDelayed(timeout, CHIME_MS + BACKUP_TIMEOUT_MS)
     }
 
     private fun raise() {
@@ -62,7 +63,6 @@ class AlertPlayer(context: Context) {
         }
         original = -1; raisedTo = -1
         focus?.let { am.abandonAudioFocusRequest(it) }
-        speech?.stop()
     }
 
     /** Two soft notes (A5 then E6), about 0.7 s, on the media stream. */
@@ -92,7 +92,7 @@ class AlertPlayer(context: Context) {
     }
 
     fun release() {
-        main.removeCallbacks(finish)
+        main.removeCallbacks(timeout)
         pendingSpeak?.let { main.removeCallbacks(it) }
         restore()
         speech?.shutdown(); speech = null
@@ -100,6 +100,6 @@ class AlertPlayer(context: Context) {
 
     private companion object {
         const val CHIME_MS = 700L
-        const val SPEECH_BUDGET_MS = 8000L
+        const val BACKUP_TIMEOUT_MS = 30_000L
     }
 }
