@@ -269,6 +269,8 @@ def _loggable(message: dict, private: bool = False) -> dict:
 
     private: a WhatsApp turn. Message text, recipient name and the spoken question never reach the log."""
     out = dict(message)
+    if "ntfy_topic" in out:  # a secret: it lets anyone post alerts to the phone
+        out["ntfy_topic"] = "[hidden]"
     if isinstance(out.get("confirm"), dict):  # the card holds the name and the exact text
         c = out["confirm"]
         out["confirm"] = {"kind": c.get("kind"), "id": c.get("id"), "to": "[hidden]", "text": "[hidden]"}
@@ -348,6 +350,17 @@ def pong_message(ack: int) -> dict:
         idle = None
     if idle is not None:
         msg["idle_s"] = int(idle)
+    return msg
+
+
+def config_message(ack: int) -> dict:
+    """The answer to a phone "config" request: the ntfy alert topic, over the sealed channel.
+    The topic is a secret: it is left out when unset, and _loggable hides it from the log."""
+    from .ntfy import topic
+    msg = {"type": "config_reply", "ack": ack, "ts": int(time.time())}
+    t = topic()
+    if t:
+        msg["ntfy_topic"] = t
     return msg
 
 
@@ -568,6 +581,11 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             send(pong_message(seq))
             result["pongs"] += 1
+        elif msg.get("type") == "config":  # phone asks for the alert topic; sealed reply, never logged
+            fresh = _paired()
+            fresh["last_seen_seq"] = last
+            _save_pair(fresh)
+            send(config_message(seq), ttl=120)
         elif msg.get("type") == "listening":  # mic opened: read now playing once, no reply
             fresh = _paired()
             fresh["last_seen_seq"] = last
