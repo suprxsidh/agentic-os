@@ -89,6 +89,8 @@ class MainActivity : FragmentActivity() {
     private var pollJob: Job? = null
     private var statusJob: Job? = null
     private var macSeen by mutableStateOf(MacSeen())
+    /** True after he taps Ping, until the next pong shows in the Received list. Background pings stay quiet. */
+    @Volatile private var manualPing = false
     private var clockNow by mutableStateOf(System.currentTimeMillis() / 1000)
     private val sessions = SessionsModel()
     private var onSessionsTab by mutableStateOf(false)
@@ -240,7 +242,9 @@ class MainActivity : FragmentActivity() {
                             else -> "${r.type} (signature ok)"
                         }
                         withContext(Dispatchers.Main) {
-                            if (r.type != "pong") inbox.add(0, "#${r.seq} $line")  // pongs show in the Mac line
+                            // Background pongs only update the Mac line; the pong to his own Ping also shows here.
+                            if (r.type != "pong" || manualPing) inbox.add(0, "#${r.seq} $line")
+                            if (r.type == "pong" && manualPing) { manualPing = false; status = "Pong received. The Mac is awake." }
                             if (r.type == "reply") {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
@@ -313,6 +317,7 @@ class MainActivity : FragmentActivity() {
     private fun doPing() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
+                manualPing = true
                 val seq = phone.ping("ping")
                 status = "Ping #$seq sent. The pong arrives when the Mac is awake."
             } catch (e: Exception) { status = "Ping failed: ${e.message}" }
