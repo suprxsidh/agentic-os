@@ -252,9 +252,6 @@ def pair_confirm(phone_sign: str, phone_box: str) -> None:
 
 # ---------- send, drain, revoke ----------
 
-_WA_WORDS = re.compile(r"\b(whatsapp|send|message|text|tell)\b", re.I)
-
-
 def _wa_pending() -> bool:
     """True while Kai holds a WhatsApp question or saved message: words he says now may be the message."""
     try:
@@ -275,6 +272,13 @@ def _loggable(message: dict, private: bool = False) -> dict:
         c = out["confirm"]
         out["confirm"] = {"kind": c.get("kind"), "id": c.get("id"), "to": "[hidden]", "text": "[hidden]"}
         private = True
+    if out.get("type") == "command":  # words he said can hold a name or a message: log only size and a short hash
+        t = out.get("text")
+        if isinstance(t, str):
+            out["text"] = f"[{len(t)} chars #{hashlib.sha256(t.encode()).hexdigest()[:8]}]"
+        if "alts" in out:
+            out["alts"] = "[hidden]"
+        return out
     if private and out.get("type") in ("reply", "command"):
         for k in ("text", "say", "spoken", "alts"):
             if k in out:
@@ -573,8 +577,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             log_event("rejected", seq=seq, reason=str(e))
             continue
         result["received"] += 1
-        wa_turn = msg.get("type") == "command" and (_wa_pending() or bool(_WA_WORDS.search(str(msg.get("text", "")))))
-        log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg, private=wa_turn))
+        log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg))
         if msg.get("type") == "ping":
             fresh = _paired()
             fresh["last_seen_seq"] = last
