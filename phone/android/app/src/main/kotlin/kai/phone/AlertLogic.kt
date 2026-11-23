@@ -6,13 +6,24 @@ import com.google.gson.JsonParser
 object AlertLogic {
     const val ASK_TEXT = "A session needs your answer"
     const val DONE_TEXT = "Your job finished"
+    const val FAIL_TEXT = "A job failed"
     /** A message older than this (after a long outage) is stale: the notification shows, the phone stays quiet. */
     const val MAX_AGE_S = 15 * 60L
     const val MIN_VOLUME_PERCENT = 50
 
+    /** Quiet hours, phone local time, in minutes after midnight. Edit these two lines to change them.
+     *  Between start and end "Your job finished" and "A job failed" stay silent (notification only).
+     *  "A session needs your answer" always plays. */
+    const val QUIET_START_MIN = 0 * 60 + 30   // 00:30
+    const val QUIET_END_MIN = 7 * 60 + 30     // 07:30
+
+    /** At most this many played alerts an hour, and at least this many seconds between two. */
+    const val MAX_PER_HOUR = 6
+    const val MIN_GAP_S = 30L
+
     /** The only texts the phone will speak. The topic is public ntfy.sh, so a stranger who learned it could post
-     *  anything. Speaking only these two fixed texts means a stranger cannot make the phone say arbitrary words. */
-    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT)
+     *  anything. Speaking only these three fixed texts means a stranger cannot make the phone say arbitrary words. */
+    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT, FAIL_TEXT)
 
     /** The topic goes into a URL path. Letters, digits, dash and underscore only. */
     fun validTopic(t: String?): Boolean = t != null && Regex("^[A-Za-z0-9_-]{8,64}$").matches(t)
@@ -47,4 +58,36 @@ object AlertLogic {
 
     /** Wait before 1, 2, 3... failed tries: 5 s, doubling, at most 120 s. */
     fun backoffMs(failures: Int): Long = minOf(120_000L, 5_000L shl (failures - 1).coerceIn(0, 10))
+
+    /** True when [minuteOfDay] (0..1439) falls inside the quiet hours. Works across midnight. */
+    fun inQuietHours(minuteOfDay: Int, start: Int = QUIET_START_MIN, end: Int = QUIET_END_MIN): Boolean =
+        if (start <= end) minuteOfDay in start until end else minuteOfDay >= start || minuteOfDay < end
+
+    /** Do Not Disturb values of NotificationManager.currentInterruptionFilter: 1 all, 2 priority, 3 none, 4 alarms. */
+    fun dndAllowsMedia(filter: Int, priorityAllowsMedia: Boolean): Boolean = when (filter) {
+        2 -> priorityAllowsMedia   // priority only: media sounds pass only when the user allowed "media"
+        3, 4 -> false              // total silence, alarms only
+        else -> true               // all, or unknown
+    }
+
+    enum class Verdict { PLAY, QUIET_HOURS, DND, RATE }
+
+    /** Sliding window of played alerts. Pure: times in seconds. */
+    class RateLimiter(private val times: ArrayDeque<Long> = ArrayDeque()) {
+        fun allows(nowS: Long): Boolean {
+            while (times.isNotEmpty() && nowS - times.first() >= 3600) times.removeFirst()
+            return times.size < MAX_PER_HOUR && (times.isEmpty() || nowS - times.last() >= MIN_GAP_S)
+        }
+        fun record(nowS: Long) { times.addLast(nowS) }
+    }
+
+    /** What to do with an accepted alert. Anything but PLAY means: show the quiet notification, make no sound.
+     *  Only a PLAY counts against the rate limit. Headphones do not matter: alerts stay loud on purpose. */
+    fun decide(text: String, minuteOfDay: Int, dndAllowsMedia: Boolean, limiter: RateLimiter, nowS: Long): Verdict {
+        if (text != ASK_TEXT && inQuietHours(minuteOfDay)) return Verdict.QUIET_HOURS
+        if (!dndAllowsMedia) return Verdict.DND
+        if (!limiter.allows(nowS)) return Verdict.RATE
+        limiter.record(nowS)
+        return Verdict.PLAY
+    }
 }

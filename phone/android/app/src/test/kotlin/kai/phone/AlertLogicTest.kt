@@ -15,6 +15,7 @@ class AlertLogicTest {
         val seen = mutableSetOf<String>()
         assertEquals(AlertLogic.ASK_TEXT, AlertLogic.accept(msg("a", "A session needs your answer"), seen, now))
         assertEquals(AlertLogic.DONE_TEXT, AlertLogic.accept(msg("b", "Your job finished"), seen, now))
+        assertEquals(AlertLogic.FAIL_TEXT, AlertLogic.accept(msg("c", "A job failed"), seen, now))
     }
 
     @Test fun unknownTextIsIgnored() =
@@ -66,5 +67,57 @@ class AlertLogicTest {
         assertEquals(40_000L, AlertLogic.backoffMs(4))
         assertEquals(120_000L, AlertLogic.backoffMs(9))
         assertEquals(120_000L, AlertLogic.backoffMs(50))
+    }
+
+    private fun min(h: Int, m: Int) = h * 60 + m
+
+    @Test fun quietHoursBoundaries() {
+        assertFalse(AlertLogic.inQuietHours(min(0, 29)))
+        assertTrue(AlertLogic.inQuietHours(min(0, 30)))
+        assertTrue(AlertLogic.inQuietHours(min(4, 0)))
+        assertTrue(AlertLogic.inQuietHours(min(7, 29)))
+        assertFalse(AlertLogic.inQuietHours(min(7, 30)))
+        assertFalse(AlertLogic.inQuietHours(min(23, 59)))
+    }
+
+    @Test fun quietHoursWrapAroundMidnight() {
+        assertTrue(AlertLogic.inQuietHours(min(23, 0), start = min(22, 0), end = min(6, 0)))
+        assertTrue(AlertLogic.inQuietHours(min(5, 0), start = min(22, 0), end = min(6, 0)))
+        assertFalse(AlertLogic.inQuietHours(min(12, 0), start = min(22, 0), end = min(6, 0)))
+    }
+
+    @Test fun dndRules() {
+        assertTrue(AlertLogic.dndAllowsMedia(1, false))    // off
+        assertTrue(AlertLogic.dndAllowsMedia(0, false))    // unknown
+        assertTrue(AlertLogic.dndAllowsMedia(2, true))     // priority, media allowed
+        assertFalse(AlertLogic.dndAllowsMedia(2, false))   // priority, media blocked
+        assertFalse(AlertLogic.dndAllowsMedia(3, true))    // total silence
+        assertFalse(AlertLogic.dndAllowsMedia(4, true))    // alarms only
+    }
+
+    @Test fun quietHoursSkipDoneAndFailButNeverAsk() {
+        val night = min(4, 0)
+        val l = AlertLogic.RateLimiter()
+        assertEquals(AlertLogic.Verdict.QUIET_HOURS, AlertLogic.decide(AlertLogic.DONE_TEXT, night, true, l, 100))
+        assertEquals(AlertLogic.Verdict.QUIET_HOURS, AlertLogic.decide(AlertLogic.FAIL_TEXT, night, true, l, 100))
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, night, true, l, 100))
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.DONE_TEXT, min(12, 0), true, AlertLogic.RateLimiter(), 100))
+    }
+
+    @Test fun dndBlocksEvenAskAndUsesNoRateSlot() {
+        val l = AlertLogic.RateLimiter()
+        assertEquals(AlertLogic.Verdict.DND, AlertLogic.decide(AlertLogic.ASK_TEXT, min(12, 0), false, l, 100))
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, min(12, 0), true, l, 101))
+    }
+
+    @Test fun rateLimitGapAndHourlyCap() {
+        val l = AlertLogic.RateLimiter()
+        val noon = min(12, 0)
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, 1000))
+        assertEquals(AlertLogic.Verdict.RATE, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, 1029))
+        var t = 1030L
+        repeat(5) { assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, t)); t += 60 }
+        assertEquals(AlertLogic.Verdict.RATE, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, t))  // 7th inside the hour
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, 1000 + 3600 + 60))
     }
 }

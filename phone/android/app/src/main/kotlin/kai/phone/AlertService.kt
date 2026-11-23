@@ -39,6 +39,7 @@ class AlertService : Service() {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val seen = LinkedHashSet<String>()  // ids already alerted; survives reconnects
     private var player: AlertPlayer? = null
+    private val limiter = AlertLogic.RateLimiter()
     @Volatile private var call: Call? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var running = false
@@ -90,14 +91,23 @@ class AlertService : Service() {
         }
     }
 
+    /** Plays only when [AlertLogic.decide] says PLAY (not quiet hours, Do Not Disturb allows media, under the rate
+     *  limit). Every accepted alert still shows the silent notification. */
     private fun onAlert(text: String) {
-        player?.play(text)
+        val nm = getSystemService(NotificationManager::class.java)
+        val mediaOk = try {
+            AlertLogic.dndAllowsMedia(nm.currentInterruptionFilter,
+                nm.notificationPolicy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA != 0)
+        } catch (e: Exception) { true }
+        val now = java.time.LocalTime.now()
+        val verdict = AlertLogic.decide(text, now.hour * 60 + now.minute, mediaOk, limiter, System.currentTimeMillis() / 1000)
+        if (verdict == AlertLogic.Verdict.PLAY) player?.play(text)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, CH_RECORD).setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Kai").setContentText(text).setContentIntent(open).setAutoCancel(true)
             .setOnlyAlertOnce(true).build()
-        getSystemService(NotificationManager::class.java).notify(RECORD_ID, n)
+        nm.notify(RECORD_ID, n)
     }
 
     /** When a network appears, drop the (probably dead) stream and retry now. */
