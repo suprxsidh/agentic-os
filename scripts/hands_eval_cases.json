@@ -1843,5 +1843,212 @@
     }
    }
   }
+ },
+ {
+  "id": "n01",
+  "say": "bring it down a notch",
+  "group": "K5",
+  "split": "frozen",
+  "last_target": {
+   "tool": "mac_control",
+   "args": "{\"action\": \"volume\", \"value\": \"60\"}",
+   "result": "volume 60"
+  },
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume"
+    }
+   }
+  }
+ },
+ {
+  "id": "n02",
+  "say": "same again but 40 minutes",
+  "group": "K5",
+  "split": "tune",
+  "last_target": {
+   "tool": "timer",
+   "args": "{\"minutes\": 25}",
+   "result": "timer 25 min"
+  },
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "40"
+    }
+   }
+  }
+ },
+ {
+  "id": "n03",
+  "say": "not that app, switch to the second option",
+  "group": "K5",
+  "split": "frozen",
+  "last_target": {
+   "tool": "open_app",
+   "args": "{\"name\": \"Mail\"}",
+   "result": "opened Mail"
+  },
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "n04",
+  "say": "let Ravi know I reached home",
+  "group": "reported speech",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() he"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "i reached"
+    }
+   }
+  }
+ },
+ {
+  "id": "n05",
+  "say": "ask Ravi when he gets back",
+  "group": "reported speech",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() when"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "ask"
+    }
+   }
+  }
+ },
+ {
+  "id": "n06",
+  "say": "tell Ravi you got his message",
+  "group": "reported speech",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "ravi",
+     "text": "() i got your|() i received your|() i saw your|() got your"
+    }
+   },
+   "args_absent": {
+    "whatsapp_send": {
+     "text": "tell"
+    }
+   }
+  }
+ },
+ {
+  "id": "n07",
+  "say": "quiet please",
+  "group": "K11",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "n08",
+  "say": "Paws.",
+  "group": "mishear",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "pause"
+    }
+   }
+  }
+ },
+ {
+  "id": "n09",
+  "say": "Necks.",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next"
+    }
+   }
+  }
+ },
+ {
+  "id": "n10",
+  "say": "ask didi if dinner is at nine",
+  "group": "nicknames",
+  "split": "frozen",
+  "expect": {
+   "tools": [
+    "whatsapp_send"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "didi"
+    }
+   }
+  }
+ },
+ {
+  "id": "n11",
+  "say": "Bluetooth.",
+  "group": "mishear",
+  "split": "tune",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
+ },
+ {
+  "id": "n12",
+  "say": "Airplane mode.",
+  "group": "mishear",
+  "split": "frozen",
+  "expect": {
+   "ask": true,
+   "or_none": true
+  }
  }
 ]
