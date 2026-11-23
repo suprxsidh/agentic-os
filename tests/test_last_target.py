@@ -52,3 +52,28 @@ def test_state_dir_0700_and_files_0600(tmp_path, monkeypatch):
     assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
     for n in ("last_target.json", "now_playing.json"):
         assert stat.S_IMODE(os.stat(d / n).st_mode) == 0o600, n
+
+
+def test_chain_keeps_every_step_of_the_last_command():
+    """L10: "pause and open Notes" must keep the media step, not only open_app."""
+    steps = [("transport", {"action": "pause"}, "paused"), ("open_app", {"name": "Notes"}, "opened")]
+    last_target.record_command(steps)
+    got = last_target.for_prompt()
+    assert [s["tool"] for s in got] == ["transport", "open_app"]
+
+
+def test_chain_keeps_at_most_five_and_skips_private_steps():
+    steps = [("mac_control", {"n": i}, "ok") for i in range(7)]
+    steps.insert(3, ("whatsapp_send", {"text": "secret"}, "sent"))
+    last_target.record_command(steps)
+    got = last_target.for_prompt()
+    assert len(got) == 5 and "secret" not in json.dumps(got)
+    assert json.loads(got[-1]["args"]) == {"n": 6}
+
+
+def test_new_command_replaces_the_old_chain_and_stays_fresh_300s():
+    last_target.record_command([("transport", {"action": "pause"}, "ok"), ("open_app", {"name": "Notes"}, "ok")])
+    last_target.record_command([("timer", {"s": 5}, "ok")])
+    assert last_target.for_prompt()["tool"] == "timer"
+    assert last_target.for_prompt(now=time.time() + 299) != "unknown"
+    assert last_target.for_prompt(now=time.time() + 301) == "unknown"
