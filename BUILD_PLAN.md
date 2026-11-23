@@ -11,8 +11,8 @@ Make Kai feel fast and aware. Stage 1 reliability is done (8 parts, pushed). Ord
 NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS=1500 scripts/safe_pytest.sh`), then push on his yes. Part 4 now playing: he tests at work tomorrow. Then part 5.
 5. ✅ Part 4 now playing (built c58be4d; live phone check pending): phone "listening" ping, one Mac read, now_playing.json, older than 10 s = unknown
 6. ✅ Part 5 follow-ups (last_target.py: last step in state dir, 300 s freshness, in hands Data + 1 RULES line; evals f01-f03; live check pending)
-7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20)
-8. ⬜ Part 7 ntfy alerts (generic text only)
+7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20). Design done: docs/superpowers/specs/2026-11-23-kai-stage2-parts-6-7-design.md; waits on his decisions.
+8. ⬜ Part 7 ntfy alerts (generic text only). Design done (see item 7); build first.
 9. ⬜ Stage 3 phone UI redesign: offer 2-3 mockups after stage 2
 
 
