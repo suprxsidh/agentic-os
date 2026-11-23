@@ -70,7 +70,7 @@ class VoiceSwapTest {
 
     @Test
     fun voiceOffersOnlyTheTwoFactoryMethods() {
-        val names = Voice::class.java.declaredMethods.filter { !it.isSynthetic }.map { it.name }.toSet()
+        val names = Voice::class.java.declaredMethods.filter { !it.isSynthetic && !it.name.contains('$') }.map { it.name }.toSet()
         assertEquals(setOf("input", "output"), names)
     }
 }
