@@ -35,3 +35,23 @@ def test_h2_command_text_never_logged_even_without_whatsapp_words(drain_env):
                     lambda text, alts=None: (True, "ok", "ok", False, None))
     assert "Pinky" not in log and "Pinki" not in log
     assert "20 chars" in log  # length stays, for debugging
+
+
+def test_h3_private_flag_hides_reply_text_say_and_spoken(drain_env):
+    def runner(text, alts=None):
+        phone_link._CURRENT.private = True  # hands printed PHONE_PRIVATE
+        return True, "Sent.", "Sent to Ravi", False, None, "Sent to Ravi"
+    log = drain_env({1: {"type": "command", "text": "yes"}}, runner)
+    assert "Ravi" not in log
+    assert log.count("[hidden]") >= 3
+
+
+def test_h3_hands_private_line_is_parsed(monkeypatch):
+    class R:
+        returncode = 0
+        stdout = "Saved\nPHONE_PRIVATE: 1\nPHONE_SPOKEN: Saved bro is Ravi\nPHONE_SAY: Saved bro is Ravi\n"
+    monkeypatch.setattr(phone_link.subprocess, "run", lambda *a, **k: R())
+    phone_link._CURRENT.private = False
+    out = phone_link.run_command_spoken("remember bro")
+    assert phone_link._CURRENT.private is True
+    assert out[5] == "Saved bro is Ravi"

@@ -220,6 +220,9 @@ def from_phone() -> bool:
 
 
 QUIET_LINE = "PHONE_QUIET: 1"
+PRIVATE_LINE = "PHONE_PRIVATE: 1"  # this run touched a WhatsApp name or text: the phone log must hide the reply
+PRIVATE_TOOLS = ("whatsapp_send", "confirm", "remember_name")
+_PRIVATE = False  # set once a private tool ran in this process; hands runs one command per process
 
 
 SPOKEN_PREFIX = "PHONE_SPOKEN: "
@@ -227,6 +230,8 @@ SPOKEN_PREFIX = "PHONE_SPOKEN: "
 
 def phone_spoken(spoken: str) -> None:
     if from_phone():
+        if _PRIVATE:  # first control line of the reply, so it sits above the card and PHONE_SAY
+            print(PRIVATE_LINE, flush=True)
         print(SPOKEN_PREFIX + spoken, flush=True)
 
 
@@ -1000,11 +1005,14 @@ def join_verify(timeout: float = 5.0) -> None:
 def _run(text: str) -> int:
     import time as _time
 
+    global _PRIVATE
+    _PRIVATE = False
     if not text:
         hands_trace.note(outcome="no_speech")
         return _fail("No speech heard.")
     try:
         if from_phone() and os.environ.get("HANDS_TAP"):
+            _PRIVATE = True
             return _run_tap(os.environ["HANDS_TAP"])
         saved_payload = peek_payload()  # take_pending_full keeps it; restore needs it
         saved_meta = peek_pending_meta()
@@ -1122,7 +1130,12 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
     wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"]) and not unsure_yes
-    print(("Heard: [hidden]. Did: whatsapp [hidden]" + extra) if wa and not reply["ask"] else line)  # stdout lands in a log file
+    if any(x["tool"] in PRIVATE_TOOLS for x in reply["steps"]):
+        _PRIVATE = True  # also remember_name: its reply holds a nickname and a contact name
+    if _PRIVATE and not wa and not reply["ask"]:
+        print("Heard: [hidden]. Did: contact name [hidden]" + extra)
+    else:
+        print(("Heard: [hidden]. Did: whatsapp [hidden]" + extra) if wa and not reply["ask"] else line)  # stdout lands in a log file
     if not reply["ask"]:
         hands_trace.note(outcome=("partial" if partial else "done") if any(x["tool"] != "none" for x in reply["steps"])
                          else "not_understood")

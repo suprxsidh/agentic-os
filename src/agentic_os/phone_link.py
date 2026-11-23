@@ -296,14 +296,14 @@ def _loggable(message: dict, private: bool = False) -> dict:
     return out
 
 
-def send(message: dict, ttl: int = DEFAULT_TTL_S) -> int:
+def send(message: dict, ttl: int = DEFAULT_TTL_S, private: bool = False) -> int:
     pair = _paired()
     pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
     _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
     env = seal(pair, message, pair["send_seq"], ttl)
     _post("/send", env, relay=pair.get("relay"))
     log_event("sent", seq=pair["send_seq"], type=message.get("type"),
-              message=_loggable(message, private=message.get("type") == "reply" and _wa_pending()))
+              message=_loggable(message, private=message.get("type") == "reply" and (private or _wa_pending())))
     return pair["send_seq"]
 
 
@@ -386,6 +386,7 @@ def tick() -> dict | None:
 SAY_PREFIX = "PHONE_SAY: "
 CARD_PREFIX = "PHONE_CONFIRM: "  # hands prints the WhatsApp card as one JSON line before PHONE_SAY
 SPOKEN_PREFIX = "PHONE_SPOKEN: "  # what the phone says aloud; empty means tone only (Part 6)
+PRIVATE_PREFIX = "PHONE_PRIVATE: "  # hands prints this when the run touched a WhatsApp name or text
 QUIET_PREFIX = "PHONE_QUIET: "  # hands prints this just before PHONE_SAY when the phone should only play a tone
 
 
@@ -491,11 +492,14 @@ def run_command_spoken(text: str, alts: list[str] | None = None, tap: str | None
         return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False, None, None
     lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
     say, quiet, card, spoken = "", False, None, None
+    _CURRENT.private = False
     if lines and lines[-1].startswith(SAY_PREFIX):
         say = lines.pop()[len(SAY_PREFIX):].strip()
-        while lines and lines[-1].startswith((QUIET_PREFIX, SPOKEN_PREFIX.strip(), CARD_PREFIX)):
+        while lines and lines[-1].startswith((QUIET_PREFIX, SPOKEN_PREFIX.strip(), CARD_PREFIX, PRIVATE_PREFIX)):
             line = lines.pop()  # the control lines sit just above PHONE_SAY, in any order
-            if line.startswith(QUIET_PREFIX):
+            if line.startswith(PRIVATE_PREFIX):
+                _CURRENT.private = True
+            elif line.startswith(QUIET_PREFIX):
                 quiet = line.endswith("1")
             elif line.startswith(CARD_PREFIX):
                 card = _parse_card(line[len(CARD_PREFIX):])
@@ -601,6 +605,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             text = msg.get("text")
             say, quiet, card, spoken = "", False, None, None
+            _CURRENT.private = False
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
@@ -620,7 +625,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
                   "quiet": quiet, "spoken": _spoken_for(spoken, quiet, say, line), "ts": int(time.time()),
-                  **({"confirm": card} if card else {})})
+                  **({"confirm": card} if card else {})}, private=bool(getattr(_CURRENT, "private", False)))
             result["commands"] += 1
         elif msg.get("type") == "confirm":
             fresh = _paired()
@@ -628,6 +633,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             card_id, answer = msg.get("id"), msg.get("answer")
             spoken = None
+            _CURRENT.private = False
             if msg.get("tap") is not True:  # only a tap on the card counts; words never do
                 ok, line, say = False, "Tap Send on the card.", "Tap Send on the card."
             elif not isinstance(card_id, str) or not _CARD_ID.match(card_id) or answer not in ("yes", "no"):
@@ -643,7 +649,8 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                 finally:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
-                  "quiet": False, "spoken": _spoken_for(spoken, False, say, line), "ts": int(time.time())})
+                  "quiet": False, "spoken": _spoken_for(spoken, False, say, line), "ts": int(time.time())},
+                 private=bool(getattr(_CURRENT, "private", False)))
             result["commands"] += 1
         elif msg.get("type") in ("sessions", "tail", "say"):
             fresh = _paired()

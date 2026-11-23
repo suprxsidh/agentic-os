@@ -222,3 +222,20 @@ def test_parse_card_rejects_junk():
     assert phone_link._parse_card("not json") is None
     assert phone_link._parse_card(json.dumps({"kind": "other", "to": "a", "text": "b", "id": "c"})) is None
     assert phone_link._parse_card(json.dumps({"kind": "whatsapp", "to": "a", "text": "", "id": "c"})) is None
+
+
+def test_phone_private_line_for_send_tap_and_remember_name(env, capsys, monkeypatch):
+    out = prepare(env, capsys)
+    assert hands.PRIVATE_LINE in out.splitlines()
+    card = card_of(out)
+    tap(card["id"], "yes", monkeypatch)
+    assert hands.PRIVATE_LINE in capsys.readouterr().out.splitlines()
+    monkeypatch.setitem(hands.REGISTRY, "remember_name",
+                        (hands.REGISTRY["remember_name"][0], lambda a: f"Saved: {a['alias']} is {a['contact']}"))
+    env["replies"].append(reply(("remember_name", {"alias": "bro", "contact": "Ravi Kumar"})))
+    run("remember bro is ravi kumar")
+    out = capsys.readouterr().out
+    assert hands.PRIVATE_LINE in out.splitlines() and "Ravi" not in out.splitlines()[0]  # line 1 lands in a log file
+    env["replies"].append(reply(("none", {})))
+    run("hello")
+    assert hands.PRIVATE_LINE not in capsys.readouterr().out
