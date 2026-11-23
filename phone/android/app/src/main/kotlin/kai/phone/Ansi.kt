@@ -29,7 +29,7 @@ object Ansi {
             emit(m.range.first)
             last = m.range.last + 1
             if (m.groupValues[2] != "m") continue
-            val raw = m.groupValues[1].replace(':', ';')
+            val raw = m.groupValues[1].replace("::", ":").replace(':', ';')  // 38:2::R:G:B has an empty colour-space field
             val p = if (raw.isEmpty()) listOf(0) else raw.split(';').map { it.toIntOrNull() ?: 0 }
             var i = 0
             while (i < p.size) {

@@ -24,4 +24,10 @@ class AnsiTest {
         assertEquals("c", r[2].text)  // erase-line code is dropped, text kept
         assertTrue(r.none { it.text.contains('\u001B') })
     }
+
+    @Test fun colonTrueColourWithEmptyColourSpaceField() {
+        // wezterm writes 38:2::R:G:B (note the empty field).
+        val r = Ansi.parse("\u001B[38:2::208:204:240mhi\u001B[39m")
+        assertEquals(0xD0CCF0, r[0].fg)
+    }
 }

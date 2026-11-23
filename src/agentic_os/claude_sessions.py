@@ -247,22 +247,127 @@ def _cut(text: str) -> list[str]:
     return [_shown(ln) for ln in text.splitlines()]
 
 
+# ---------- terminal escapes ----------
+# The pane text is fetched WITH escapes so the phone can draw colours. Everything else (secret masking, the
+# 200-char log cut, the screen hash, state detection, approval checks) works on the PLAIN text, with every
+# escape removed, so a colour code can never split a secret or change a hash. The phone gets only SGR codes.
+
+PHONE_COLOURS = True   # False: the phone gets plain lines, as before
+
+_ESC_ANY = re.compile(
+    r"\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)?"       # OSC (hyperlinks, titles): up to BEL or ST
+    r"|\x1b[PX^_][^\x1b\n]*(?:\x1b\\)?"             # DCS, SOS, PM, APC strings: up to ST
+    r"|\x1b\[([0-?]*)([ -/]*)([@-~])"                # CSI: groups are params, intermediates, final byte
+    r"|\x1b[ -/]*[0-~]"                              # other escapes, e.g. ESC ( B
+    r"|[\x00-\x08\x0b-\x1f\x7f]"                       # stray control characters (\n and \t stay)
+)
+
+
+def strip_escapes(text: str) -> str:
+    """Plain text: every escape sequence and control character gone, except newline and tab."""
+    return _ESC_ANY.sub("", text.replace("\r\n", "\n"))
+
+
+def _sgr(params: str) -> str:
+    """One SGR parameter string rewritten in the plain semicolon form the phone parses: 38:2::R:G:B becomes
+    38;2;R;G;B. Underline colours and unknown shapes are dropped. Returns "" for an unusable string."""
+    out = []
+    for group in params.split(";"):
+        parts = group.split(":")
+        if not all(x == "" or x.isdigit() for x in parts):
+            return ""
+        head = parts[0]
+        if head in ("38", "48") and len(parts) > 1:
+            if parts[1] == "2":
+                nums = [x for x in parts[2:]]
+                if len(nums) == 4:           # colour-space id in front
+                    nums = nums[1:]
+                if len(nums) != 3 or "" in nums:
+                    return ""
+                out.append(";".join([head, "2", *nums]))
+            elif parts[1] == "5" and len(parts) == 3 and parts[2]:
+                out.append(f"{head};5;{parts[2]}")
+            else:
+                return ""
+        elif head == "58":
+            continue
+        else:
+            out.append(head)             # "4:3" (curly underline) keeps only "4"
+    text = ";".join(out)
+    return text if len(text) <= 80 else ""
+
+
+def _tokens(raw_line: str):
+    """Yield ("text", s) and ("sgr", "\x1b[...m") for one raw line. Every other escape is dropped."""
+    pos = 0
+    for m in _ESC_ANY.finditer(raw_line):
+        if m.start() > pos:
+            yield "text", raw_line[pos:m.start()]
+        pos = m.end()
+        if m.group(3) == "m" and not m.group(2):
+            params = _sgr(m.group(1))
+            if params or m.group(1) == "":
+                yield "sgr", f"\x1b[{params}m"
+    if pos < len(raw_line):
+        yield "text", raw_line[pos:]
+
+
+def phone_line(raw_line: str, limit: int | None = None) -> str:
+    """One screen line for the phone: only SGR colour codes plus phone-safe text, cut to [limit] visible
+    characters (escapes do not count, and none is ever cut in half). Plain when PHONE_COLOURS is off."""
+    limit = REPLY_LINE_CHARS if limit is None else limit
+    if not PHONE_COLOURS:
+        return phone_safe(strip_escapes(raw_line))[:limit]
+    out, seen, coloured = [], 0, False
+    for kind, piece in _tokens(raw_line.replace("\r", "")):
+        if kind == "sgr":
+            out.append(piece)
+            coloured = True
+            continue
+        piece = phone_safe(piece)
+        if seen + len(piece) >= limit:
+            out.append(piece[:limit - seen])
+            seen = limit
+            break
+        out.append(piece)
+        seen += len(piece)
+    if coloured:
+        out.append("\x1b[0m")
+    return "".join(out)
+
+
+def _get_raw(pane_id: int, n: int) -> str:
+    return _wezterm("get-text", "--pane-id", str(pane_id), "--start-line", str(-n), "--escapes")
+
+
 def _get_text(pane_id: int, n: int) -> str:
-    return _wezterm("get-text", "--pane-id", str(pane_id), "--start-line", str(-n))
+    """The pane text with every escape removed. All logic uses this."""
+    return strip_escapes(_get_raw(pane_id, n))
 
 
-def tail(pane_id: int, n: int = 60) -> str:
-    """Last n lines of a Claude pane (screen plus scrollback)."""
+def _tail_raw(pane_id: int, n: int) -> list[str]:
+    """Last n raw lines (escapes still in) of a Claude pane. Raises SessionError."""
     n = max(1, min(int(n), 500))
     try:
         _find_claude_pane(pane_id)
-        text = _get_text(pane_id, n)
+        raw = _get_raw(pane_id, n)
     except SessionError as e:
         pl.log_event("claude_tail", ok=False, pane=pane_id, why=str(e))
         raise
-    lines = text.rstrip("\n").splitlines()[-n:]
+    lines = raw.replace("\r\n", "\n").rstrip("\n").split("\n")[-n:]
     pl.log_event("claude_tail", ok=True, pane=pane_id, n=n, lines=len(lines))   # the count, never the text
-    return "\n".join(lines)
+    return lines
+
+
+def tail(pane_id: int, n: int = 60) -> str:
+    """Last n lines of a Claude pane (screen plus scrollback), plain text."""
+    return "\n".join(strip_escapes(ln) for ln in _tail_raw(pane_id, n))
+
+
+def tail_phone_lines(pane_id: int, n: int = 60) -> list[str]:
+    """Last n lines for the phone: SGR colour codes kept, every other escape gone, each line cut to
+    REPLY_LINE_CHARS visible characters."""
+    return [phone_line(ln) for ln in _tail_raw(pane_id, n)]
 
 
 # ---------- say ----------
@@ -600,7 +705,7 @@ def handle_phone_message(msg: dict) -> dict | None:
                 while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                     lines.pop(0)
                 return {"type": reply_type, "ok": True, "session_id": sid, "lines": lines}
-            lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in tail(pane, min(n, TAIL_MAX_LINES)).splitlines()]
+            lines = tail_phone_lines(pane, min(n, TAIL_MAX_LINES))
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
             return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines,
