@@ -3,6 +3,13 @@ package kai.phone
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +66,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class MainActivity : FragmentActivity() {
+    private companion object { const val HOLD_MIN_MS = 300L }
     private val vault = Vault()
     private lateinit var store: AppStore
     private lateinit var phone: PhoneClient
@@ -94,7 +102,8 @@ class MainActivity : FragmentActivity() {
     private val stillWorking = Runnable { if (onIt) speechOut?.speak("still working") }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening()
+        // The finger is usually up by now, so do not start a recording nobody holds.
+        if (granted) voiceNote = "Microphone on. Hold to talk."
         else voiceNote = "Microphone permission denied. Turn it on in Settings > Apps > Kai > Permissions, or type below."
     }
 
@@ -112,7 +121,7 @@ class MainActivity : FragmentActivity() {
         speechIn = Voice.input(this)
         speechOut = Voice.output(this)
         feedback = Feedback(this)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { if (!paired) PairScreen() else if (!onSessionsTab) Home() else SessionsTab() } } }
+        setContent { KaiTheme { Surface(Modifier.fillMaxSize()) { if (!paired) PairScreen() else if (!onSessionsTab) Home() else SessionsTab() } } }
     }
 
     override fun onStart() {
@@ -139,6 +148,7 @@ class MainActivity : FragmentActivity() {
         speechIn?.cancel()
         speechOut?.shutdown()
         mainHandler.removeCallbacks(stillWorking)
+        mainHandler.removeCallbacks(micSafety)
         feedback?.release()
         super.onDestroy()
     }
@@ -281,19 +291,65 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Reply-box mic in the Sessions tab: still tap to start, tap to stop. */
     private fun onMicTap(forReply: Boolean = false) {
         if (!listening) micForReply = forReply
         if (listening) {
-            speechIn?.stop()  // the final text arrives through the listener
-            // Safety: if the engine never answers, free the button after 5 s.
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (listening) { speechIn?.cancel(); listening = false; partial = ""; voiceNote = "Heard nothing." }
-            }, 5000)
+            stopListeningWithSafety()
             return
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-            startListening()
+        if (hasMicPermission()) startListening()
         else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun hasMicPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private val micSafety = Runnable {
+        if (listening) { speechIn?.cancel(); listening = false; partial = ""; voiceNote = "Heard nothing." }
+    }
+
+    /** `speechIn.stop()` makes the final text arrive through the listener. If the engine never answers, free the button after 5 s. */
+    private fun stopListeningWithSafety() {
+        speechIn?.stop()
+        mainHandler.removeCallbacks(micSafety)
+        mainHandler.postDelayed(micSafety, 5000)
+    }
+
+    private fun haptic(kind: Int) { window.decorView.performHapticFeedback(kind) }
+
+    private var pressStartMs = 0L
+    private var pressActive = false
+
+    /** Finger down on the big button: short tick, start listening. */
+    private fun onMicDown() {
+        if (listening) return
+        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+        micForReply = false
+        mainHandler.removeCallbacks(micSafety)
+        if (!hasMicPermission()) { micPermission.launch(Manifest.permission.RECORD_AUDIO); return }
+        pressActive = true
+        pressStartMs = System.currentTimeMillis()
+        startListening()
+    }
+
+    /** Finger up: firm click. A press under 300 ms is a slip, so drop it. Otherwise send what was heard. */
+    private fun onMicUp() {
+        if (!pressActive) return
+        pressActive = false
+        if (System.currentTimeMillis() - pressStartMs < HOLD_MIN_MS) {
+            speechIn?.cancel(); listening = false; partial = ""; voiceNote = "Hold to talk"
+            return
+        }
+        haptic(HapticFeedbackConstants.CONFIRM)
+        stopListeningWithSafety()
+    }
+
+    /** The touch was lost (slid away or stolen by the system): stop and send nothing. */
+    private fun onMicCancel() {
+        if (!pressActive) return
+        pressActive = false
+        speechIn?.cancel(); listening = false; partial = ""; voiceNote = "Cancelled"
     }
 
     private fun startListening() {
@@ -486,10 +542,19 @@ class MainActivity : FragmentActivity() {
             Text(MacStatus.line(macSeen, clockNow))
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Button(onClick = { onMicTap() }, shape = CircleShape, modifier = Modifier.size(144.dp),
-                    colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                             else ButtonDefaults.buttonColors()) {
-                    Text(if (listening) "Tap to send" else "Tap to talk")
+                val bg = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                val fg = if (listening) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                Box(Modifier.size(144.dp).clip(CircleShape).background(bg)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown()
+                            onMicDown()
+                            val up = waitForUpOrCancellation()
+                            if (up != null) onMicUp() else onMicCancel()
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                    Text(if (listening) "Listening... release to send" else "Hold to talk", color = fg,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
             }
             Text(if (listening && partial.isEmpty()) "Listening..." else partial,
