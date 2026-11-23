@@ -14,7 +14,7 @@ NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS
 7. 🟨 Part 6 spoken replies, built 2026-11-23, not live-tested. Block 1 Python `spoken` 8f75fd9, block 2 phone speaks it a75f816, block 3 Piper via sherpa-onnx fa0ffc6. Waits on: agentd restart, adb install, 5-command listen. Design: docs/superpowers/specs/2026-11-23-kai-stage2-parts-6-7-design.md. Tests for join, 12-word cap, tone-only, unconfirmed wording: separate agent.
 8. ✅ Part 7 ntfy alerts 52cffbd: fixed texts, idle 3 min only, no-op without NTFY_TOPIC. Not live yet: run `agentic ntfy setup`, subscribe in the ntfy app, then `agentic ntfy test`.
 8b. ✅ Mac status on phone (07f7296): pong carries idle_s, phone pings each 60 s while open, shows awake / idle N min / no answer. Design: docs/superpowers/specs/2026-11-23-mac-status-design.md. Needs agentd restart and APK install to go live.
-9. ⬜ Stage 3 phone UI redesign: offer 2-3 mockups after stage 2
+9. 🟡 Stage 3 phone UI: night mode, hold-to-talk + haptics (7e32907), terminal-style Sessions (949357b) built, not yet tried on the phone. Mac sends plain text, no ANSI yet.
 
 
 Always-on macOS menu-bar assistant (single Python daemon `agentd`) backed by `~/brain/` — tasks, "what's on my plate", chat with memory, morning digest. Spec: `docs/superpowers/specs/2026-07-03-agentic-os-design.md` (approved). Phase 1 plan: `docs/superpowers/plans/2026-07-03-phase1-brain-io-cli.md` (executed).
