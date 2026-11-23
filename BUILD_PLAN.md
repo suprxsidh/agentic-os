@@ -413,4 +413,4 @@ Spec: `docs/superpowers/specs/2026-11-20-phone-claude-sessions.md`. Brain note: 
 - ⬜ 4b Antigravity extension to type into its terminal (see `future_plans.md`; needs his yes).
 - ⬜ His own test: Mic and voice. ⬜ Security review before daily use.
 
-Audit 2026-11-23 fixes: H2 4ca64c3, H3 dd1e270, H4 3252027 (brain repo 2fa77820, untrack only, history kept), L2 f2efbf9, L3 9189466, M5 b173c10, M4 534916e, M8 8042d90, L10 22cbae7, H1+L6 0fe4568, M6+M7 afd3028 (new eval ids n01-n12; main session still runs the eval).
+Audit 2026-11-23 fixes: H2 4ca64c3, H3 dd1e270, H4 3252027 (brain repo 2fa77820, untrack only, history kept), L2 f2efbf9, L3 9189466, M5 b173c10, M4 534916e, M8 8042d90, L10 22cbae7, H1+L6 0fe4568, M6+M7 afd3028 (new eval ids n01-n12; main session still runs the eval), M3+M1 Mac 7d21433, M1+M2+M3 phone bc0291f, L4+L11 d5d8754, L9 2f25eab, M9 b860d7a (voice sha256 9a5d1fc4...), L5 af4cd41. Batch D not done: M10, L1 (note only).
