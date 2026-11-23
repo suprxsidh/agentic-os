@@ -10,6 +10,8 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
     /** Short line to speak aloud, if the Mac sent one. */
     val say: String? get() = message["say"]?.takeIf { it.isJsonPrimitive }?.asString
+    /** Phrase to say aloud (at most 12 words, built from tool results). Empty means tone only. Null from an old Mac. */
+    val spoken: String? get() = message["spoken"]?.takeIf { it.isJsonPrimitive }?.asString
     /** True when the Mac says the action was simple and finished cleanly: play a tone, do not speak. Old Macs omit it. */
     val quiet: Boolean get() = message["quiet"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
     /** The WhatsApp card on a reply, or null. Needs kind "whatsapp" and non-empty to, text and id. */

@@ -210,8 +210,14 @@ class MainActivity : FragmentActivity() {
                                 if (c != null) { card = c; cardSeq = 0L }
                                 else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) { card = null; cardSeq = 0L }
                                 speechOut?.stop()  // drop a pending "still working"
-                                if (r.ok && r.quiet) feedback?.done()
-                                else speechOut?.speak(r.say?.takeIf { it.isNotBlank() } ?: r.text ?: "")
+                                val spoken = r.spoken  // Part 6: the Mac decides; null means an old Mac, use say
+                                val fallback = r.say?.takeIf { it.isNotBlank() } ?: r.text ?: ""
+                                when {
+                                    spoken == null -> if (r.ok && r.quiet) feedback?.done() else speechOut?.speak(fallback)
+                                    spoken.isNotBlank() -> speechOut?.speak(spoken)
+                                    r.ok -> feedback?.done()  // empty and clean: a tone, no words
+                                    else -> speechOut?.speak(fallback)  // never leave a failure silent
+                                }
                             }
                         }
                     }
