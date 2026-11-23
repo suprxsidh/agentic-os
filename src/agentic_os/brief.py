@@ -78,9 +78,10 @@ def run_brief(chain, brain_root: Path, state_dir: Path, findings, today: date) -
         )
         if picked:
             mark_surfaced(brain_root, [l.key for l in picked], today)
-            if (brain_root / "kai").is_dir():
+            if (brain_root / "kai" / "loops.md").is_file():
+                # only the file mark_surfaced wrote: the logs and pending files in kai/ stay out of git
                 maybe_commit(
-                    brain_root, state_dir / "last_commit", "agentd: kai brief", paths=("kai",)
+                    brain_root, state_dir / "last_commit", "agentd: kai brief", paths=("kai/loops.md",)
                 )
         send_notification("Kai", bullets[0][2:][:_NOTIFY_LIMIT])
         _record(state_dir, today, "written")

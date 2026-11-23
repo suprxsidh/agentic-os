@@ -90,3 +90,13 @@ def test_journal_slice_included_when_present(tmp_path, monkeypatch):
     run_brief(chain, brain, state, [], TODAY)
     system = chain.calls[0][1]
     assert "rubber-stamped the schema" in chain.calls[0][2][-1].content or "rubber-stamped the schema" in system
+
+
+def test_brief_commits_only_loops_file_not_logs(tmp_path, monkeypatch):
+    brain, state = _setup(tmp_path, monkeypatch, [])
+    (brain / "kai" / "phone_log.jsonl").write_text("{}")
+    calls = []
+    monkeypatch.setattr("agentic_os.brief.maybe_commit", lambda *a, **k: calls.append(k.get("paths")))
+    write_loops(brain, [Loop("proj-vyoma", "vyoma blocked on API schema")])
+    run_brief(FakeChain(GOOD_REPLY), brain, state, [Finding("proj-vyoma", "untouched", 10.0)], TODAY)
+    assert calls == [("kai/loops.md",)]
