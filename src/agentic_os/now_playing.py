@@ -2,7 +2,7 @@
 
 One read costs about 1.5 s, so nothing polls. A read starts when the phone mic opens (the phone sends a
 "listening" ping) or when a Mac voice command starts. The result goes to a small file. Hands reads that
-file (0 ms). A reading older than MAX_AGE_S counts as unknown, never as stale-wrong.
+file (0 ms) and never waits for a read. A reading older than MAX_AGE_S counts as unknown, never as stale-wrong.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from pathlib import Path
 from .config import state_dir, write_state
 
 MAX_AGE_S = 10.0
-JOIN_S = 2.5  # the longest hands waits for a read already running
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
 
@@ -80,11 +79,7 @@ def latest(max_age: float = MAX_AGE_S, now: float | None = None) -> dict | None:
 
 
 def for_prompt() -> dict | str:
-    """Value for `now_playing` in the prompt Data: a fresh reading, or the word "unknown"."""
+    """Value for `now_playing` in the prompt Data: a fresh reading, or the word "unknown".
+    Never waits for a read: a read in flight serves the next command."""
     row = latest()
-    if row is None:
-        t = _thread
-        if t is not None and t.is_alive():
-            t.join(JOIN_S)
-            row = latest()
     return row if row is not None else "unknown"

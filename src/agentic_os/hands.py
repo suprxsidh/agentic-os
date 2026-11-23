@@ -888,8 +888,8 @@ def run(text: str, utterance_id: str | None = None, alts: list[str] | None = Non
     global _ALTS
     text = (text or "").strip()
     _ALTS = clean_alts(alts, text)
-    if now_playing.latest() is None:  # a phone ping may have read it already
-        now_playing.refresh_async()
+    if os.environ.get("HANDS_SOURCE") != "phone" and now_playing.latest() is None:
+        now_playing.refresh_async()  # a thread, never joined: it serves the NEXT command (phone: the mic ping reads)
     try:
         return _run_once(text, utterance_id)
     finally:

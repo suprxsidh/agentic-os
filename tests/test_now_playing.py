@@ -51,13 +51,27 @@ def test_second_start_while_running_is_skipped(on, monkeypatch):
     now_playing._thread.join(2)
 
 
-def test_for_prompt_waits_for_running_read(on, monkeypatch):
+def test_for_prompt_never_waits_for_running_read(on, monkeypatch):
+    """M4: a read in flight must not delay the command; the answer is "unknown" at once."""
     import threading
     gate = threading.Event()
-    monkeypatch.setattr(now_playing, "READER", lambda: (gate.wait(2), {"sonora": "playing"})[1])
+    monkeypatch.setattr(now_playing, "READER", lambda: (gate.wait(3), {"sonora": "playing"})[1])
     now_playing.refresh_async()
-    threading.Timer(0.1, gate.set).start()
-    assert now_playing.for_prompt()["sonora"] == "playing"
+    t0 = time.monotonic()
+    assert now_playing.for_prompt() == "unknown"
+    assert time.monotonic() - t0 < 0.3
+    gate.set()
+    now_playing._thread.join(2)
+    assert now_playing.for_prompt()["sonora"] == "playing"  # the NEXT command sees it
+
+
+def test_phone_command_does_not_start_a_read(on, monkeypatch):
+    calls = []
+    monkeypatch.setattr(now_playing, "refresh_async", lambda: calls.append(1) or True)
+    monkeypatch.setattr(hands, "_run_once", lambda text, uid: 0)
+    monkeypatch.setenv("HANDS_SOURCE", "phone")
+    hands.run("pause")
+    assert calls == []
 
 
 def test_reader_failure_means_unknown(on, monkeypatch):
