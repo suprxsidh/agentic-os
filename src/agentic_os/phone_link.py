@@ -337,6 +337,20 @@ def drain(wait: int = 0, block: bool = True, runner=None, tapper=None) -> dict:
         os.close(fd)  # closing releases the lock
 
 
+def pong_message(ack: int) -> dict:
+    """The answer to a ping. idle_s (seconds since the last key or mouse input) lets the phone
+    show "Mac: awake" or "idle 12 min". Left out when the idle time is unknown."""
+    msg = {"type": "pong", "ack": ack, "ts": int(time.time())}
+    try:
+        from .ntfy import idle_seconds
+        idle = idle_seconds()
+    except Exception:
+        idle = None
+    if idle is not None:
+        msg["idle_s"] = int(idle)
+    return msg
+
+
 def tick() -> dict | None:
     """agentd's drain. None when unpaired or another drain is running.
     Network and relay failures come back as {"error": ...}; nothing raises."""
@@ -529,7 +543,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             fresh = _paired()
             fresh["last_seen_seq"] = last
             _save_pair(fresh)
-            send({"type": "pong", "ack": seq, "ts": int(time.time())})
+            send(pong_message(seq))
             result["pongs"] += 1
         elif msg.get("type") == "listening":  # mic opened: read now playing once, no reply
             fresh = _paired()

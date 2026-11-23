@@ -75,6 +75,9 @@ class MainActivity : FragmentActivity() {
     private var card by mutableStateOf<kai.protocol.ConfirmCard?>(null)
     private var cardSeq by mutableStateOf(0L)  // seq of our tap while its reply is pending; 0 = not tapped
     private var pollJob: Job? = null
+    private var statusJob: Job? = null
+    private var macSeen by mutableStateOf(MacSeen())
+    private var clockNow by mutableStateOf(System.currentTimeMillis() / 1000)
     private val sessions = SessionsModel()
     private var onSessionsTab by mutableStateOf(false)
     /** True while the mic fills the session reply box instead of sending a command. */
@@ -119,7 +122,7 @@ class MainActivity : FragmentActivity() {
                 unlock()
                 phoneFp = withContext(Dispatchers.IO) { phone.phoneFingerprint() }
                 macFp = withContext(Dispatchers.IO) { phone.macFingerprint() } ?: ""
-                if (paired) startPolling()
+                if (paired) { startPolling(); startStatusPings() }
             } catch (e: InvalidatedException) {
                 // Android dropped the key (fingerprints changed). Old keys are unreadable: start over.
                 withContext(Dispatchers.IO) { store.clear(); vault.reset() }
@@ -147,6 +150,8 @@ class MainActivity : FragmentActivity() {
         sessions.close()  // stops the 3 s tail poll
         pollJob?.cancel()
         pollJob = null
+        statusJob?.cancel()
+        statusJob = null
         store.lock()
         phoneFp = "(locked)"
         super.onStop()
@@ -188,12 +193,16 @@ class MainActivity : FragmentActivity() {
                             continue
                         }
                         val line = when (r.type) {
-                            "pong" -> "pong (signature ok)"
+                            "pong" -> {
+                                val at = System.currentTimeMillis() / 1000
+                                withContext(Dispatchers.Main) { macSeen = macSeen.copy(pongAt = at, idleSeconds = r.idleSeconds) }
+                                "pong (signature ok)"
+                            }
                             "reply" -> (if (r.ok) "Kai: " else "Kai (failed): ") + (r.text ?: "")
                             else -> "${r.type} (signature ok)"
                         }
                         withContext(Dispatchers.Main) {
-                            inbox.add(0, "#${r.seq} $line")
+                            if (r.type != "pong") inbox.add(0, "#${r.seq} $line")  // pongs show in the Mac line
                             if (r.type == "reply") {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
@@ -214,6 +223,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** While the app is open: ask the Mac every minute if it is there. The ping dies in 30 s, so none waits for a sleeping Mac. */
+    private fun startStatusPings() {
+        if (statusJob?.isActive == true) return
+        statusJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    phone.ping("status", MacStatus.PING_EXPIRES_S)
+                    val at = System.currentTimeMillis() / 1000
+                    withContext(Dispatchers.Main) { macSeen = macSeen.copy(pingAt = at) }
+                } catch (e: Exception) { /* offline: the line turns to "no answer" by itself */ }
+                repeat(MacStatus.PING_EVERY_S.toInt()) {
+                    delay(1000)
+                    withContext(Dispatchers.Main) { clockNow = System.currentTimeMillis() / 1000 }
+                }
+            }
+        }
+    }
+
     private fun doPair(text: String) {
         lifecycleScope.launch {
             busy = true
@@ -225,6 +252,7 @@ class MainActivity : FragmentActivity() {
                 status = "Paired. Compare the fingerprint with the Mac, then type yes there."
                 paired = true
                 startPolling()
+                startStatusPings()
             } catch (e: Exception) {
                 status = "Pair failed: ${e.message}"
             } finally { busy = false }
@@ -449,6 +477,7 @@ class MainActivity : FragmentActivity() {
             Text("Kai", style = MaterialTheme.typography.headlineSmall)
             Text("Phone fingerprint: $phoneFp")
             if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")
+            Text(MacStatus.line(macSeen, clockNow))
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Button(onClick = { onMicTap() }, shape = CircleShape, modifier = Modifier.size(144.dp),

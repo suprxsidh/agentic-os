@@ -19,6 +19,8 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
         if (f("kind") != "whatsapp" || f("to").isEmpty() || f("text").isEmpty() || f("id").isEmpty()) return null
         return ConfirmCard(f("to"), f("text"), f("id"))
     }
+    /** Seconds the Mac has been idle, on a pong. Null from an old Mac. */
+    val idleSeconds: Long? get() = message["idle_s"]?.takeIf { it.isJsonPrimitive }?.asLong
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)

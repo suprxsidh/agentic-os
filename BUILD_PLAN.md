@@ -12,7 +12,8 @@ NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS
 5. ✅ Part 4 now playing (built c58be4d; live phone check pending): phone "listening" ping, one Mac read, now_playing.json, older than 10 s = unknown
 6. ✅ Part 5 follow-ups (last_target.py: last step in state dir, 300 s freshness, in hands Data + 1 RULES line; evals f01-f03; live check pending)
 7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20). Design done: docs/superpowers/specs/2026-11-23-kai-stage2-parts-6-7-design.md; waits on his decisions.
-8. ⬜ Part 7 ntfy alerts (generic text only). Design done (see item 7); build first.
+8. ✅ Part 7 ntfy alerts 52cffbd: fixed texts, idle 3 min only, no-op without NTFY_TOPIC. Not live yet: run `agentic ntfy setup`, subscribe in the ntfy app, then `agentic ntfy test`.
+8b. ✅ Mac status on phone (built, commit below): pong carries idle_s, phone pings each 60 s while open, shows awake / idle N min / no answer. Design: docs/superpowers/specs/2026-11-23-mac-status-design.md. Needs agentd restart and APK install to go live.
 9. ⬜ Stage 3 phone UI redesign: offer 2-3 mockups after stage 2
 
 
