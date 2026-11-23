@@ -1133,7 +1133,9 @@ def _run(text: str) -> int:
         hands_trace.note(outcome="model_failed")
         return _fail(_model_failed_line())
     wa = any(x["tool"] in ("whatsapp_send", "confirm") for x in reply["steps"]) and not unsure_yes
-    if any(x["tool"] in PRIVATE_TOOLS for x in reply["steps"]):
+    # A "yes" to a did-you-mean question adds a bare `confirm` step; that alone says nothing about WhatsApp,
+    # so it is not private. A WhatsApp send or remember_name in the same run still is.
+    if any(x["tool"] in PRIVATE_TOOLS and not (unsure_yes and x["tool"] == "confirm") for x in reply["steps"]):
         _PRIVATE = True  # also remember_name: its reply holds a nickname and a contact name
     if _PRIVATE and not wa and not reply["ask"]:
         print("Heard: [hidden]. Did: contact name [hidden]" + extra)

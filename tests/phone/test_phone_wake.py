@@ -39,7 +39,7 @@ def test_tick_returns_error_and_never_raises(mac_dir, monkeypatch):
 def test_second_drain_is_busy_while_first_holds_lock(mac_dir, monkeypatch):
     _paired(mac_dir)
     inside, release = threading.Event(), threading.Event()
-    def slow(wait, runner=None):
+    def slow(wait, *args, **kwargs):  # drain passes runner and tapper; the stub only needs the lock to be held
         inside.set()
         release.wait(5)
         return {"received": 0}
