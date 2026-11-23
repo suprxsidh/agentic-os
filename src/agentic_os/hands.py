@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import hands_brain, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import private_io
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -618,9 +619,7 @@ def _log(entry: dict) -> None:
 
     path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(json.dumps({"ts": round(_time.time(), 1), **entry}) + "\n")
+        private_io.append_private(path, json.dumps({"ts": round(_time.time(), 1), **entry}) + "\n")
     except OSError:
         pass
 

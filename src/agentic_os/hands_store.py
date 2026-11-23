@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 
+from . import private_io
 from .config import brain_root
 
 PENDING_TTL_S = 120
@@ -36,13 +37,7 @@ def _read_json(path: Path):
 
 def _write_json(path: Path, data) -> None:
     """Write to a temp file in the same folder, then rename over the target."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(data, indent=1))
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    private_io.write_private(path, json.dumps(data, indent=1))
 
 
 def set_pending(question: str, now: float | None = None, payload: dict | None = None,

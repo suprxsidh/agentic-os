@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+from . import private_io
 from .config import brain_root
 from . import hands_trace
 from .hands_store import (ArgError, HandsError, get_alias, peek_payload, peek_sendable_question, set_alias, set_pending,
@@ -359,9 +360,7 @@ def _log(name: str, text: str) -> None:
     """One row per send attempt: name and length only. Never raises."""
     path = Path(os.environ.get("HANDS_LOG") or Path(brain_root()) / "kai" / "hands_log.jsonl").expanduser()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(json.dumps({"ts": round(time.time(), 1), "name": hands_trace.name_id(name), "text_len": len(text)}) + "\n")
+        private_io.append_private(path, json.dumps({"ts": round(time.time(), 1), "name": hands_trace.name_id(name), "text_len": len(text)}) + "\n")
     except OSError:
         pass
 

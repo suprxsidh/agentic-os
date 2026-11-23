@@ -13,6 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import private_io
 from .config import brain_root
 
 SCHEMA = 2
@@ -97,9 +98,7 @@ def finish(rc: int) -> None:
                "source": _state["source"], "version": _version(), "text": _text_for_log(), "rc": rc,
                "total_ms": int((time.monotonic() - _state["t0"]) * 1000), "steps": _state["steps"], **notes}
         path = _path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(json.dumps(row) + "\n")
+        private_io.append_private(path, json.dumps(row) + "\n")
     except Exception:
         pass
     finally:
