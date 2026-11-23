@@ -412,3 +412,5 @@ Spec: `docs/superpowers/specs/2026-11-20-phone-claude-sessions.md`. Brain note: 
 - ⏳ 4 Alerts: Mac watcher done (`claude_alerts.py`). Phone background check is blocked by the 60 s biometric lock. Needs his pick: A count-only relay peek (needs a Cloudflare deploy), or B Firebase.
 - ⬜ 4b Antigravity extension to type into its terminal (see `future_plans.md`; needs his yes).
 - ⬜ His own test: Mic and voice. ⬜ Security review before daily use.
+
+Audit 2026-11-23 fixes: H2 4ca64c3, H3 dd1e270, H4 3252027 (brain repo 2fa77820, untrack only, history kept), L2 f2efbf9, L3 9189466.
