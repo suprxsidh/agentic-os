@@ -14,6 +14,7 @@ NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS
 7. 🟨 Part 6 spoken replies, built 2026-11-23, not live-tested. Block 1 Python `spoken` 8f75fd9, block 2 phone speaks it a75f816, block 3 Piper via sherpa-onnx fa0ffc6. Waits on: agentd restart, adb install, 5-command listen. Design: docs/superpowers/specs/2026-11-23-kai-stage2-parts-6-7-design.md. Tests for join, 12-word cap, tone-only, unconfirmed wording: separate agent.
 8. ✅ Part 7 ntfy alerts 52cffbd: fixed texts, idle 3 min only, no-op without NTFY_TOPIC. Not live yet: run `agentic ntfy setup`, subscribe in the ntfy app, then `agentic ntfy test`.
 8b. ✅ Mac status on phone (07f7296): pong carries idle_s, phone pings each 60 s while open, shows awake / idle N min / no answer. Design: docs/superpowers/specs/2026-11-23-mac-status-design.md. Needs agentd restart and APK install to go live.
+8c. ✅ Phone media-stream alerts (41d2789 Mac config reply, 7a7d589 phone service, 0143fcf Alerts switch): app holds one HTTPS stream to ntfy.sh/<topic>/json, plays chime + speech on the media stream, volume to 50% then restored, topic arrives by sealed `config` request, stored encrypted on the phone. Needs agentd restart and APK install. Not live-tested; see report for the checks.
 9. 🟡 Stage 3 phone UI: night mode, hold-to-talk + haptics (7e32907), terminal-style Sessions (949357b) built, not yet tried on the phone. Mac sends plain text, no ANSI yet.
 
 
