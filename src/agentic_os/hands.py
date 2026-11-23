@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -222,9 +222,26 @@ def from_phone() -> bool:
 QUIET_LINE = "PHONE_QUIET: 1"
 
 
-def phone_say(say: str) -> None:
-    """Phone only: the last stdout line is the spoken reply (run_command parses it)."""
+SPOKEN_PREFIX = "PHONE_SPOKEN: "
+
+
+def phone_spoken(spoken: str) -> None:
     if from_phone():
+        print(SPOKEN_PREFIX + spoken, flush=True)
+
+
+def phone_say(say: str, spoken: str | bool | None = None, quiet: bool = False) -> None:
+    """Phone only. Prints the lines run_command parses: PHONE_SPOKEN (what the phone says aloud, empty =
+    tone only), PHONE_QUIET when quiet, then PHONE_SAY as the last line (the screen text).
+    spoken=None means `say` is already words: it is spoken when it has 12 words or fewer.
+    spoken=False means the PHONE_SPOKEN line was printed already (the card path prints it before the card)."""
+    if from_phone():
+        if spoken is None:
+            spoken = hands_spoken.for_words(say)
+        if spoken is not False:
+            phone_spoken(spoken)
+        if quiet:
+            print(QUIET_LINE, flush=True)
         print("PHONE_SAY: " + " ".join(str(say).split())[:300], flush=True)
 
 
@@ -1117,17 +1134,18 @@ def _run(text: str) -> int:
             and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line)
     if reply["ask"]:
         phone_say(reply["ask"])
-    elif card and phone_card():  # prepared, not sent: the phone shows the card, the tap sends
-        phone_say(question)
+    elif card and (phone_spoken("Message ready, tap Send on the card") or phone_card()):
+        phone_say(question, False)  # prepared, not sent: the phone shows the card, the tap sends
     elif wa:
-        phone_say(("whatsapp, typed but not confirmed" if partial else "whatsapp, done") + extra)
+        phone_say(("whatsapp, typed but not confirmed" if partial else "whatsapp, done") + extra,
+                  hands_spoken.for_steps(ran, partial, extra) or "Done")
     else:
         spoken = short_say(reply["steps"])
         if partial:
             spoken = spoken.removesuffix(", done") + ", not confirmed"
-        if from_phone() and is_quiet(ran, partial, extra):
-            print(QUIET_LINE, flush=True)  # just before PHONE_SAY: the phone plays a tone and stays silent
-        phone_say(spoken + extra)  # built from what ran, never the model's say
+        quiet = from_phone() and is_quiet(ran, partial, extra)  # tone only: simple action, finished cleanly
+        # screen text built from what ran, never the model's say; spoken phrase built from each tool's result
+        phone_say(spoken + extra, "" if quiet else hands_spoken.for_steps(ran, partial, extra), quiet)
     if not from_phone() and question and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) \
             and question in line:
         return _ask_with_buttons(question)
@@ -1163,20 +1181,22 @@ def _run_tap(tap: str) -> int:
         ok, result = False, "Send failed. Check WhatsApp."
         hands_trace.note(error_class=type(exc).__name__)
     ms = int((_time.monotonic() - t0) * 1000)
+    spoken = None  # None: the line itself is spoken when short
     if not ok:
         line, status, rc = result, "failed", 1  # stale card: short reason, pending untouched
     elif answer == "no":
         line, status, rc = "Cancelled. Nothing sent.", "done", 0
     elif result.startswith("Sent to"):  # only a verified send says sent
-        line, status, rc = "Sent.", "done", 0
+        line, status, rc, spoken = "Sent.", "done", 0, "Message sent"
     elif result.startswith(("Okay", "Already")):
         line, status, rc = "Nothing sent.", "done", 0
     else:
         line, status, rc = "Not confirmed. Check WhatsApp.", "partial", 1
+        spoken = hands_spoken.UNCONFIRMED_SEND if "not confirmed" in result.lower() else hands_spoken.TYPED_NOT_SENT
     hands_trace.step("confirm", {"answer": answer}, result, rc == 0, ms, status=status)
     hands_trace.note(outcome="tap_" + status, source="phone")
     print(line)
-    phone_say(line)
+    phone_say(line, spoken)
     return rc
 
 

@@ -274,7 +274,7 @@ def _loggable(message: dict, private: bool = False) -> dict:
         out["confirm"] = {"kind": c.get("kind"), "id": c.get("id"), "to": "[hidden]", "text": "[hidden]"}
         private = True
     if private and out.get("type") in ("reply", "command"):
-        for k in ("text", "say", "alts"):
+        for k in ("text", "say", "spoken", "alts"):
             if k in out:
                 out[k] = "[hidden]"
         return out
@@ -368,6 +368,7 @@ def tick() -> dict | None:
 
 SAY_PREFIX = "PHONE_SAY: "
 CARD_PREFIX = "PHONE_CONFIRM: "  # hands prints the WhatsApp card as one JSON line before PHONE_SAY
+SPOKEN_PREFIX = "PHONE_SPOKEN: "  # what the phone says aloud; empty means tone only (Part 6)
 QUIET_PREFIX = "PHONE_QUIET: "  # hands prints this just before PHONE_SAY when the phone should only play a tone
 
 
@@ -444,8 +445,14 @@ def run_command_full(text: str, alts: list[str] | None = None) -> tuple[bool, st
 
 
 def run_command_quiet(text: str, alts: list[str] | None = None, tap: str | None = None) -> tuple[bool, str, str, bool, dict | None]:
+    """Five-value form of run_command_spoken."""
+    return run_command_spoken(text, alts, tap)[:5]
+
+
+def run_command_spoken(text: str, alts: list[str] | None = None, tap: str | None = None) -> tuple[bool, str, str, bool, dict | None, str | None]:
     """Run one phone command through Kai hands, as a child process.
-    Returns (ok, reply line, say, quiet, card). card is the WhatsApp confirm card, else None.
+    Returns (ok, reply line, say, quiet, card, spoken). card is the WhatsApp confirm card, else None.
+    spoken is the phrase for the phone to say aloud ("" = tone only); None when hands printed none.
 
     HANDS_SOURCE=phone makes hands refuse tier 2 tools in code and skip Mac banners.
     tap is "<card id>:<yes|no>" from a signed confirm message: hands then skips the model and answers the card."""
@@ -462,19 +469,35 @@ def run_command_quiet(text: str, alts: list[str] | None = None, tap: str | None 
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
                            env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out.", False, None
+        return False, f"Timed out after {COMMAND_TIMEOUT_S} s.", "That timed out.", False, None, None
     except OSError as e:
-        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False, None
+        return False, f"Could not start Kai hands: {type(e).__name__}", "I could not start.", False, None, None
     lines = [x for x in (r.stdout or "").splitlines() if x.strip()]
-    say, quiet, card = "", False, None
+    say, quiet, card, spoken = "", False, None, None
     if lines and lines[-1].startswith(SAY_PREFIX):
         say = lines.pop()[len(SAY_PREFIX):].strip()
-        if lines and lines[-1].startswith(QUIET_PREFIX):
-            quiet = lines.pop().endswith("1")
-        if lines and lines[-1].startswith(CARD_PREFIX):
-            card = _parse_card(lines.pop()[len(CARD_PREFIX):])
+        while lines and lines[-1].startswith((QUIET_PREFIX, SPOKEN_PREFIX.strip(), CARD_PREFIX)):
+            line = lines.pop()  # the control lines sit just above PHONE_SAY, in any order
+            if line.startswith(QUIET_PREFIX):
+                quiet = line.endswith("1")
+            elif line.startswith(CARD_PREFIX):
+                card = _parse_card(line[len(CARD_PREFIX):])
+            elif spoken is None:  # the line nearest PHONE_SAY wins
+                spoken = line[len(SPOKEN_PREFIX.strip()):].strip()
     ok = r.returncode == 0
-    return ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok), card if ok else None
+    return (ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok), card if ok else None,
+            spoken if spoken is None else spoken[:200])
+
+
+def _spoken_for(spoken: str | None, quiet: bool, say: str, line: str) -> str:
+    """The `spoken` field of a Mac reply. Empty means tone only. A runner that gave none (old hands, a
+    timeout) falls back to the short say line, capped at 12 words."""
+    if quiet:
+        return ""
+    if spoken is not None:
+        return spoken
+    from . import hands_spoken
+    return hands_spoken.for_words(say or line[:200])
 
 
 def _parse_card(raw: str) -> dict | None:
@@ -493,9 +516,9 @@ def _parse_card(raw: str) -> dict | None:
 _CARD_ID = re.compile(r"^[0-9a-f]{4,32}$")
 
 
-def run_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | None]:
+def run_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | None, str | None]:
     """Answer a WhatsApp card. Only called for a signed confirm message with tap=true."""
-    return run_command_quiet("[tap]", tap=f"{card_id}:{answer}")
+    return run_command_spoken("[tap]", tap=f"{card_id}:{answer}")
 
 
 def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
@@ -503,7 +526,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
     pair = _paired()
     last = int(pair.get("last_seen_seq", 0))
     result = {"received": 0, "rejected": 0, "expired": 0, "alerts": [], "pongs": 0, "commands": 0}
-    runner = runner or run_command_quiet
+    runner = runner or run_command_spoken
     tapper = tapper or run_tap
     envs = sorted(_poll(pair, last, wait), key=lambda e: e.get("seq", 0))
     top = last
@@ -556,7 +579,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice
             _save_pair(fresh)
             text = msg.get("text")
-            say, quiet, card = "", False, None
+            say, quiet, card, spoken = "", False, None, None
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_COMMAND_CHARS:
                 ok, line = False, f"Bad command (empty or over {MAX_COMMAND_CHARS} characters)."
             else:
@@ -569,18 +592,21 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                     say = out[2] if len(out) > 2 else ""  # old two-value runners still work
                     quiet = bool(out[3]) if len(out) > 3 else False
                     card = out[4] if len(out) > 4 and isinstance(out[4], dict) else None
+                    spoken = out[5] if len(out) > 5 and isinstance(out[5], str) else None
                 except Exception as e:  # never lose the reply
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
                 finally:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
-                  "quiet": quiet, "ts": int(time.time()), **({"confirm": card} if card else {})})
+                  "quiet": quiet, "spoken": _spoken_for(spoken, quiet, say, line), "ts": int(time.time()),
+                  **({"confirm": card} if card else {})})
             result["commands"] += 1
         elif msg.get("type") == "confirm":
             fresh = _paired()
             fresh["last_seen_seq"] = last  # saved first: a crash mid-send never sends twice
             _save_pair(fresh)
             card_id, answer = msg.get("id"), msg.get("answer")
+            spoken = None
             if msg.get("tap") is not True:  # only a tap on the card counts; words never do
                 ok, line, say = False, "Tap Send on the card.", "Tap Send on the card."
             elif not isinstance(card_id, str) or not _CARD_ID.match(card_id) or answer not in ("yes", "no"):
@@ -590,12 +616,13 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                     _CURRENT.seq = seq  # the message number is the run-once id: two taps never share one
                     out = tapper(card_id, answer)
                     ok, line, say = out[0], out[1], out[2] if len(out) > 2 else ""
+                    spoken = out[5] if len(out) > 5 and isinstance(out[5], str) else None
                 except Exception as e:  # never lose the reply, never claim a send
                     ok, line, say = False, f"Kai hands failed: {type(e).__name__}", "Not confirmed."
                 finally:
                     _CURRENT.seq = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
-                  "quiet": False, "ts": int(time.time())})
+                  "quiet": False, "spoken": _spoken_for(spoken, False, say, line), "ts": int(time.time())})
             result["commands"] += 1
         elif msg.get("type") in ("sessions", "tail", "say"):
             fresh = _paired()
