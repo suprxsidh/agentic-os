@@ -105,6 +105,7 @@ def main() -> int:
         reply, err = {}, ""
         signal.alarm(TIMEOUT_S)
         os.environ["HANDS_RECENT"] = json.dumps(c.get("recent") or [])  # empty list: no history for this case
+        os.environ["HANDS_LAST_TARGET"] = json.dumps(c.get("last_target") or {})  # empty: unknown
         try:
             reply = hands.dry_run(c["say"])
             verdict = score(c["expect"], reply)

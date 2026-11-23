@@ -1787,5 +1787,61 @@
   "expect": {
    "ask": true
   }
+ },
+ {
+  "id": "f01",
+  "say": "turn it up a bit more",
+  "group": "K5",
+  "split": "tune",
+  "last_target": {
+   "tool": "mac_control",
+   "args": "{\"action\": \"volume\", \"value\": \"40\"}",
+   "result": "volume 40"
+  },
+  "expect": {
+   "tools": [
+    "mac_control|transport"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume"
+    }
+   }
+  }
+ },
+ {
+  "id": "f02",
+  "say": "no, the other one",
+  "group": "K5",
+  "split": "tune",
+  "last_target": {
+   "tool": "open_app",
+   "args": "{\"name\": \"Notes\"}",
+   "result": "opened Notes"
+  },
+  "expect": {
+   "ask": true
+  }
+ },
+ {
+  "id": "f03",
+  "say": "do that again",
+  "group": "K5",
+  "split": "tune",
+  "last_target": {
+   "tool": "timer",
+   "args": "{\"minutes\": 10}",
+   "result": "timer 10 min"
+  },
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "minutes": "10"
+    }
+   }
+  }
  }
 ]

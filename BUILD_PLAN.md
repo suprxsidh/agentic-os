@@ -9,8 +9,8 @@ Make Kai feel fast and aware. Stage 1 reliability is done (8 parts, pushed). Ord
 4. ✅ Part 2 warm `claude` 96f66b1: broker + one stream-json process, cheap tier only, CLAUDE_CLI_WARM=0 turns off. 2.21 s to 1.65 s median; he felt it faster. Plus "never ask who a contact is" rule (warm broke h52). Eval 99/108 x2.
 4b. ✅ Plate drops events that already ended 55f308b.
 NEXT (2026-11-23): 9 commits unpushed. Run full suite once (`SAFE_PYTEST_SECONDS=1500 scripts/safe_pytest.sh`), then push on his yes. Part 4 now playing: he tests at work tomorrow. Then part 5.
-5. ✅ Part 4 now playing (code 2026-11-23; live check needs agentd restart + new APK): phone "listening" ping, one Mac read, now_playing.json, older than 10 s = unknown
-6. ⬜ Part 5 follow-ups (last_target)
+5. ✅ Part 4 now playing (built c58be4d; live phone check pending): phone "listening" ping, one Mac read, now_playing.json, older than 10 s = unknown
+6. ✅ Part 5 follow-ups (last_target.py: last step in state dir, 300 s freshness, in hands Data + 1 RULES line; evals f01-f03; live check pending)
 7. ⬜ Part 6 new phone voice + short spoken replies (Android TTS was muted 2026-11-20)
 8. ⬜ Part 7 ntfy alerts (generic text only)
 9. ⬜ Stage 3 phone UI redesign: offer 2-3 mockups after stage 2

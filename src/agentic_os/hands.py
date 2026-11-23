@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_prefs, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_brain, hands_files, hands_mac, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
                           peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
@@ -443,7 +443,8 @@ def build_context() -> dict:
     from datetime import datetime
     return {"now": datetime.now().strftime("%Y-%m-%d %A %H:%M"), "apps": hands_tools._apps(), "arc_spaces": spaces, "top_apps": top,
             "aliases": sorted(load_aliases()), "projects": sorted(hands_tools.project_folders()),
-            **hands_prefs.context(), "recent": recent_commands(), "now_playing": now_playing.for_prompt()}
+            **hands_prefs.context(), "recent": recent_commands(), "now_playing": now_playing.for_prompt(),
+            "last_target": last_target.for_prompt()}
 
 
 RULES = (
@@ -532,6 +533,9 @@ RULES = (
     "not settle it, ask. Never copy an argument from recent into a request that names its own thing. "
     "now_playing in Data says what plays at this moment: sonora, browser (a video page) and other_audio. "
     "It is the word unknown when it was not read in the last 10 seconds: then guess from the words alone. "
+    "last_target in Data is what the last command acted on (tool, args, result). A reply that points back "
+    "('the other one', 'again', 'a bit more', 'turn it up a bit more') acts on last_target: same tool, adapted. "
+    "If last_target is unknown, ask. Never use it when the user names a thing. "
     "Skipping or moving past what plays now (song or video), even said vaguely as 'this' with no name, is "
     "transport next, never none (earlier one: prev). Stopping sound, even a bare stop, is transport pause. "
     "whatsapp_send text has two modes. Dictation (\"send X hi\", \"message X saying ...\"): use the user's exact words. "
@@ -1073,6 +1077,7 @@ def _run(text: str) -> int:
                     partial = True
                 hands_trace.step(s["tool"], s["args"], str(out), True, int((_time.monotonic() - t_step) * 1000),
                                  status=status)
+                last_target.record(s["tool"], s["args"], str(out))
                 after = _running()
                 if before is not None and after is not None:  # a new app this step did not ask for: tell, never quit
                     allowed = _may_launch(s["tool"], s["args"])
