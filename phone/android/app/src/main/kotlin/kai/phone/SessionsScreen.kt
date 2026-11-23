@@ -109,9 +109,7 @@ fun SessionDetailScreen(
     BackHandler { onBack() }
     // Runs only while this screen is composed: cancelled on leave.
     LaunchedEffect(key) { while (true) { onPoll(); delay(3000) } }
-    val listState = rememberLazyListState()
-    LaunchedEffect(m.lines) { if (m.lines.isNotEmpty()) listState.scrollToItem(m.lines.lastIndex) }
-    // imePadding lifts the whole column above the keyboard: log (weight 1f) shrinks, Reply row stays visible.
+    // imePadding lifts the whole column above the keyboard: log (weight 1f) shrinks, prompt row stays visible.
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack) { Text("Back") }
@@ -121,9 +119,7 @@ fun SessionDetailScreen(
                 style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
         }
         if (m.tailNote.isNotEmpty()) Text(m.tailNote, color = MaterialTheme.colorScheme.error)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp), state = listState) {
-            itemsIndexed(m.lines) { _, l -> Text(l, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp) }
-        }
+        TerminalLog(m.lines, Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp))
         if (!readOnly) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (k in SessionMessages.KEYS) {
@@ -141,9 +137,10 @@ fun SessionDetailScreen(
                 color = if (m.sayFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if (listening) Text(if (partial.isEmpty()) "Listening..." else partial)
             if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(m.replyText, { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
-                    label = { Text("Reply") }, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                PromptLine(m.replyText, { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
+                    onSend = { if (m.replyText.isNotBlank()) onSendText() }, modifier = Modifier.weight(1f))
                 Button(onClick = onMic, colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                                                  else ButtonDefaults.buttonColors()) { Text(if (listening) "Stop" else "Mic") }
                 Button(onClick = onSendText, enabled = m.replyText.isNotBlank()) { Text("Send") }
