@@ -152,7 +152,9 @@ class MainActivity : FragmentActivity() {
                 }
             } catch (e: InvalidatedException) {
                 // Android dropped the key (fingerprints changed). Old keys are unreadable: start over.
-                withContext(Dispatchers.IO) { store.clear(); vault.reset() }
+                withContext(Dispatchers.IO) { store.clear(); topics.clear(); vault.reset() }
+                hasTopic = false
+                AlertService.sync(this@MainActivity)  // no saved topic now, so the listener stops
                 paired = false
                 macFp = ""
                 status = "Phone key was reset by Android. Run `agentic phone revoke` on the Mac, then pair again."
