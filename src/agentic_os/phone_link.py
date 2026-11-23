@@ -483,6 +483,7 @@ def run_command_spoken(text: str, alts: list[str] | None = None, tap: str | None
         env["HANDS_ALTS"] = json.dumps(alts)
     if getattr(_CURRENT, "seq", None) is not None:  # the phone message number is the utterance id
         env["HANDS_UTTERANCE_ID"] = f"phone-{_CURRENT.seq}"
+    _CURRENT.hands_start_ms = int(time.time() * 1000)  # stage 2: just before hands starts
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S,
                            env=env, stdin=subprocess.DEVNULL)
@@ -508,6 +509,26 @@ def run_command_spoken(text: str, alts: list[str] | None = None, tap: str | None
     ok = r.returncode == 0
     return (ok, (lines[-1] if lines else "No reply.")[:1000], say[:300], bool(quiet and ok), card if ok else None,
             spoken if spoken is None else spoken[:200])
+
+
+def _clean_phone_ts(raw) -> dict:
+    """The phone's optional stage times: {name: epoch ms}. At most 8 short names with whole-number values.
+    Anything else is dropped. An old phone sends none."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in list(raw.items())[:8]:
+        if isinstance(k, str) and 0 < len(k) <= 24 and isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10**14:
+            out[k] = v
+    return out
+
+
+def _stage_times(msg: dict, recv_ms: int, hands_start_ms: int | None) -> dict:
+    """Epoch-ms stage times for one command. reply_ms is read now, just before the reply is sent."""
+    mac = {"recv_ms": recv_ms, "reply_ms": int(time.time() * 1000)}
+    if hands_start_ms is not None:
+        mac["hands_start_ms"] = hands_start_ms
+    return {"mac_ts": mac, "phone_ts": _clean_phone_ts(msg.get("phone_ts"))}
 
 
 def _spoken_for(spoken: str | None, quiet: bool, say: str, line: str) -> str:
@@ -581,6 +602,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             log_event("rejected", seq=seq, reason=str(e))
             continue
         result["received"] += 1
+        recv_ms = int(time.time() * 1000)  # stage 1: the Mac has drained and opened this message
         log_event("received", seq=seq, type=msg.get("type"), message=_loggable(msg))
         if msg.get("type") == "ping":
             fresh = _paired()
@@ -613,6 +635,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             else:
                 try:
                     _CURRENT.seq = seq
+                    _CURRENT.hands_start_ms = None
                     alts = msg.get("alts")
                     alts = [a for a in alts if isinstance(a, str)][:5] if isinstance(alts, list) else []
                     out = runner(text.strip(), alts) if alts else runner(text.strip())
@@ -625,9 +648,13 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                     ok, line = False, f"Kai hands failed: {type(e).__name__}"
                 finally:
                     _CURRENT.seq = None
+            stages = _stage_times(msg, recv_ms, getattr(_CURRENT, "hands_start_ms", None))
+            _CURRENT.hands_start_ms = None
             send({"type": "reply", "ack": seq, "ok": ok, "text": line, "say": say or line[:200],
                   "quiet": quiet, "spoken": _spoken_for(spoken, quiet, say, line), "ts": int(time.time()),
+                  "mac_ts": stages["mac_ts"], **({"phone_ts": stages["phone_ts"]} if stages["phone_ts"] else {}),
                   **({"confirm": card} if card else {})}, private=bool(getattr(_CURRENT, "private", False)))
+            log_event("stages", seq=seq, **stages)
             result["commands"] += 1
         elif msg.get("type") == "confirm":
             fresh = _paired()
