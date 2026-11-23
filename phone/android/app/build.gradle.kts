@@ -11,6 +11,11 @@ plugins {
 // Voice.kt, so changing the voice is a one-line edit there. Needs a build without --offline the first time.
 val sherpaVersion = "2.0.3"
 val sherpaAarSha256 = "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+// SHA-256 of the voice archive for Voice.PIPER_VOICE. Changing the voice means pinning its new hash here;
+// a missing or wrong hash fails the build.
+val piperVoiceSha256 = mapOf(
+    "vits-piper-en_US-amy-medium" to "9a5d1fc497f85e8022b785bff5f8105203b1e33099ee6265203efc70b0cb0264",
+)
 val piperVoice: String = Regex("""PIPER_VOICE\s*=\s*"([^"]+)"""")
     .find(file("src/main/kotlin/kai/phone/Voice.kt").readText())!!.groupValues[1]
 
@@ -33,6 +38,11 @@ val voiceDir = file("src/main/assets/$piperVoice")
 if (!voiceDir.exists()) {
     val tar = File(temporaryDir0(), "$piperVoice.tar.bz2")
     fetchOnce("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$piperVoice.tar.bz2", tar)
+    val digest = MessageDigest.getInstance("SHA-256")
+    tar.inputStream().use { i -> val buf = ByteArray(1 shl 16); while (true) { val n = i.read(buf); if (n < 0) break; digest.update(buf, 0, n) } }
+    val got = digest.digest().joinToString("") { "%02x".format(it) }
+    val want = piperVoiceSha256[piperVoice]
+    if (got != want) { tar.delete(); throw GradleException("Piper voice archive checksum mismatch for $piperVoice: got $got, pinned ${want ?: "none"}") }
     val ok = ProcessBuilder("tar", "xjf", tar.absolutePath, "-C", file("src/main/assets").also { it.mkdirs() }.absolutePath)
         .inheritIO().start().waitFor() == 0
     tar.delete()
