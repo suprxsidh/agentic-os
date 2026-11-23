@@ -71,6 +71,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("claude_sessions.py", "_shown"): "safety: secret redaction",
     ("claude_sessions.py", "_last_above_input"): "reads the terminal screen",
     ("claude_sessions.py", "_state_and_last"): "reads the terminal screen",
+    ("claude_sessions.py", "strip_escapes"): "safety: strips escape and control codes from terminal text, not his text",
+    ("claude_sessions.py", "_tokens"): "splits one terminal line into text and colour codes, not his text",
 }
 
 

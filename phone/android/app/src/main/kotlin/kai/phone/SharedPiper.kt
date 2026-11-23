@@ -14,19 +14,24 @@ internal object SharedPiper {
     private var engine: PiperSpeechOutput? = null
     private var current: Handle? = null
 
-    private fun engine(app: Context): PiperSpeechOutput = engine ?: PiperSpeechOutput(app, Voice.PIPER_VOICE) { usage ->
-        AndroidSpeechOutput(app, usage)
-    }.also { engine = it }
+    /** [fallback] builds the voice used when the model cannot load. Voice.kt supplies it, so only Voice.kt names
+     *  the Android engines. */
+    private fun engine(app: Context, fallback: (Context, Int) -> SpeechOutput): PiperSpeechOutput =
+        engine ?: PiperSpeechOutput(app, Voice.PIPER_VOICE) { usage -> fallback(app, usage) }.also { engine = it }
 
-    fun handle(context: Context, media: Boolean): SpeechOutput =
-        Handle(context.applicationContext, if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ASSISTANT)
+    fun handle(context: Context, media: Boolean, fallback: (Context, Int) -> SpeechOutput): SpeechOutput =
+        Handle(context.applicationContext, if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ASSISTANT, fallback)
 
-    private class Handle(private val app: Context, private val usage: Int) : SpeechOutput {
+    private class Handle(
+        private val app: Context,
+        private val usage: Int,
+        private val fallback: (Context, Int) -> SpeechOutput,
+    ) : SpeechOutput {
         override fun speak(text: String) = speak(text, null)
 
         override fun speak(text: String, onDone: (() -> Unit)?) {
             current = this
-            engine(app).speak(text, usage, onDone)
+            engine(app, fallback).speak(text, usage, onDone)
         }
 
         override fun stop() {

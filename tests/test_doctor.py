@@ -76,11 +76,13 @@ def test_needs_cover_known_tools():
 
 
 def test_log_row_has_version(tmp_path, monkeypatch):
+    # hands records the version agentd wrote at its start (env or agentd_version.json) and never runs git (audit M5)
     monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setenv("AGENTD_CODE_VERSION", "abc1234-test")
     hands_trace.start("hello")
     hands_trace.finish(0)
     row = json.loads((tmp_path / "log.jsonl").read_text().splitlines()[0])
-    assert row["version"] == code_version.current() and row["version"]
+    assert row["version"] == "abc1234-test" == code_version.recorded()
 
 
 def test_version_falls_back_to_mtime(monkeypatch):

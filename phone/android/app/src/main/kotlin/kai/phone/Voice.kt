@@ -15,7 +15,7 @@ object Voice {
      *  For silence, return SilentSpeechOutput. Replies always show on screen.
      *  media = true plays on the media stream (alerts), so a silenced phone still speaks. */
     @JvmOverloads
-    fun output(context: Context, media: Boolean = false): SpeechOutput = SharedPiper.handle(context, media)
+    fun output(context: Context, media: Boolean = false): SpeechOutput = SharedPiper.handle(context, media) { app, usage -> AndroidSpeechOutput(app, usage) }
 }
 
 object SilentSpeechOutput : SpeechOutput {
