@@ -274,3 +274,12 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Restart agentd after Mac phone-code changes. The phone app needs USB (`adb devices`). Build it with `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
 - Known failure: test_dispatch `normal_dev_tools` (sandbox blocks the venv).
 - Contact nicknames live in `~/brain/kai/hands_aliases.json`.
+
+## Stage 2 and audit constraints (2026-11-23)
+- `agentic hands` never runs `git` or any subprocess in `finish()`: version comes from env `AGENTD_CODE_VERSION` or `agentd_version.json`. `tests/test_hands_phone.py` guards this.
+- RULES in `hands.py` quote no eval phrase. Never edit existing eval cases; add new ones as new ids. One eval run varies by about 3 cases.
+- Warm `claude` process answers ONE command, then a fresh one starts in the background (leak fix H1). Pool is keyed by system prompt, at most 2.
+- Phone alerts: only 3 fixed texts, topic secret in `.env` (never print it), at most 6 an hour and 30 s apart, quiet hours in `AlertLogic.kt`. Loud on the media stream even with headphones: his choice, do not "fix".
+- Only `Voice.kt` names Android speech engines; `SharedPiper` takes the fallback from it.
+- A bare did-you-mean "yes" (`confirm` step) is not private; WhatsApp tools and `remember_name` are.
+- Full suite takes about 8.5 min: run once before a commit. APK about 105 MB, cap 110 MB. Build phone with `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
