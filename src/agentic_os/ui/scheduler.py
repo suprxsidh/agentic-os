@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime
 
 from Foundation import NSObject, NSTimer
@@ -403,8 +404,14 @@ class ManagerScheduler(NSObject):
             self._busy = False
 
 
-PHONE_DRAIN_SECONDS = 10.0  # pong latency while awake; ~8.6k relay requests a day (free plan: 100k)
+PHONE_DRAIN_SECONDS = 10.0  # fallback drain while the relay socket is down
+PHONE_DRAIN_CONNECTED_SECONDS = 60.0  # socket up: nudges arrive at once, so the timer only backstops
 PHONE_WAKE_DELAYS = (15.0, 45.0)  # Wi-Fi can take a while after wake; try twice
+
+
+def phone_drain_due(connected: bool, since_last: float) -> bool:
+    """Timer ticks drain every 10 s while the relay socket is down, every 60 s while it is up."""
+    return since_last >= (PHONE_DRAIN_CONNECTED_SECONDS if connected else PHONE_DRAIN_SECONDS) - 1.0
 
 
 def phone_tick_line(result, last_line):
@@ -431,13 +438,15 @@ class PhoneScheduler(NSObject):
 
         self._last_line = None
         self._lock = threading.Lock()
+        self._connected = False
+        self._last_drain = 0.0
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            PHONE_DRAIN_SECONDS, self, "checkPhone:", None, True
+            PHONE_DRAIN_SECONDS, self, "phoneTimer:", None, True
         )
         NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
             self, "phoneDidWake:", "NSWorkspaceDidWakeNotification", None
         )
-        print("phone: drain every 10 s, on wake and on relay nudge", flush=True)
+        print("phone: drain every 10 s (60 s while relay socket is up), on wake and on relay nudge", flush=True)
         self.checkPhone_(None)
         threading.Thread(target=self._listen, daemon=True).start()
 
@@ -449,9 +458,17 @@ class PhoneScheduler(NSObject):
             config.load_env()
             phone_link.listen_forever(
                 lambda: self.checkPhone_(None),
-                on_state=lambda s: print(f"{datetime.now():%Y-%m-%d %H:%M:%S} phone listen: {s}", flush=True))
+                on_state=self._on_listen_state)
         except Exception as exc:  # never fatal to agentd
             print(f"phone listen error: {exc}", flush=True)
+
+    def _on_listen_state(self, state: str) -> None:
+        self._connected = state == "connected"
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} phone listen: {state}", flush=True)
+
+    def phoneTimer_(self, timer) -> None:
+        if phone_drain_due(self._connected, time.monotonic() - self._last_drain):
+            self.checkPhone_(None)
 
     def phoneDidWake_(self, note) -> None:
         for delay in PHONE_WAKE_DELAYS:
@@ -468,6 +485,7 @@ class PhoneScheduler(NSObject):
         if not self._lock.acquire(blocking=False):
             return  # a tick is still running (slow network)
         try:
+            self._last_drain = time.monotonic()
             config.load_env()
             line = phone_tick_line(phone_link.tick(), self._last_line)
             try:

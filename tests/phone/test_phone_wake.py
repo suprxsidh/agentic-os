@@ -95,3 +95,12 @@ def test_concurrent_drains_answer_one_ping_once(phone_env):
     assert len(received) == 1 and len(pongs) == 1, rows
     w = env.phone("wait", "--timeout", "20")
     assert "type=pong" in w.stdout, w.stdout + w.stderr
+
+
+def test_phone_drain_due_slows_while_socket_up():
+    from agentic_os.ui.scheduler import phone_drain_due
+
+    assert phone_drain_due(False, 10.0)  # socket down: every 10 s
+    assert not phone_drain_due(True, 10.0)  # socket up: skip
+    assert not phone_drain_due(True, 30.0)
+    assert phone_drain_due(True, 60.0)
