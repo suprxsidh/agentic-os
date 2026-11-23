@@ -62,57 +62,79 @@ def make(procs=None, **kw):
         timers.append(t)
         return t
 
-    w = WarmClaude(spawn=spawn, timer_factory=timer, **kw)
+    w = WarmClaude(spawn=spawn, timer_factory=timer, background=lambda fn: fn(), **kw)
     return w, spawned, timers
 
 
-def test_one_process_serves_many_commands():
+def test_each_command_gets_a_fresh_process():
+    """H1: turn 2 must not run in the process that saw turn 1."""
     w, spawned, _ = make()
     assert w.ask("haiku", "SYS", "one", 5) == "ok1"
-    assert w.ask("haiku", "SYS", "two", 5) == "ok2"
-    assert len(spawned) == 1
+    assert w.ask("haiku", "SYS", "two", 5) == "ok1"  # a fresh process answers its first message
+    for _, p in spawned:
+        assert len(p.writes) <= 1  # no process ever saw two commands
+    assert spawned[0][1].killed
     argv = spawned[0][0]
     assert argv[:2] == ["claude", "-p"]
     assert argv[argv.index("--input-format") + 1] == "stream-json"
     assert argv[argv.index("--system-prompt") + 1] == "SYS"
     assert argv[argv.index("--model") + 1] == "haiku"
-    sent = json.loads(spawned[0][1].writes[1])
-    assert sent["message"]["content"] == "two" and sent["type"] == "user"
+    assert json.loads(spawned[1][1].writes[0])["message"]["content"] == "two"
 
 
-def test_restart_after_20_commands():
+def test_next_process_starts_ready_after_answer():
     w, spawned, _ = make()
-    for i in range(21):
-        w.ask("haiku", "SYS", f"c{i}", 5)
-    assert len(spawned) == 2
-    assert spawned[0][1].killed and len(spawned[0][1].writes) == 20
+    w.ask("haiku", "SYS", "one", 5)
+    assert len(spawned) == 2 and spawned[1][1].writes == [] and not spawned[1][1].killed
+    w.ask("haiku", "SYS", "two", 5)
+    assert len(spawned) == 3  # the ready one was used, a new one is ready again
 
 
-def test_system_change_restarts():
+def test_two_system_prompts_keep_two_warm_processes():
+    """L6: another caller's system prompt must not kill the hands process."""
+    w, spawned, _ = make()
+    w.ask("haiku", "HANDS", "a", 5)
+    w.ask("haiku", "ROOM", "b", 5)
+    n = len(spawned)
+    ready_hands = [p for argv, p in spawned if argv[argv.index("--system-prompt") + 1] == "HANDS"][-1]
+    assert not ready_hands.killed
+    w.ask("haiku", "HANDS", "c", 5)
+    assert ready_hands.writes and len(spawned) == n + 1  # reused with no start-up, one new refill
+
+
+def test_at_most_two_keys_stay_warm():
+    w, spawned, _ = make()
+    for sysname in ("A", "B", "C"):
+        w.ask("haiku", sysname, "x", 5)
+    alive = [p for _, p in spawned if not p.killed]
+    assert len(alive) == 2
+
+
+def test_system_change_uses_its_own_prompt():
     w, spawned, _ = make()
     w.ask("haiku", "A", "x", 5)
     w.ask("haiku", "B", "x", 5)
-    assert len(spawned) == 2 and spawned[0][1].killed
-    assert spawned[1][0][spawned[1][0].index("--system-prompt") + 1] == "B"
+    assert spawned[2][0][spawned[2][0].index("--system-prompt") + 1] == "B"
 
 
-def test_model_change_restarts():
+def test_model_change_uses_its_own_process():
     w, spawned, _ = make()
     w.ask("haiku", "A", "x", 5)
     w.ask("sonnet", "A", "x", 5)
-    assert len(spawned) == 2
+    assert spawned[2][0][spawned[2][0].index("--model") + 1] == "sonnet"
 
 
-def test_idle_timer_is_single_and_quits_process():
+def test_idle_timer_is_single_and_quits_all_processes():
     w, spawned, timers = make(idle_s=600)
     w.ask("haiku", "A", "x", 5)
     w.ask("haiku", "A", "y", 5)
     assert [t.cancelled for t in timers] == [True, False]  # each command replaces the one timer
     assert timers[-1].interval == 600 and timers[-1].started
     timers[-1].fn()
-    assert spawned[0][1].killed
+    assert all(p.killed for _, p in spawned)
+    n = len(spawned)
     w.ask("haiku", "A", "z", 5)  # restarts on demand
-    assert len(spawned) == 2
+    assert len(spawned) > n
 
 
 def test_timeout_kills_and_raises():
@@ -141,9 +163,9 @@ def test_broken_pipe_raises_and_dead_process_is_replaced():
     p = FakeProc()
     w2, sp2, _ = make([p])
     w2.ask("haiku", "A", "x", 5)
-    p.killed = True  # died between commands
+    sp2[1][1].killed = True  # the ready process died between commands
     w2.ask("haiku", "A", "y", 5)
-    assert len(sp2) == 2
+    assert len(sp2) == 4
 
 
 def test_spawn_failure_raises_warm_error():

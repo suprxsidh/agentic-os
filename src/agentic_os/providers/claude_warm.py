@@ -1,12 +1,14 @@
-"""One warm `claude` process, fed by stream-json input, so a Kai command skips the ~1 s start-up.
+"""Warm `claude` processes, fed by stream-json input, so a Kai command skips the ~1 s start-up.
 
 Each Kai command runs as its own short child process (`agentic hands`), so the warm process cannot live
 there. A small broker process owns it and listens on a Unix socket in the state dir. The first command
 spawns the broker; the broker exits when idle. BrokerClient (used by the adapter) talks to it.
 
-Started on the first command. Quits after IDLE_S with no command (one timer, no polling thread).
-Restarts after MAX_COMMANDS commands, when the model or system prompt changes, or after any error.
-Any failure raises WarmError: the caller falls back to the cold one-shot call."""
+One process answers ONE command, then it is killed and the next one for the same system prompt starts in
+the background. So every command starts a clean conversation (no earlier command leaks in) and the
+start-up cost is off the critical path. One ready process is kept per (model, system prompt) key, at most
+MAX_KEYS keys (hands plus one other caller such as the room). Quits after IDLE_S with no command (one
+timer, no polling thread). Any failure raises WarmError: the caller falls back to the cold one-shot call."""
 from __future__ import annotations
 
 import json
@@ -19,8 +21,8 @@ import threading
 import time
 
 IDLE_S = 600
-MAX_COMMANDS = 20
-_MAX_BUDGET_USD = "1.00"  # a cap for the whole process life (20 cheap commands), not per command
+MAX_KEYS = 2
+_MAX_BUDGET_USD = "0.10"  # a cap for one process life, which is one command
 
 
 class WarmError(Exception):
@@ -74,29 +76,35 @@ def _popen_spawn(argv, cwd, env):
     return _PopenProc(argv, cwd, env)
 
 
+def _thread_bg(fn) -> None:
+    threading.Thread(target=fn, daemon=True).start()
+
+
 class WarmClaude:
     def __init__(self, spawn=_popen_spawn, timer_factory=threading.Timer, idle_s: float = IDLE_S,
-                 max_commands: int = MAX_COMMANDS, on_idle=None):
+                 max_keys: int = MAX_KEYS, on_idle=None, background=_thread_bg):
         self._on_idle = on_idle
-        self._spawn, self._timer_factory = spawn, timer_factory
-        self._idle_s, self._max = idle_s, max_commands
+        self._spawn, self._timer_factory, self._bg = spawn, timer_factory, background
+        self._idle_s, self._max_keys = idle_s, max_keys
         self._lock = threading.Lock()
-        self._proc = None
-        self._key: tuple[str, str] | None = None
-        self._count = 0
-        self._cwd: str | None = None
+        self._slots: dict[tuple[str, str], tuple] = {}  # key -> (proc, cwd), oldest first
+        self._gen = 0  # bumped by close/idle so a late refill does not respawn
         self._timer = None
 
     # -- process life --
-    def _stop(self) -> None:
-        if self._proc is not None:
-            self._proc.kill()
-        self._proc, self._key, self._count = None, None, 0
-        if self._cwd:
-            shutil.rmtree(self._cwd, ignore_errors=True)
-            self._cwd = None
+    @staticmethod
+    def _retire(slot) -> None:
+        proc, cwd = slot
+        proc.kill()
+        shutil.rmtree(cwd, ignore_errors=True)
 
-    def _start(self, model: str, system: str) -> None:
+    def _stop_all(self) -> None:
+        self._gen += 1
+        slots, self._slots = list(self._slots.values()), {}
+        for slot in slots:
+            self._retire(slot)
+
+    def _make(self, model: str, system: str) -> tuple:
         from .claude_cli_adapter import _env  # same allowlist env as the cold call
 
         argv = [
@@ -106,18 +114,29 @@ class WarmClaude:
             "--model", model, "--system-prompt", system,
             "--max-budget-usd", _MAX_BUDGET_USD, "--tools", "",
         ]
-        self._cwd = tempfile.mkdtemp(prefix="kai-claude-warm-")
+        cwd = tempfile.mkdtemp(prefix="kai-claude-warm-")
         try:
-            self._proc = self._spawn(argv, self._cwd, _env())
+            return self._spawn(argv, cwd, _env()), cwd
         except (OSError, WarmError) as exc:
-            self._stop()
+            shutil.rmtree(cwd, ignore_errors=True)
             raise WarmError(f"could not start claude: {type(exc).__name__}") from exc
-        self._key, self._count = (model, system), 0
+
+    def _refill(self, key, gen: int) -> None:
+        """Background: have one ready process for `key`; drop the oldest key beyond the limit."""
+        with self._lock:
+            if gen != self._gen or key in self._slots:
+                return
+            try:
+                self._slots[key] = self._make(*key)
+            except WarmError:
+                return  # the next command starts one on demand
+            while len(self._slots) > self._max_keys:
+                self._retire(self._slots.pop(next(iter(self._slots))))
 
     def _idle_quit(self) -> None:
         if self._lock.acquire(blocking=False):
             try:
-                self._stop()
+                self._stop_all()
             finally:
                 self._lock.release()
             if self._on_idle:
@@ -134,29 +153,38 @@ class WarmClaude:
         with self._lock:
             if self._timer is not None:
                 self._timer.cancel()
-            self._stop()
+            self._stop_all()
 
     # -- one command --
     def ask(self, model: str, system: str, text: str, timeout: float) -> str:
+        key = (model, system)
         with self._lock:
-            if (self._proc is None or self._key != (model, system) or self._count >= self._max
-                    or not self._proc.alive()):
-                self._stop()
-                self._start(model, system)
+            slot = self._slots.pop(key, None)
+            if slot is not None and not slot[0].alive():
+                self._retire(slot)
+                slot = None
+            if slot is None:
+                slot = self._make(model, system)
             try:
-                result = self._exchange(text, timeout)
+                result = self._exchange(slot[0], text, timeout)
             except BaseException:
-                self._stop()  # a broken process is never reused
+                self._retire(slot)  # a broken process is never reused
                 raise
             finally:
                 self._arm_timer()
-            self._count += 1
-            return result
+            gen = self._gen
+        # This process has seen a command: retire it and start the next clean one off the critical path.
+        def next_one():
+            self._retire(slot)
+            self._refill(key, gen)
 
-    def _exchange(self, text: str, timeout: float) -> str:
+        self._bg(next_one)
+        return result
+
+    def _exchange(self, proc, text: str, timeout: float) -> str:
         line = json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
         try:
-            self._proc.write(line)
+            proc.write(line)
         except (OSError, ValueError) as exc:
             raise WarmError(f"write failed: {type(exc).__name__}") from exc
         deadline = time.monotonic() + timeout
@@ -164,7 +192,7 @@ class WarmClaude:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise WarmError(f"no answer in {timeout:g}s")
-            raw = self._proc.readline(left)
+            raw = proc.readline(left)
             if raw is None:
                 raise WarmError(f"no answer in {timeout:g}s")
             try:
