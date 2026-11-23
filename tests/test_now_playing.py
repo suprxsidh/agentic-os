@@ -107,8 +107,9 @@ def test_context_holds_now_playing():
 
 
 def test_listening_ping_starts_one_read(monkeypatch):
-    calls = []
+    calls, warms = [], []
     monkeypatch.setattr(now_playing, "refresh_async", lambda: calls.append(1) or True)
+    monkeypatch.setattr(hands, "prewarm_async", lambda: warms.append(1) or True)
     monkeypatch.setattr(phone_link, "_paired", lambda: {"last_seen_seq": 0, "pair_id": "p"})
     monkeypatch.setattr(phone_link, "_save_pair", lambda p: None)
     monkeypatch.setattr(phone_link, "_poll", lambda pair, last, wait: [{"seq": 1, "expires": time.time() + 30}])
@@ -120,7 +121,7 @@ def test_listening_ping_starts_one_read(monkeypatch):
     sent = []
     monkeypatch.setattr(phone_link, "send", lambda m, ttl=0: sent.append(m) or 1)
     r = phone_link._drain_locked(0)
-    assert calls == [1] and sent == [] and r["received"] == 1
+    assert calls == [1] and warms == [1] and sent == [] and r["received"] == 1
 
 
 def test_run_starts_read_when_none_fresh(on, monkeypatch):

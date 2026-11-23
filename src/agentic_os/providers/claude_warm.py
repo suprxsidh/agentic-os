@@ -181,6 +181,18 @@ class WarmClaude:
         self._bg(next_one)
         return result
 
+    def prewarm(self, model: str, system: str) -> None:
+        """Have one ready process for this key, off the caller's path. A no-op when one is ready."""
+        key = (model, system)
+        with self._lock:
+            slot = self._slots.get(key)
+            if slot is not None and slot[0].alive():
+                self._arm_timer()
+                return
+            gen = self._gen
+            self._arm_timer()
+        self._bg(lambda: self._refill(key, gen))
+
     def _exchange(self, proc, text: str, timeout: float) -> str:
         line = json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
         try:
@@ -266,6 +278,12 @@ def _handle(conn, warm) -> None:
             return
         try:
             req = json.loads(raw)
+            if req.get("op") == "warm":
+                warm.prewarm(req["model"], req["system"])
+                out = {"ok": True, "result": ""}
+                f.write((json.dumps(out) + "\n").encode("utf-8"))
+                f.flush()
+                return
             out = {"ok": True, "result": warm.ask(req["model"], req["system"], req["text"], float(req["timeout"]))}
         except Exception as exc:  # the client falls back to the cold call
             out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -316,6 +334,22 @@ class BrokerClient:
             if time.monotonic() >= deadline:
                 raise WarmError("broker did not start")
             time.sleep(0.05)
+
+    def warm(self, model: str, system: str, timeout: float = 3.0) -> bool:
+        """Ask the broker to have one process ready for this key. Starts the broker if needed. Never raises."""
+        try:
+            c = self._connect(timeout)
+        except (WarmError, OSError):
+            return False
+        try:
+            f = c.makefile("rwb")
+            f.write((json.dumps({"op": "warm", "model": model, "system": system}) + "\n").encode("utf-8"))
+            f.flush()
+            return bool(json.loads(f.readline() or b"{}").get("ok"))
+        except (OSError, ValueError):
+            return False
+        finally:
+            c.close()
 
     def ask(self, model: str, system: str, text: str, timeout: float) -> str:
         c = self._connect(timeout)

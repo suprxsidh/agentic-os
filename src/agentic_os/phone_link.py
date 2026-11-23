@@ -599,6 +599,8 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             from . import now_playing
             now_playing.refresh_async()
+            from . import hands
+            hands.prewarm_async()  # one ready claude process for the command he is about to say
         elif msg.get("type") == "command":
             fresh = _paired()
             fresh["last_seen_seq"] = last  # saved first: a crash mid-command never runs it twice

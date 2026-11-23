@@ -328,3 +328,41 @@ def test_idle_quit_calls_on_idle():
     w.ask("haiku", "A", "x", 5)
     timers[-1].fn()
     assert hits == [1]
+
+
+# ---- prewarm (listening ping / Mac mic open) ----
+def test_prewarm_starts_one_ready_process_and_ask_uses_it():
+    w, spawned, _ = make()
+    w.prewarm("haiku", "SYS")
+    assert len(spawned) == 1 and spawned[0][1].writes == []
+    w.prewarm("haiku", "SYS")  # already ready: no second spawn
+    assert len(spawned) == 1
+    w.ask("haiku", "SYS", "go", 5)
+    assert len(spawned[0][1].writes) == 1  # the prewarmed process answered
+
+
+def test_prewarm_arms_idle_timer():
+    w, _, timers = make()
+    w.prewarm("haiku", "SYS")
+    assert timers and timers[-1].started
+
+
+def test_broker_warm_op_and_client_warm():
+    from agentic_os.providers.claude_warm import BrokerClient
+
+    path = _short_sock()
+    warm, t = _start_broker(path)
+    warmed = []
+    warm.prewarm = lambda m, s: warmed.append((m, s))
+    c = BrokerClient(path=path, spawn_broker=lambda: pytest.fail("must not spawn"))
+    assert c.warm("haiku", "S") is True
+    assert warmed == [("haiku", "S")]
+    warm._on_idle()
+    t.join(3)
+
+
+def test_client_warm_never_raises_when_broker_cannot_start():
+    from agentic_os.providers.claude_warm import BrokerClient
+
+    c = BrokerClient(path=_short_sock(), spawn_broker=lambda: None, start_wait_s=0.1)
+    assert c.warm("haiku", "S") is False

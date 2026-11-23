@@ -391,6 +391,39 @@ def _real_model(tier: str, system: str, user: str) -> str:
     return ProviderChain(provider_chain_config()).complete(tier, system, [ChatMessage("user", user)])
 
 
+def prewarm() -> bool:
+    """Ask the warm broker to have one claude process ready for the next command (the mic just opened).
+    Same model and system prompt as a real command, so the key matches. Never raises."""
+    try:
+        if os.environ.get("CLAUDE_CLI_WARM", "1") == "0" or _stub_reply("cheap") is not None:
+            return False
+        from .config import load_env
+        from .providers.claude_warm import shared
+        from .providers.config import provider_chain_config
+
+        load_env()
+        chain = provider_chain_config()
+        if not chain or chain[0].name != "claude_cli":
+            return False
+        system, _ = split_data(build_system(build_context()), "")
+        return shared().warm(chain[0].model_cheap, system)
+    except Exception:
+        return False
+
+
+_prewarm_thread: threading.Thread | None = None
+
+
+def prewarm_async() -> bool:
+    """prewarm() in a background thread. At most one runs. Returns True when it started a new one."""
+    global _prewarm_thread
+    if _prewarm_thread is not None and _prewarm_thread.is_alive():
+        return False
+    _prewarm_thread = threading.Thread(target=prewarm, name="hands-prewarm", daemon=True)
+    _prewarm_thread.start()
+    return True
+
+
 def split_data(system: str, user: str) -> tuple[str, str]:
     """Move the live Data block from the system prompt to the front of the user message.
     The system prompt then stays fixed, so the warm claude process can live across commands."""
