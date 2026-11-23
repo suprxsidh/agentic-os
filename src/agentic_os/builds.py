@@ -321,7 +321,12 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
         pass
     try:
         from . import ntfy
-        ntfy.alert_ask() if doubt else ntfy.alert_done()
+        if doubt:
+            ntfy.alert_ask()
+        elif job.status == "failed":
+            ntfy.alert_failed()
+        else:
+            ntfy.alert_done()
     except Exception:
         pass
     return code

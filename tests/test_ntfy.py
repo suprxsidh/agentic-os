@@ -5,6 +5,11 @@ import pytest
 from agentic_os import ntfy
 
 
+@pytest.fixture(autouse=True)
+def _state(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+
+
 @pytest.fixture
 def posts(monkeypatch):
     sent = []
@@ -26,8 +31,15 @@ def test_noop_without_topic(monkeypatch, posts):
 def test_sends_fixed_text_when_idle(monkeypatch, posts):
     monkeypatch.setenv("NTFY_TOPIC", "abc")
     monkeypatch.setattr(ntfy, "idle_seconds", lambda: 181.0)
-    assert ntfy.alert_ask() and ntfy.alert_done()
-    assert [kw["content"] for _, kw in posts] == [b"A session needs your answer", b"Your job finished"]
+    clock = [1000.0]
+    monkeypatch.setattr(ntfy.time, "time", lambda: clock[0])
+    assert ntfy.alert_ask()
+    clock[0] += 31
+    assert ntfy.alert_done()
+    clock[0] += 31
+    assert ntfy.alert_failed()
+    assert [kw["content"] for _, kw in posts] == [
+        b"A session needs your answer", b"Your job finished", b"A job failed"]
     assert posts[0][0].endswith("/abc")
 
 
@@ -89,3 +101,67 @@ def test_cli_setup_never_prints_topic(tmp_path, monkeypatch, capsys):
     topic = env.read_text().split("NTFY_TOPIC=")[1].strip()
     out = capsys.readouterr().out
     assert topic not in out and "phone" in out
+
+
+def _clock(monkeypatch, start=1_700_000_000.0):
+    clock = [start]
+    monkeypatch.setattr(ntfy.time, "time", lambda: clock[0])
+    return clock
+
+
+def test_min_gap_30s_between_alerts(monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    clock = _clock(monkeypatch)
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is True
+    clock[0] += 29
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False
+    clock[0] += 2
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is True
+    assert len(posts) == 2
+
+
+def test_at_most_six_per_hour_then_frees_up(monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    clock = _clock(monkeypatch)
+    for _ in range(6):
+        assert ntfy.alert(ntfy.DONE_TEXT, force=True) is True
+        clock[0] += 60
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False  # 7th inside the hour
+    clock[0] += 3600
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is True
+    assert len(posts) == 7
+
+
+def test_state_file_is_private(monkeypatch, posts):
+    import os
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True)
+    assert os.stat(ntfy._state_path()).st_mode & 0o777 == 0o600
+
+
+def test_failed_post_does_not_count_against_the_limit(monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    monkeypatch.setattr(ntfy.httpx, "post", lambda *a, **k: 1 / 0)
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False
+    assert ntfy.rate_ok()
+
+
+def test_ask_repeat_once_per_project_per_6h(monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    clock = _clock(monkeypatch)
+    monkeypatch.setattr(ntfy, "idle_seconds", lambda: 9999.0)
+    assert ntfy.alert_ask(["a"], repeat=False) is True      # a new ask always goes
+    clock[0] += 3600
+    assert ntfy.alert_ask(["a"], repeat=True) is False      # repeat inside 6 h: dropped
+    assert ntfy.alert_ask(["a", "b"], repeat=True) is True  # b was never alerted
+    clock[0] += 3600
+    assert ntfy.alert_ask(["a"], repeat=True) is False
+    clock[0] += 6 * 3600
+    assert ntfy.alert_ask(["a"], repeat=True) is True
+    assert ntfy.alert_ask([], repeat=True) is False
+
+
+def test_unknown_text_still_refused_and_fail_text_known(monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    assert ntfy.alert("A job failed: secret-project", force=True) is False
+    assert ntfy.FAIL_TEXT == "A job failed"

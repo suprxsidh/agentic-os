@@ -396,3 +396,17 @@ def test_run_job_sends_ntfy_alert(env, monkeypatch):
                             lambda *a, _o=out, **k: subprocess.CompletedProcess(a, 0, _o, ""))
         builds.run_job(root, "proj", "ab", lambda t, b: None)
         assert got[-1] == want
+
+
+def test_failed_job_sends_the_failed_text_not_done(env, monkeypatch):
+    from agentic_os import ntfy
+    root, _ = env
+    got = []
+    monkeypatch.setattr(ntfy, "alert_done", lambda: got.append("done"))
+    monkeypatch.setattr(ntfy, "alert_ask", lambda: got.append("ask"))
+    monkeypatch.setattr(ntfy, "alert_failed", lambda: got.append("failed"))
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    monkeypatch.setattr(builds.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, '{"result": "it broke"}', ""))
+    builds.run_job(root, "proj", "ab", lambda t, b: None)
+    assert got == ["failed"]

@@ -721,11 +721,19 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
     return fired
 
 
-def _ntfy_ask() -> None:
-    """Fixed generic phone alert, only if the Mac is idle. Never raises."""
+def is_real_question(text: str) -> bool:
+    """A phone alert is for a question he can answer. A plain status line or reminder has no "?"."""
+    return "?" in (text or "")
+
+
+def _ntfy_ask(projects: list[str] | None = None, repeat: bool = False) -> None:
+    """Fixed generic phone alert (one per tick), only if the Mac is idle. Never raises."""
     try:
         from . import ntfy
-        ntfy.alert_ask()
+        if projects is None:
+            ntfy.alert_ask()
+        else:
+            ntfy.alert_ask(projects, repeat=repeat)
     except Exception as exc:
         _log(f"ntfy failed: {type(exc).__name__}")
 
@@ -748,6 +756,7 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
     chain = None
     chain_tried = False
     fired: list[str] = []
+    asked: list[str] = []  # projects whose new text is a real question: one phone alert for the tick
     for _since, project, kind, m in cands:
         if room <= 0:
             break
@@ -788,9 +797,12 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
         try:
             notify(f"Kai: {project}", text)
             fired.append(project)
-            _ntfy_ask()
+            if is_real_question(text):
+                asked.append(project)
         except Exception as exc:
             _log(f"notification failed for {project}: {exc}")
+    if asked:
+        _ntfy_ask(asked)
     return fired
 
 
@@ -829,7 +841,7 @@ def _send_repeats(brain_root: Path, now, notify) -> list[str]:
     except Exception as exc:
         _log(f"repeat notification failed: {exc}")
         return []
-    _ntfy_ask()
+    _ntfy_ask([m.project for m in waiting if is_real_question(m.ask)], repeat=True)
     return [m.project for m in waiting]
 
 

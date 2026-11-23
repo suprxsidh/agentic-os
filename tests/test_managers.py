@@ -799,3 +799,42 @@ def test_ntfy_ask_never_raises(monkeypatch):
     monkeypatch.setattr(ntfy, "alert_ask", lambda: 1 / 0)
     managers._ntfy_ask()
     assert calls == [1]
+
+
+@pytest.fixture
+def ntfy_calls(monkeypatch, tmp_path):
+    from agentic_os import ntfy
+    monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+    calls = []
+    monkeypatch.setattr(ntfy, "alert_ask", lambda projects=None, repeat=False: calls.append((projects, repeat)))
+    return calls
+
+
+def test_one_phone_alert_per_tick_for_many_questions(tmp_path, ntfy_calls):
+    root = _brain(tmp_path, {})
+    _stale(root, "a", date(2026, 9, 1))
+    _stale(root, "b", date(2026, 9, 2))
+    notes = _tick(root, chain=FakeChain(reply="Anything new on it?"))
+    assert len(notes.sent) == 2
+    assert len(ntfy_calls) == 1
+    assert sorted(ntfy_calls[0][0]) == ["a", "b"] and ntfy_calls[0][1] is False
+
+
+def test_no_phone_alert_for_a_statement(tmp_path, ntfy_calls):
+    assert managers.is_real_question("Move x to stale? Reply: agentic managers reply x stale")
+    assert not managers.is_real_question("Check in on x.")
+    root = _brain(tmp_path, {})
+    managers.save_manager(root, managers.Manager("a", "stale", last_contact=date(2026, 9, 1)))
+    chain = FakeChain(reply="Nothing new to report.")
+    notes = Notes()
+    managers.tick(root, NOW, lambda: chain, notes, lambda: "other")
+    assert len(notes.sent) == 1 and chain.calls  # the banner still shows
+    assert ntfy_calls == []
+
+
+def test_repeat_alert_only_for_questions_and_flagged_repeat(tmp_path, ntfy_calls):
+    root = _brain(tmp_path, {"a": None, "b": None})
+    _ask(root, "a", "tonight?", NOW)
+    _ask(root, "b", "just a note", NOW)
+    _tick_at(root, NOW + timedelta(hours=1), Notes())
+    assert ntfy_calls == [(["a"], True)]
