@@ -70,6 +70,10 @@ class MainActivity : FragmentActivity() {
     private val vault = Vault()
     private lateinit var store: AppStore
     private lateinit var phone: PhoneClient
+    private lateinit var topics: TopicStore
+    private var hasTopic by mutableStateOf(false)
+    private var alertsOn by mutableStateOf(true)
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private var paired by mutableStateOf(false)
     private var phoneFp by mutableStateOf("(locked)")
@@ -117,6 +121,14 @@ class MainActivity : FragmentActivity() {
         }
         store = AppStore(filesDir, vault)
         phone = PhoneClient(store)
+        topics = TopicStore(filesDir, vault)
+        hasTopic = topics.load() != null
+        alertsOn = AlertService.enabled(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)  // for the "listening" icon and alert record
+        }
+        AlertService.sync(this)  // runs while the app is open and a topic is saved; needs no unlock
         paired = store.loadPair() != null
         speechIn = Voice.input(this)
         speechOut = Voice.output(this)
@@ -131,7 +143,11 @@ class MainActivity : FragmentActivity() {
                 unlock()
                 phoneFp = withContext(Dispatchers.IO) { phone.phoneFingerprint() }
                 macFp = withContext(Dispatchers.IO) { phone.macFingerprint() } ?: ""
-                if (paired) { startPolling(); startStatusPings() }
+                if (paired) {
+                    startPolling(); startStatusPings()
+                    // Ask the Mac for the alert topic (sealed channel). A reply of "none" leaves "No alert topic yet".
+                    try { withContext(Dispatchers.IO) { phone.sendMessage(mapOf("type" to "config"), 120) } } catch (e: Exception) { }
+                }
             } catch (e: InvalidatedException) {
                 // Android dropped the key (fingerprints changed). Old keys are unreadable: start over.
                 withContext(Dispatchers.IO) { store.clear(); vault.reset() }
@@ -200,6 +216,18 @@ class MainActivity : FragmentActivity() {
                     for (r in phone.poll(25)) {
                         if (r.type == "sessions_reply" || r.type == "tail_reply" || r.type == "say_reply") {
                             withContext(Dispatchers.Main) { onSessionReply(r) }
+                            continue
+                        }
+                        if (r.type == "config_reply") {
+                            // The topic is a secret: saved encrypted, never put in status, inbox or logs.
+                            val t = r.message["ntfy_topic"]?.takeIf { it.isJsonPrimitive }?.asString
+                            if (AlertLogic.validTopic(t)) {
+                                val changed = topics.save(t!!)
+                                withContext(Dispatchers.Main) {
+                                    hasTopic = true
+                                    if (changed) AlertService.restart(this@MainActivity) else AlertService.sync(this@MainActivity)
+                                }
+                            }
                             continue
                         }
                         val line = when (r.type) {

@@ -24,6 +24,7 @@ import java.util.concurrent.Executors
 class PiperSpeechOutput(
     context: Context,
     private val voice: String,
+    private val usage: Int,
     private val fallback: () -> SpeechOutput,
 ) : SpeechOutput {
     private val app = context.applicationContext
@@ -121,7 +122,7 @@ class PiperSpeechOutput(
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         val t = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(maxOf(minBuf, rate * 4))  // about 1 s

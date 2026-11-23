@@ -81,7 +81,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 }
 
 /** Android's own text to speech. Lines said before the engine is ready wait in a queue. */
-class AndroidSpeechOutput(context: Context) : SpeechOutput {
+class AndroidSpeechOutput(context: Context, usage: Int = android.media.AudioAttributes.USAGE_ASSISTANT) : SpeechOutput {
     private var ready = false
     private val waiting = ArrayDeque<String>()
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
@@ -89,7 +89,11 @@ class AndroidSpeechOutput(context: Context) : SpeechOutput {
             ready = true
             while (waiting.isNotEmpty()) say(waiting.removeFirst())
         }
-    }.apply { language = Locale.getDefault() }
+    }.apply {
+        language = Locale.getDefault()
+        setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(usage)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+    }
 
     override fun speak(text: String) {
         if (ready) say(text) else waiting.addLast(text)

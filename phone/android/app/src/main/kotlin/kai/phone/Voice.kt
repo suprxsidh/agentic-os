@@ -11,9 +11,13 @@ object Voice {
     fun input(context: Context): SpeechInput = AndroidSpeechInput(context)
 
     /** Piper on the phone (Part 6). Falls back to Android's own voice if the model cannot load or run.
-     *  For silence, return SilentSpeechOutput. Replies always show on screen. */
-    fun output(context: Context): SpeechOutput =
-        PiperSpeechOutput(context, PIPER_VOICE) { AndroidSpeechOutput(context) }
+     *  For silence, return SilentSpeechOutput. Replies always show on screen.
+     *  media = true plays on the media stream (alerts), so a silenced phone still speaks. */
+    @JvmOverloads
+    fun output(context: Context, media: Boolean = false): SpeechOutput {
+        val usage = if (media) android.media.AudioAttributes.USAGE_MEDIA else android.media.AudioAttributes.USAGE_ASSISTANT
+        return PiperSpeechOutput(context, PIPER_VOICE, usage) { AndroidSpeechOutput(context, usage) }
+    }
 }
 
 object SilentSpeechOutput : SpeechOutput {
