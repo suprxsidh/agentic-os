@@ -160,7 +160,11 @@ MAX_RUNNING = 2
 MIN_FREE_BYTES = 20 * 10**9
 ALLOWED_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(uv run pytest*)",
                  "Bash(python3 -m pytest*)", "Bash(npm test*)", "Bash(swift test*)")
-DENIED_TOOLS = ("Bash(git push*)", "Bash(git checkout main*)", "Bash(git switch main*)",
+# `git -c k=v push`, `git --exec-path=.. ...`, `git -C x push` all put an option
+# before the subcommand and dodge a plain `git push*` deny, so every
+# option-first form is denied, plus any command line that names push at all.
+DENIED_TOOLS = ("Bash(git -*)", "Bash(git *push*)", "Bash(git config*)", "Bash(git remote*)",
+                "Bash(git push*)", "Bash(git checkout main*)", "Bash(git switch main*)",
                 "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
                 "Bash(rm -rf*)")
 RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
@@ -192,6 +196,56 @@ def _job_env() -> dict[str, str]:
     front = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin"]
     env["PATH"] = os.pathsep.join(front + [p for p in os.environ.get("PATH", "").split(os.pathsep) if p])
     return env
+
+
+def _re_escape_sbpl(path: Path) -> str:
+    return re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", str(path))
+
+
+def claude_sandbox_rules() -> list[str]:
+    """Extra Seatbelt rules so the claude CLI itself runs inside the build sandbox.
+
+    The dispatch profile hides the whole home dir. claude needs its own state
+    dir, its config file, its binary and the login keychain. Settings, hooks
+    and other files that the owner's later UNSANDBOXED claude would load and
+    run stay unwritable (same reasoning as git hooks in the base profile).
+    """
+    home = Path.home().resolve()
+    q = dispatch._sbpl_string
+    rules = [
+        f'(allow file-read* file-write* (subpath "{q(home / ".claude")}"))',
+        f'(allow file-read* file-write* (regex #"^{_re_escape_sbpl(home)}/\\.claude\\.json"))',
+        f'(allow file-read* (subpath "{q(home / ".local/share/claude")}"))',
+        f'(allow file-read* file-write* (subpath "{q(home / "Library/Keychains")}"))',
+        f'(allow file-read* file-write* (subpath "{q(home / "Library/Caches/claude-cli-nodejs")}"))',
+        # claude keeps its own scratch dir here, whatever TMPDIR says.
+        f'(allow file-read* file-write* (subpath "/private/tmp/claude-{os.getuid()}"))',
+    ]
+    for name in ("hooks", "commands", "agents", "skills", "plugins", "output-styles"):
+        rules.append(f'(deny file-write* (subpath "{q(home / ".claude" / name)}"))')
+    for name in ("settings.json", "settings.local.json", "CLAUDE.md", "keybindings.json"):
+        rules.append(f'(deny file-write* (literal "{q(home / ".claude" / name)}"))')
+    return rules
+
+
+def sandboxed_build_command(job: Job, brief: str) -> tuple[list[str], dict[str, str]]:
+    """(argv, env) for the build run, confined to the job's worktree.
+
+    Network is web-only (HTTPS, DNS, loopback): claude must reach its API, and
+    nothing else a build needs is more than HTTPS. ssh and odd ports are refused.
+    """
+    argv, sandbox_tmp = dispatch.confined_argv(
+        build_command(job, brief), Path(job.worktree),
+        extra_rules=claude_sandbox_rules(), network=dispatch.NETWORK_WEB)
+    env = _job_env()
+    env["TMPDIR"] = str(sandbox_tmp)
+    env["UV_CACHE_DIR"] = str(sandbox_tmp / "uv-cache")
+    env["PIP_CACHE_DIR"] = str(sandbox_tmp / "pip-cache")
+    env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
+    # An empty value resets the helper list: git cannot use the keychain to push.
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
+               GIT_CONFIG_VALUE_0="", GIT_TERMINAL_PROMPT="0")
+    return argv, env
 
 
 def build_command(job: Job, brief: str) -> list[str]:
@@ -287,8 +341,10 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
     job = _find(brain_root, project, job_id)
     doubt = ""
     try:
-        r = subprocess.run(build_command(job, _brief(job.request)), cwd=job.worktree,
-                           capture_output=True, text=True, env=_job_env())
+        argv, env = sandboxed_build_command(job, _brief(job.request))
+        r = subprocess.run(argv, cwd=job.worktree, capture_output=True, text=True, env=env)
+    except RuntimeError as e:  # no sandbox-exec: fail closed, never run unconfined
+        job.status, job.summary, code = "failed", _one_line(f"build not confined: {e}")[:300], 125
     except FileNotFoundError:
         job.status, job.summary, code = "failed", "claude binary not found", 127
     except OSError as e:
