@@ -481,7 +481,36 @@ def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
     return env
 
 
-def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -> str:
+# Network modes for the profile. "open" is the dispatch default (git fetch,
+# pip/npm install). "web" is for jobs that only need HTTPS to an API: outbound
+# 80/443, DNS and loopback, so ssh (git push over ssh), raw sockets and odd
+# ports are refused by the kernel.
+NETWORK_OPEN = "open"
+NETWORK_WEB = "web"
+
+
+def _network_rules(mode: str) -> list[str]:
+    if mode == NETWORK_OPEN:
+        # Dispatches legitimately run git fetch / pip install / npm install.
+        return ["(allow network*)"]
+    if mode == NETWORK_WEB:
+        return [
+            '(allow network-outbound (remote tcp "*:443"))',
+            '(allow network-outbound (remote tcp "*:80"))',
+            '(allow network-outbound (remote udp "*:53"))',
+            '(allow network-outbound (remote tcp "*:53"))',
+            '(allow network* (remote ip "localhost:*"))',
+            '(allow network-bind (local ip "localhost:*"))',
+            '(allow network-inbound (local ip "localhost:*"))',
+            '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+            "(allow system-socket)",
+        ]
+    raise ValueError(f"unknown network mode {mode!r}")
+
+
+def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None,
+                      extra_rules: tuple[str, ...] | list[str] = (),
+                      network: str = NETWORK_OPEN) -> str:
     """Build the kernel-enforced confinement profile for one command.
 
     **Rule precedence is LAST MATCH WINS.** Specificity is not a tiebreaker at
@@ -512,9 +541,7 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
         "(allow sysctl-read)",
         "(allow mach-lookup)",
         "(allow iokit-get-properties)",
-        # Network stays open: dispatches legitimately run git fetch / pip
-        # install / npm install. Filesystem confinement is this task's scope.
-        "(allow network*)",
+        *_network_rules(network),
     ]
 
     # ---- reads: unfiltered baseline, then clawed back over everything user-owned
@@ -579,6 +606,11 @@ def _seatbelt_profile(worktree_path: Path, git_dirs: list[Path] | None = None) -
     ]
     lines.append('(allow file-write* (subpath "/dev/fd"))')
 
+    # Caller-supplied SBPL rules (e.g. the claude CLI's own state dirs for build
+    # jobs). They come after the home-wide deny so they can carve out of it, and
+    # before the hook/config denies so those still win.
+    lines.extend(extra_rules)
+
     # Git hooks and git config are command-execution vectors that the *human's*
     # unsandboxed git would later run, so they stay unwritable even though the
     # surrounding worktree and git dir are writable. Emitted last, after every
@@ -628,20 +660,34 @@ def run_confined_command(command: str, worktree_path: Path) -> str:
             f"{SANDBOX_EXEC} not available; refusing to run a dispatch command unconfined"
         )
 
-    git_dirs = _git_dirs(worktree_resolved)
-    sandbox_tmp = _sandbox_tmpdir(worktree_resolved, git_dirs)
-    sandbox_tmp.mkdir(parents=True, exist_ok=True)
-
+    argv, sandbox_tmp = confined_argv(["/bin/sh", "-c", command], worktree_resolved)
     result = subprocess.run(
-        [
-            SANDBOX_EXEC, "-p", _seatbelt_profile(worktree_resolved, git_dirs),
-            "/bin/sh", "-c", command,
-        ],
+        argv,
         cwd=worktree_resolved,
         env=sandboxed_env(sandbox_tmp),
         capture_output=True, text=True, timeout=300,
     )
     return (result.stdout or "") + (result.stderr or "")
+
+
+def confined_argv(argv: list[str], worktree_path: Path,
+                  extra_rules: tuple[str, ...] | list[str] = (),
+                  network: str = NETWORK_OPEN) -> tuple[list[str], Path]:
+    """Wrap `argv` in the worktree sandbox. Returns (wrapped argv, sandbox tmpdir).
+
+    Shared by dispatch commands and build jobs. Fails closed when
+    `sandbox-exec` is missing. The caller sets TMPDIR to the returned dir.
+    """
+    if not Path(SANDBOX_EXEC).exists():
+        raise RuntimeError(
+            f"{SANDBOX_EXEC} not available; refusing to run a dispatch command unconfined"
+        )
+    worktree_resolved = worktree_path.resolve()
+    git_dirs = _git_dirs(worktree_resolved)
+    sandbox_tmp = _sandbox_tmpdir(worktree_resolved, git_dirs)
+    sandbox_tmp.mkdir(parents=True, exist_ok=True)
+    profile = _seatbelt_profile(worktree_resolved, git_dirs, extra_rules, network)
+    return [SANDBOX_EXEC, "-p", profile, *argv], sandbox_tmp
 
 
 def _resolve_in_worktree(path_str: str, worktree_path: Path) -> Path:
