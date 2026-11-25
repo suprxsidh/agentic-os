@@ -79,7 +79,8 @@ class AlertService : Service() {
                         failures = 0  // any line (open, keepalive, message) proves the stream is alive
                         val now = System.currentTimeMillis() / 1000
                         sinceS = now
-                        val text = AlertLogic.accept(line, seen, now) ?: continue
+                        val macSign = macSignKey()  // read per line: pairing may finish while the stream is open
+                        val text = AlertLogic.acceptSigned(line, seen, now, macSign) ?: continue
                         main.post { onAlert(text) }
                     }
                 }
@@ -90,6 +91,11 @@ class AlertService : Service() {
             withTimeoutOrNull(AlertLogic.backoffMs(failures)) { wake.receive() }
         }
     }
+
+    /** The Mac's public signing key from pairing (pair.json is plain JSON, no unlock needed). Null if not paired. */
+    private fun macSignKey(): ByteArray? = try {
+        AppStore(filesDir, Vault()).loadPair()?.macSign?.let { kai.protocol.unb64(it) }
+    } catch (e: Exception) { null }
 
     /** Plays only when [AlertLogic.decide] says PLAY (not quiet hours, Do Not Disturb allows media, under the rate
      *  limit). Every accepted alert still shows the silent notification. */

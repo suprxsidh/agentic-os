@@ -120,4 +120,43 @@ class AlertLogicTest {
         assertEquals(AlertLogic.Verdict.RATE, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, t))  // 7th inside the hour
         assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, noon, true, l, 1000 + 3600 + 60))
     }
+
+    // ---- signed alerts (I3). Vector made by the Mac's PyNaCl: seed bytes 0..31, text "Your job finished", ts 1000000. ----
+    private val macPub = kai.protocol.unb64("A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=")
+    private val sig = "4SDk69RQ9eBmBg+R3M8x41cnmS5GrVt7tv7POb0BgkiTNuRzxthiI68lO1IYk0NLZmX+bXL0dELcXlkuiik1Ag=="
+    private fun body(t: String = "Your job finished", ts: Long = 1_000_000L, s: String = sig) =
+        """{"v":1,"t":"$t","ts":$ts,"sig":"$s"}"""
+    private fun line(id: String, bodyJson: String, time: Long = 1_000_000L) =
+        com.google.gson.JsonObject().apply {
+            addProperty("id", id); addProperty("time", time); addProperty("event", "message"); addProperty("message", bodyJson)
+        }.toString()
+    private val at = 1_000_100L
+
+    @Test fun signedAlertFromTheMacIsAccepted() =
+        assertEquals(AlertLogic.DONE_TEXT, AlertLogic.acceptSigned(line("a", body()), mutableSetOf(), at, macPub))
+
+    @Test fun unsignedPlainTextIsDropped() {
+        assertNull(AlertLogic.acceptSigned(line("a", "Your job finished"), mutableSetOf(), at, macPub))
+        assertNull(AlertLogic.acceptSigned(line("b", """{"v":1,"t":"Your job finished","ts":1000000}"""), mutableSetOf(), at, macPub))
+    }
+
+    @Test fun tamperedTextOrTimeIsDropped() {
+        assertNull(AlertLogic.acceptSigned(line("a", body(t = "A job failed")), mutableSetOf(), at, macPub))
+        assertNull(AlertLogic.acceptSigned(line("b", body(ts = 1_000_001L)), mutableSetOf(), at, macPub))
+        val flipped = sig.replaceFirst(sig[0], if (sig[0] == 'A') 'B' else 'A')
+        assertNull(AlertLogic.acceptSigned(line("c", body(s = flipped)), mutableSetOf(), at, macPub))
+    }
+
+    @Test fun wrongKeyOrNoKeyIsDropped() {
+        val other = ByteArray(32) { 7 }
+        assertNull(AlertLogic.acceptSigned(line("a", body()), mutableSetOf(), at, other))
+        assertNull(AlertLogic.acceptSigned(line("b", body()), mutableSetOf(), at, null))
+    }
+
+    @Test fun staleSignedAlertAndReplayAreDropped() {
+        assertNull(AlertLogic.acceptSigned(line("a", body()), mutableSetOf(), 1_000_000L + AlertLogic.MAX_AGE_S + 1, macPub))
+        val seen = mutableSetOf<String>()
+        assertEquals(AlertLogic.DONE_TEXT, AlertLogic.acceptSigned(line("a", body()), seen, at, macPub))
+        assertNull(AlertLogic.acceptSigned(line("b", body()), seen, at, macPub))  // new ntfy id, same signature
+    }
 }

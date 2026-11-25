@@ -31,17 +31,47 @@ object AlertLogic {
     /** One line of the ntfy /json stream. Returns the alert text to play, or null to ignore the line.
      *  Keepalive, open, other events, unknown text, a repeated id and a stale message all return null.
      *  [seen] holds recent ids (the caller keeps it across reconnects). */
-    fun accept(line: String, seen: MutableSet<String>, nowS: Long): String? {
+    fun accept(line: String, seen: MutableSet<String>, nowS: Long): String? =
+        acceptWith(line, seen, nowS) { it.trim() }
+
+    /** Like [accept], but the message body must be a signed alert: JSON {"v":1,"t":text,"ts":secs,"sig":base64}
+     *  with sig an Ed25519 signature by [macSign] (the Mac's public key from pairing) over "kai-alert-v1|t|ts".
+     *  Plain text (an old Mac, or a stranger), a bad signature, a changed text or time, a stale or future ts,
+     *  a replayed signature and no key at all all return null. */
+    fun acceptSigned(line: String, seen: MutableSet<String>, nowS: Long, macSign: ByteArray?): String? {
+        if (macSign == null) return null
+        return acceptWith(line, seen, nowS) { body -> verifyBody(body, macSign, nowS, seen) }
+    }
+
+    /** The alert text if [body] is signed correctly and fresh, else null. Marks the signature as seen. */
+    internal fun verifyBody(body: String, macSign: ByteArray, nowS: Long, seen: MutableSet<String>): String? {
+        val o = try { JsonParser.parseString(body).asJsonObject } catch (e: Exception) { return null }
+        fun s(k: String) = o[k]?.takeIf { it.isJsonPrimitive }?.asString
+        if (o["v"]?.takeIf { it.isJsonPrimitive }?.asInt != 1) return null
+        val t = s("t") ?: return null
+        val ts = o["ts"]?.takeIf { it.isJsonPrimitive }?.asLong ?: return null
+        val sig = try { kai.protocol.unb64(s("sig") ?: return null) } catch (e: Exception) { return null }
+        if (t !in KNOWN || kotlin.math.abs(nowS - ts) > MAX_AGE_S) return null
+        if (!kai.protocol.Crypto.verify(macSign, "$SIGN_PREFIX|$t|$ts".toByteArray(Charsets.UTF_8), sig)) return null
+        if (!seen.add("sig:" + s("sig"))) return null  // the same signed alert posted again
+        while (seen.size > 200) seen.remove(seen.first())
+        return t
+    }
+
+    const val SIGN_PREFIX = "kai-alert-v1"
+
+    private fun acceptWith(line: String, seen: MutableSet<String>, nowS: Long, decode: (String) -> String?): String? {
         val o = try { JsonParser.parseString(line).asJsonObject } catch (e: Exception) { return null }
         fun s(k: String) = o[k]?.takeIf { it.isJsonPrimitive }?.asString
         if (s("event") != "message") return null
         val id = s("id") ?: return null
-        val text = s("message")?.trim() ?: return null
+        val raw = s("message") ?: return null
+        val t0 = o["time"]?.takeIf { it.isJsonPrimitive }?.asLong
+        if (t0 != null && nowS - t0 > MAX_AGE_S) return null
+        val text = decode(raw) ?: return null
         if (text !in KNOWN) return null
         if (!seen.add(id)) return null
         while (seen.size > 200) seen.remove(seen.first())
-        val t = o["time"]?.takeIf { it.isJsonPrimitive }?.asLong
-        if (t != null && nowS - t > MAX_AGE_S) return null
         return text
     }
 
