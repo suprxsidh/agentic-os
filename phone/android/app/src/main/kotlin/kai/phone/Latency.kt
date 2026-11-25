@@ -21,4 +21,9 @@ object Latency {
         val now = System.currentTimeMillis()
         Log.i(TAG, "first_audio_ms=$now after_reply_ms=${now - r}")
     }
+
+    /** Piper model load time. [trigger] is "mic_open" (warm-up) or "first_speak" (the old path, a cold load). */
+    fun piperLoaded(ms: Long, trigger: String) {
+        Log.i(TAG, "piper_load_ms=$ms trigger=$trigger")
+    }
 }

@@ -393,6 +393,7 @@ class MainActivity : FragmentActivity() {
         partial = ""
         voiceNote = ""
         listening = true
+        if (!micForReply) Voice.warmUp(this)  // load Piper now, while he talks, so the reply is not slowed by the load
         if (!micForReply) {  // Mac reads what plays while he talks; failure is harmless
             lifecycleScope.launch(Dispatchers.IO) { try { phone.listening() } catch (e: Exception) {} }
         }

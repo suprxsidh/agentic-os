@@ -54,6 +54,18 @@ class PiperSpeechOutput(
         worker.execute { run(text, gen, usage, onDone) }
     }
 
+    /** Loads the model in the background, before the first line, so the reply does not wait for it. Called when the
+     *  mic opens. Does nothing if the model is loaded, loading or broken. If no line follows, the model is
+     *  released after [WARM_HOLD_MS] (5 min) so it does not hold RAM. Main thread only. */
+    fun warm() {
+        main.removeCallbacks(idleRelease)
+        main.postDelayed(idleRelease, WARM_HOLD_MS)
+        worker.execute {
+            if (tts != null || loadFailed) return@execute
+            try { tts = load("mic_open") } catch (e: Throwable) { Log.w(TAG, "Piper warm-up failed: ${e.message}") }
+        }
+    }
+
     override fun stop() {
         generation++
         stopTrack()
@@ -73,7 +85,7 @@ class PiperSpeechOutput(
         if (gen != generation) return  // a newer line or a stop came first
         try {
             if (loadFailed) throw IllegalStateException("model failed to load earlier")
-            val engine = tts ?: load().also { tts = it }
+            val engine = tts ?: load("first_speak").also { tts = it }
             synthesize(engine, text, gen, usage)
             if (onDone != null) main.post { if (gen == generation) onDone() }
         } catch (e: Throwable) {
@@ -85,7 +97,7 @@ class PiperSpeechOutput(
         }
     }
 
-    private fun load(): OfflineTts {
+    private fun load(trigger: String): OfflineTts {
         val t0 = System.nanoTime()
         try {
             val dataDir = copyEspeakData()
@@ -94,7 +106,9 @@ class PiperSpeechOutput(
                 vits = OfflineTtsVitsModelConfig(model = "$voice/$name.onnx", tokens = "$voice/tokens.txt", dataDir = dataDir),
                 numThreads = 2, debug = false, provider = "cpu"))
             val engine = OfflineTts(assetManager = app.assets, config = config)
-            Log.i(TAG, "Piper model $voice loaded in ${(System.nanoTime() - t0) / 1_000_000} ms")
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            Log.i(TAG, "Piper model $voice loaded in $ms ms")
+            Latency.piperLoaded(ms, trigger)
             return engine
         } catch (e: Throwable) {
             loadFailed = true
@@ -184,6 +198,7 @@ class PiperSpeechOutput(
     private companion object {
         const val TAG = "KaiVoice"
         const val IDLE_RELEASE_MS = 120_000L
+        const val WARM_HOLD_MS = 300_000L  // a warm-up with no speech after it: release after 5 min
         const val USAGE_DEFAULT = AudioAttributes.USAGE_ASSISTANT
     }
 }

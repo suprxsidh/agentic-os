@@ -14,6 +14,9 @@ object Voice {
      *  Android's own voice if the model cannot load or run.
      *  For silence, return SilentSpeechOutput. Replies always show on screen.
      *  media = true plays on the media stream (alerts), so a silenced phone still speaks. */
+    /** Loads the Piper model in the background (call when the mic opens). Released after 5 min if unused. */
+    fun warmUp(context: Context) = SharedPiper.warm(context.applicationContext) { app, usage -> AndroidSpeechOutput(app, usage) }
+
     @JvmOverloads
     fun output(context: Context, media: Boolean = false): SpeechOutput = SharedPiper.handle(context, media) { app, usage -> AndroidSpeechOutput(app, usage) }
 }
