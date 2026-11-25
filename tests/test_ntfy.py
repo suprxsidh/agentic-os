@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -8,6 +9,15 @@ from agentic_os import ntfy
 @pytest.fixture(autouse=True)
 def _state(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTIC_STATE", str(tmp_path / "state"))
+
+
+_REAL_SIGN = ntfy.sign_body
+
+
+@pytest.fixture(autouse=True)
+def _plain_body(monkeypatch):
+    """Older tests check the alert text, so they post it unsigned. The signing tests below restore the real signer."""
+    monkeypatch.setattr(ntfy, "sign_body", lambda text, now=None: text)
 
 
 @pytest.fixture
@@ -165,3 +175,56 @@ def test_unknown_text_still_refused_and_fail_text_known(monkeypatch, posts):
     monkeypatch.setenv("NTFY_TOPIC", "abc")
     assert ntfy.alert("A job failed: secret-project", force=True) is False
     assert ntfy.FAIL_TEXT == "A job failed"
+
+
+# ---- signing (I3) ----
+
+@pytest.fixture
+def paired(tmp_path, monkeypatch):
+    from agentic_os import phone_link
+    monkeypatch.setenv("AGENTIC_PHONE_DIR", str(tmp_path / "phone"))
+    monkeypatch.setattr(ntfy, "sign_body", _REAL_SIGN)
+    phone_link._save_pair({"state": "paired", "pair_id": "p1"})
+    return phone_link
+
+
+def _check(phone_link, body):
+    from nacl.signing import VerifyKey
+    d = json.loads(body)
+    vk = VerifyKey(phone_link._unb64(phone_link.public_keys()[0]))
+    vk.verify(f"kai-alert-v1|{d['t']}|{d['ts']}".encode(), phone_link._unb64(d["sig"]))
+    return d
+
+
+def test_alert_body_is_signed_with_the_pair_key(paired, monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True)
+    d = _check(paired, posts[0][1]["content"])
+    assert d["t"] == ntfy.DONE_TEXT and d["v"] == 1
+
+
+def test_tampered_text_or_time_fails_verification(paired):
+    from nacl.exceptions import BadSignatureError
+    body = ntfy.sign_body(ntfy.DONE_TEXT, now=1000)
+    d = json.loads(body)
+    for bad in ({**d, "t": ntfy.FAIL_TEXT}, {**d, "ts": 1001}):
+        with pytest.raises(BadSignatureError):
+            _check(paired, json.dumps(bad))
+
+
+def test_unpaired_mac_sends_nothing(tmp_path, monkeypatch, posts):
+    monkeypatch.setenv("AGENTIC_PHONE_DIR", str(tmp_path / "empty"))
+    monkeypatch.setattr(ntfy, "sign_body", _REAL_SIGN)
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    assert ntfy.sign_body(ntfy.DONE_TEXT) is None
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False
+    assert posts == []
+
+
+def test_rate_limit_still_applies_to_signed_alerts(paired, monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    clock = [1000.0]
+    monkeypatch.setattr(ntfy.time, "time", lambda: clock[0])
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True)
+    clock[0] += 5
+    assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False

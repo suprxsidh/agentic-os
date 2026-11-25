@@ -5,7 +5,8 @@ Alerts go out only when the Mac has been idle IDLE_MINUTES or more: at the desk
 the Mac banner is enough. A failed post logs one line and never raises.
 Rate limit (a stranger who learns the topic cannot be stopped here, but our own bugs cannot flood the phone):
 at most MAX_PER_HOUR alerts an hour and MIN_GAP_S seconds between two. State: `ntfy_state.json`, mode 0600,
-in the state dir. Signed payloads are a possible later step; today the phone enforces the same limits."""
+in the state dir. Each alert body is JSON signed with the Mac's Ed25519 pair key (see sign_body); the phone
+drops unsigned or bad ones. It enforces the same rate limits too."""
 from __future__ import annotations
 
 import json
@@ -54,10 +55,31 @@ def mac_is_idle() -> bool:
     return secs is not None and secs >= IDLE_MINUTES * 60
 
 
+SIGN_PREFIX = "kai-alert-v1"
+
+
+def sign_body(text: str, now: float | None = None) -> str | None:
+    """The message body the phone accepts: JSON {"v":1,"t":text,"ts":epoch seconds,"sig":base64}.
+    sig is the Ed25519 signature (the Mac pair key) over `kai-alert-v1|<text>|<ts>`. None when the Mac is not paired
+    (the phone has no key to check against, so nothing is sent)."""
+    from . import phone_link
+    pair = phone_link.load_pair()
+    if not pair or pair.get("state") != "paired":
+        return None
+    ts = int(time.time() if now is None else now)
+    sk, _ = phone_link.load_keys()
+    sig = sk.sign(f"{SIGN_PREFIX}|{text}|{ts}".encode()).signature
+    return json.dumps({"v": 1, "t": text, "ts": ts, "sig": phone_link._b64(sig)}, separators=(",", ":"))
+
+
 def _post(text: str) -> bool:
     t = topic()
+    body = sign_body(text)
+    if body is None:
+        _log("alert not sent (Mac not paired, cannot sign)")
+        return False
     try:
-        r = httpx.post(f"{_SERVER}/{t}", content=text.encode(), headers={"Title": "Kai"},
+        r = httpx.post(f"{_SERVER}/{t}", content=body.encode(), headers={"Title": "Kai"},
                        timeout=_TIMEOUT)
         r.raise_for_status()
         return True
