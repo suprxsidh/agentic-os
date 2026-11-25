@@ -645,11 +645,9 @@ def phone_sessions() -> list[dict]:
         t = next((t for t in unclaimed if t["cwd"] and t["cwd"] == s["cwd"]), None)
         if t is not None:
             take(s, row, t)
+    # Open = a live pane or a live claude process (list_sessions). A transcript no open pane
+    # claimed is a finished or closed session: never listed (phone showed 24 h of old ones).
     rows = [row for _, row in panes]
-    for t in unclaimed:
-        rows.append({"kind": "transcript", "session_id": t["session_id"], "title": t["title"],
-                     "folder": _home_short(t["cwd"]), "state": t["state"], "last": t["last_assistant"],
-                     "is_work": t["is_work"]})
     for r in rows:
         r["last"] = phone_safe(r["last"])
         r["title"] = phone_safe(r["title"])

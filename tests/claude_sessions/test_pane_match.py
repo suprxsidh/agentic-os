@@ -46,10 +46,10 @@ def test_event_match_shows_session_once_as_pane_row(fake, tr):
     assert rows[0]["session_id"] == SID and rows[0]["last"] == "transcript answer"
 
 
-def test_no_event_and_no_cwd_match_keeps_both_rows(fake, tr):
+def test_unclaimed_transcript_is_not_listed_as_open(fake, tr):
     fake.panes = {1: dict(fake.panes[1], screen=IDLE)}
     rows = cs.phone_sessions()
-    assert sorted(r["kind"] for r in rows) == ["pane", "transcript"]
+    assert [r["kind"] for r in rows] == ["pane"]
 
 
 def test_unmatched_pane_last_is_line_above_input_divider(fake, tr):

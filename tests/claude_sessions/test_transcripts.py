@@ -354,23 +354,11 @@ def _body(reply):
     return reply.get("body", reply) if isinstance(reply, dict) else reply
 
 
-def test_sessions_reply_rows_carry_kind_and_session_id(env):
+def test_sessions_reply_omits_closed_transcript_sessions(env):
     write(env, [user("hi"), asst("yo")])
     reply = _body(cs.handle_phone_message({"type": "sessions"}))
     assert reply["type"] == "sessions_reply" and reply["ok"] is True
-    rows = [r for r in reply["sessions"] if r.get("session_id") == SID]
-    assert rows, reply
-    assert rows[0]["kind"] == "transcript"
-    assert "pane_id" not in rows[0] or rows[0]["pane_id"] is None
-    assert rows[0]["is_work"] is False
-
-
-def test_sessions_reply_work_row_is_work(env):
-    cwd = str(Path.home() / "Intern Projects" / "Blue Ocean")
-    write(env, [user("x", cwd=cwd), asst("y", cwd=cwd)], folder="-work")
-    reply = _body(cs.handle_phone_message({"type": "sessions"}))
-    rows = [r for r in reply["sessions"] if r.get("session_id") == SID]
-    assert rows and rows[0]["is_work"] is True
+    assert not [r for r in reply["sessions"] if r.get("session_id") == SID], reply
 
 
 def test_tail_by_session_works(env):
