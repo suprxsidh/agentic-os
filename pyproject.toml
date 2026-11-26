@@ -48,3 +48,4 @@ packages = ["src/agentic_os"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["real_brain_readonly: test reads the real ~/brain (read only); writes still raise"]
