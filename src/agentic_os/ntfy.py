@@ -22,7 +22,8 @@ import httpx
 ASK_TEXT = "A session needs your answer"
 DONE_TEXT = "Your job finished"
 FAIL_TEXT = "A job failed"
-KNOWN_TEXTS = (ASK_TEXT, DONE_TEXT, FAIL_TEXT)
+CALL_TEXT = "Kai is calling"  # signed ring text for a Kai call; never carries a question
+KNOWN_TEXTS = (ASK_TEXT, DONE_TEXT, FAIL_TEXT, CALL_TEXT)
 IDLE_MINUTES = 3
 MAX_PER_HOUR = 6
 MIN_GAP_S = 30
@@ -170,6 +171,12 @@ def alert_done() -> bool:
 
 def alert_failed() -> bool:
     return alert(FAIL_TEXT)
+
+
+def alert_call() -> bool:
+    """Signed ring text "Kai is calling". call.py already checked the Mac-in-use rule, so no idle check here.
+    The same rate limit applies."""
+    return alert(CALL_TEXT, force=True)
 
 
 def new_topic() -> str:

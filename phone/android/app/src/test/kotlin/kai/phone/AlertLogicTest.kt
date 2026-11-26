@@ -104,6 +104,13 @@ class AlertLogicTest {
         assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.DONE_TEXT, min(12, 0), true, AlertLogic.RateLimiter(), 100))
     }
 
+    @Test fun callTextRingsEvenInQuietHoursAndDndAndUsesNoRateSlot() {
+        val l = AlertLogic.RateLimiter()
+        assertEquals(AlertLogic.Verdict.RING, AlertLogic.decide(AlertLogic.CALL_TEXT, min(12, 0), true, l, 100))
+        assertEquals(AlertLogic.Verdict.RING, AlertLogic.decide(AlertLogic.CALL_TEXT, min(4, 0), false, l, 101))
+        assertEquals(AlertLogic.Verdict.PLAY, AlertLogic.decide(AlertLogic.ASK_TEXT, min(12, 0), true, l, 102))
+    }
+
     @Test fun dndBlocksEvenAskAndUsesNoRateSlot() {
         val l = AlertLogic.RateLimiter()
         assertEquals(AlertLogic.Verdict.DND, AlertLogic.decide(AlertLogic.ASK_TEXT, min(12, 0), false, l, 100))

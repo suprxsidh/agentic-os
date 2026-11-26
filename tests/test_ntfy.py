@@ -228,3 +228,33 @@ def test_rate_limit_still_applies_to_signed_alerts(paired, monkeypatch, posts):
     assert ntfy.alert(ntfy.DONE_TEXT, force=True)
     clock[0] += 5
     assert ntfy.alert(ntfy.DONE_TEXT, force=True) is False
+
+
+# ---- Kai call ring text (call block B3) ----
+
+def test_call_text_is_known_and_fixed():
+    assert ntfy.CALL_TEXT == "Kai is calling"
+    assert ntfy.CALL_TEXT in ntfy.KNOWN_TEXTS
+
+
+def test_alert_call_sends_signed_ring_text_even_when_mac_in_use(paired, monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    monkeypatch.setattr(ntfy, "idle_seconds", lambda: 0.0)  # Mac in use: call.py decides that, not ntfy
+    assert ntfy.alert_call() is True
+    d = _check(paired, posts[0][1]["content"])
+    assert d["t"] == ntfy.CALL_TEXT
+
+
+def test_alert_call_obeys_rate_limit(monkeypatch, posts):
+    monkeypatch.setenv("NTFY_TOPIC", "abc")
+    clock = [1000.0]
+    monkeypatch.setattr(ntfy.time, "time", lambda: clock[0])
+    assert ntfy.alert_call() is True
+    clock[0] += 5
+    assert ntfy.alert_call() is False  # inside MIN_GAP_S
+
+
+def test_alert_call_noop_without_topic(monkeypatch, posts):
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    assert ntfy.alert_call() is False
+    assert posts == []

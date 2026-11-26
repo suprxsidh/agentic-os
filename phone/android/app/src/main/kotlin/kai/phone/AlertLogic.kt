@@ -7,6 +7,7 @@ object AlertLogic {
     const val ASK_TEXT = "A session needs your answer"
     const val DONE_TEXT = "Your job finished"
     const val FAIL_TEXT = "A job failed"
+    const val CALL_TEXT = "Kai is calling"
     /** A message older than this (after a long outage) is stale: the notification shows, the phone stays quiet. */
     const val MAX_AGE_S = 15 * 60L
     const val MIN_VOLUME_PERCENT = 50
@@ -23,7 +24,7 @@ object AlertLogic {
 
     /** The only texts the phone will speak. The topic is public ntfy.sh, so a stranger who learned it could post
      *  anything. Speaking only these three fixed texts means a stranger cannot make the phone say arbitrary words. */
-    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT, FAIL_TEXT)
+    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT, FAIL_TEXT, CALL_TEXT)
 
     /** The topic goes into a URL path. Letters, digits, dash and underscore only. */
     fun validTopic(t: String?): Boolean = t != null && Regex("^[A-Za-z0-9_-]{8,64}$").matches(t)
@@ -100,7 +101,7 @@ object AlertLogic {
         else -> true               // all, or unknown
     }
 
-    enum class Verdict { PLAY, QUIET_HOURS, DND, RATE }
+    enum class Verdict { PLAY, QUIET_HOURS, DND, RATE, RING }
 
     /** Sliding window of played alerts. Pure: times in seconds. */
     class RateLimiter(private val times: ArrayDeque<Long> = ArrayDeque()) {
@@ -114,6 +115,9 @@ object AlertLogic {
     /** What to do with an accepted alert. Anything but PLAY means: show the quiet notification, make no sound.
      *  Only a PLAY counts against the rate limit. Headphones do not matter: alerts stay loud on purpose. */
     fun decide(text: String, minuteOfDay: Int, dndAllowsMedia: Boolean, limiter: RateLimiter, nowS: Long): Verdict {
+        // A call is a ring, not a media alert: the Mac already applied the call rules (quiet hours, caps), and the
+        // ring screen (block B4) rings on the alarm stream. It skips the media DND check and the alert rate limit.
+        if (text == CALL_TEXT) return Verdict.RING
         if (text != ASK_TEXT && inQuietHours(minuteOfDay)) return Verdict.QUIET_HOURS
         if (!dndAllowsMedia) return Verdict.DND
         if (!limiter.allows(nowS)) return Verdict.RATE
