@@ -66,6 +66,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "build_propose": ({"project": (str, True), "change": (str, False)}, hands_brain.build_propose),
     "build_status": ({"project": (str, False)}, hands_brain.build_status),
     "build_start": ({"project": (str, True)}, hands_brain.build_start),
+    "build_approve": ({"project": (str, True), "answer": (str, True)}, hands_brain.build_approve),
     "project_create": ({"name": (str, True), "idea": (str, True)}, hands_create.project_create),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
     "none": ({}, hands_tools.none),
@@ -87,7 +88,7 @@ MAY_LAUNCH: dict[str, object] = {
     "next_event": ("Calendar",), "add_event": ("Calendar",),
     "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
     "find_file": "*",
-    "project_status": (), "build_propose": (), "build_status": (), "build_start": (), "project_create": (),
+    "project_status": (), "build_propose": (), "build_status": (), "build_start": (), "build_approve": (), "project_create": (),
     "none": (),
 }
 RUNNING_APPS = hands_tools.running_apps  # tests replace this
@@ -224,7 +225,7 @@ def _check_unsure(raw) -> dict | None:
 # the pending question like Mac voice does. whatsapp_send is NOT held: from the phone it only prepares the
 # message and returns a card; the send itself needs a signed `confirm` message with tap=true (see _run_tap).
 # confirm with answer yes stays held: a spoken or typed yes from the phone is never enough.
-PHONE_HELD_TOOLS = ("confirm", "claude_in_wezterm", "build_start")
+PHONE_HELD_TOOLS = ("confirm", "claude_in_wezterm", "build_start", "build_approve")
 CARD_PREFIX = "PHONE_CONFIRM: "  # printed just before PHONE_SAY: the card for the phone's Send and Cancel buttons
 
 
@@ -595,6 +596,7 @@ RULES = (
     "change is what to build in his words, or left out when he means the next step on the project's list. "
     "build_status says how the current or last build is going; project is optional. "
     "build_start starts the plan that build_propose saved for a project, only when he says yes to that plan (for example \"yes, start it\"). With a plan waiting, that yes is build_start, not confirm: confirm is only for WhatsApp messages. "
+    "build_approve answers a build's request to run one command (shown in build_status as needing approval): answer is yes or no, only when he says so about that command. "
     "project_create makes a brand new personal project from an idea: name is a short plain name, idea is his idea in one or two sentences in his words; "
     "code makes the folder, git repo and notes, nothing is built yet. Use it only when he asks for a new project, never for an existing one. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "

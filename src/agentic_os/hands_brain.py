@@ -334,6 +334,30 @@ def build_start(args: dict) -> str:
     return text
 
 
+def build_approve(args: dict) -> str:
+    """His yes or no to the command a build asked to run. Uses the same card the phone shows, so the
+    command is bound by its sha: if it changed, nothing runs."""
+    import time
+    from . import builds
+    slug, _folder = _project("build_approve", args)
+    answer = str(args.get("answer", "")).strip().lower()
+    if answer not in ("yes", "no"):
+        raise ArgError("build_approve: answer must be yes or no")
+    brain = brain_root()
+    job = next((j for j in builds.list_jobs(brain, slug) if j.status == builds.NEEDS_APPROVAL), None)
+    if job is None:
+        return f"{slug} has no command waiting for approval."
+    now = time.time()
+    builds.issue_cards(brain, now)  # makes the card if the phone never got one
+    cards = builds._load_cards(brain)
+    cid = next((k for k, c in cards.items() if c.get("kind") == "build_command" and c.get("job_id") == job.id
+                and not c.get("used") and builds._sha(job.pending_command) == c.get("cmd_sha")), None)
+    if cid is None:
+        return "The command changed. Ask me again."
+    ok, line, _say, _spoken = builds.answer_card(brain, cid, answer, NOW().isoformat(timespec="seconds"), now)
+    return line
+
+
 _BUILD_WORDS = {"running": "is running", "finished": "finished, not marked ready", "failed": "failed",
                 "ready": "is ready", "stopped": "was stopped"}
 

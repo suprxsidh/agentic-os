@@ -319,3 +319,16 @@ def test_build_start_starts_the_waiting_plan_the_room_way(env, monkeypatch):
 
 def test_build_start_needs_a_tap_from_the_phone():
     assert "build_start" in hands.PHONE_HELD_TOOLS
+
+
+def test_build_approve_without_a_waiting_command_says_so(env):
+    assert "no command waiting" in hb.build_approve({"project": "anilist-continue", "answer": "yes"})
+
+
+def test_build_approve_bad_answer_is_arg_error(env):
+    with pytest.raises(ArgError):
+        hb.build_approve({"project": "anilist-continue", "answer": "maybe"})
+
+
+def test_build_approve_is_phone_held():
+    assert "build_approve" in hands.PHONE_HELD_TOOLS
