@@ -62,6 +62,9 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "timer": ({"minutes": (int, True), "label": (str, False)}, hands_mac.timer),
     "reminder": ({"text": (str, True), "when": (str, True)}, hands_mac.reminder),
     "find_file": ({"query": (str, True), "days": (int, False)}, hands_files.find_file),
+    "project_status": ({"project": (str, True)}, hands_brain.project_status),
+    "build_propose": ({"project": (str, True), "change": (str, False)}, hands_brain.build_propose),
+    "build_status": ({"project": (str, False)}, hands_brain.build_status),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
     "none": ({}, hands_tools.none),
 }
@@ -82,6 +85,7 @@ MAY_LAUNCH: dict[str, object] = {
     "next_event": ("Calendar",), "add_event": ("Calendar",),
     "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
     "find_file": "*",
+    "project_status": (), "build_propose": (), "build_status": (),
     "none": (),
 }
 RUNNING_APPS = hands_tools.running_apps  # tests replace this
@@ -578,6 +582,10 @@ RULES = (
     "run_shortcut runs a named Shortcut. timer starts a countdown, minutes 1 to 600. "
     "reminder: when is an ISO date-time in the future (use now from Data). "
     "find_file finds and opens a file; days limits it to recent files. "
+    "project_status answers a question about one project (how it is, what is next, is it stale): project is a name from Data projects; code reads its files and writes the reply. "
+    "build_propose proposes a code change on a new branch of a personal project, only a plan he must approve later, nothing runs: "
+    "change is what to build in his words, or left out when he means the next step on the project's list. "
+    "build_status says how the current or last build is going; project is optional. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
     "Filler or a half sentence with no request (uh, hmm, okay) is the single step none with actions_heard 0, never a question. "
     "A short phrase of one or two words that is not filler, not a name and fits no tool is probably a command that "

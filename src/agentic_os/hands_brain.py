@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from .brain import BrainStore
 from .config import brain_root
-from .hands_store import HandsError
+from .hands_store import ArgError, HandsError
 from .plate import build_plate
 from .task_model import CATEGORIES, Task
 
@@ -135,3 +136,206 @@ def add_event(args: dict) -> str:
             raise HandsError(DENIED) from None
         raise
     return f"Added: {title} {start:%a %H:%M}"
+
+
+# ---- project files and builds (block A4) ----
+# Spec: docs/superpowers/specs/2026-11-26-kai-project-files-design.md. The model picks the tool and the
+# project from Data. Code reads the files and writes the reply: no model call, no match on his words.
+# The first line of each result is short (12 words or fewer) because the phone speaks only that line.
+SPOKEN_WORDS = 12
+
+
+def _last_commit(folder: str) -> date | None:
+    import subprocess
+
+    try:
+        r = subprocess.run(["git", "-C", folder, "log", "-1", "--format=%cs"],
+                           capture_output=True, text=True, timeout=5)
+        return date.fromisoformat(r.stdout.strip()) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+LAST_COMMIT = _last_commit  # tests replace this: folder -> date or None
+
+
+def _arg_text(tool: str, key: str, value) -> str:
+    """Like _clean_text, but a bad value is an ArgError, so hands retries once with the error."""
+    try:
+        return _clean_text(tool, value)
+    except HandsError as exc:
+        raise ArgError(str(exc).replace("text", f"arg {key!r}", 1)) from None
+
+
+def _project(tool: str, args: dict) -> tuple[str, str]:
+    """(slug, folder) of a project on Data's list. A name off the list is an ArgError (one retry)."""
+    from .hands_tools import _norm, _project as pick
+    name, folder = pick(tool, _arg_text(tool, "project", args.get("project")))
+    return _norm(name), folder
+
+
+def _day(value) -> date | None:
+    try:
+        return date.fromisoformat(str(value).split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def _fit(first: str, tail: str) -> str:
+    """first + tail when the whole line stays within the spoken limit, else first alone."""
+    return f"{first} {tail}" if tail and len((first + " " + tail).split()) <= SPOKEN_WORDS else first
+
+
+def _band(brain: Path, slug: str, today: date) -> str:
+    from . import managers
+    try:
+        if not managers._path(brain, slug).exists():
+            return ""
+        return managers.load_manager(brain, slug, today).band.replace("_", " ")
+    except (OSError, ValueError):
+        return ""
+
+
+def _read_file(reader, brain: Path, slug: str, name: str) -> tuple[str | None, str]:
+    """(text, problem). Text is None when the file is missing or cannot be read."""
+    from .project_files import ProjectFileError
+    try:
+        text = reader(brain, slug)
+    except ProjectFileError:
+        return None, f"I cannot read {name}: it is over its size limit."
+    except OSError:
+        return None, f"I cannot read {name}."
+    return text, "" if text is not None else f"There is no {name} yet."
+
+
+def _open_items(text: str) -> list[str]:
+    from .project_files import _ITEM
+    items = []
+    for ln in text.splitlines():
+        m = _ITEM.match(ln.strip())
+        if m and m.group(1) == " ":
+            items.append(f"{m.group(2)} (size {m.group(3)})")
+    return items
+
+
+def project_status(args: dict) -> str:
+    """Answer about one project from kai.md and next.md plus its band. Says "as of <date>" and says when a
+    file is missing or older than the last commit. No model call."""
+    from . import project_files as pf
+    slug, folder = _project("project_status", args)
+    brain, today = brain_root(), NOW().date()
+    band = _band(brain, slug, today)
+    kai, kai_problem = _read_file(pf.read_kai, brain, slug, "kai.md")
+    nxt, nxt_problem = _read_file(pf.read_next, brain, slug, "next.md")
+    commit = LAST_COMMIT(folder) if folder else None
+    items = _open_items(nxt) if nxt else []
+    if kai is None:
+        first = (f"{slug} has no status file yet." if kai_problem.startswith("There is no")
+                 else f"{slug}: I cannot read the status file.")
+        if band:
+            first += f" Band {band}."
+        lines = [_fit(first, f"Next: {items[0].rsplit(' (size', 1)[0]}." if items else ""), kai_problem]
+    else:
+        _, head, sec = pf._parse_kai(kai)
+        as_of = _day(head.get("updated", ""))
+        first = f"{slug}: {band + ', ' if band else ''}as of {as_of.isoformat() if as_of else 'an unknown date'}."
+        old = bool(commit and (as_of is None or as_of < commit))
+        if old:
+            first = first[:-1] + ", older than the last commit."
+        lines = [_fit(first, f"Next: {items[0].rsplit(' (size', 1)[0]}." if items else ""),
+                 "Glance: " + " ".join(" ".join(sec.get("At a glance", [])).split()),
+                 "Now: " + "; ".join(ln.removeprefix("- ") for ln in sec.get("Now", [])),
+                 "Blocked: " + " ".join(" ".join(sec.get("Blocked on", [])).split())]
+        if old:
+            lines.insert(1, f"Last commit {commit.isoformat()}; the status is from {as_of.isoformat() if as_of else 'an unknown date'}.")
+    if nxt is None:
+        lines.append(nxt_problem + " No next step listed." if kai is not None else "No next step listed.")
+    elif not items:
+        lines.append("No open next steps.")
+    else:
+        n_old = _day(nxt.splitlines()[1].removeprefix("updated:").strip()) if len(nxt.splitlines()) > 1 else None
+        tail = f" (next.md as of {n_old.isoformat()}, older than the last commit)" if n_old and commit and n_old < commit else ""
+        lines.append("Next: " + "; ".join(items[:3]) + tail)
+    return "\n".join(ln for ln in lines if ln.strip() and not ln.endswith(": "))
+
+
+PLAN_TEXT = "New branch, run the project's tests, never pushed. Sonnet, $5 cap."
+
+
+def _refusal(brain: Path, slug: str, folder: str) -> str:
+    """A plain reason this project is never built, else ''."""
+    from . import managers, project_files as pf, release, room_router
+    if managers.is_een(brain, slug) or "eagle eye" in folder.lower():
+        return f"{slug} is a work project. I do not build work projects."
+    try:
+        kai = pf.read_kai(brain, slug)
+    except (pf.ProjectFileError, OSError):
+        kai = None
+    head = pf._parse_kai(kai)[1] if kai else {}
+    if head.get("kind") == "work":
+        return f"{slug} is a work project. I do not build work projects."
+    if release._skip_path(slug, folder):
+        return f"{slug} is on my never-push list. I do not build it."
+    if head.get("visibility") == "local-only":
+        return f"{slug} is local-only. I do not build it."
+    return room_router.cannot_build(brain, slug)
+
+
+def build_propose(args: dict) -> str:
+    """Save a plan as a job waiting for his yes. Nothing runs: no branch, no process, no model call.
+    A card and the approval come in block A5. change is optional: left out, the first open next step is used."""
+    from . import builds, project_files as pf
+    slug, folder = _project("build_propose", args)
+    brain = brain_root()
+    if why := _refusal(brain, slug, folder):
+        return why
+    if jobs := builds.open_jobs(brain, slug):
+        return f"{slug} already has a build ({jobs[0].status})."
+    if "change" in args:
+        change = _arg_text("build_propose", "change", args["change"])  # blank is an error, never a guess
+    else:
+        try:
+            nxt = pf.read_next(brain, slug)
+        except (pf.ProjectFileError, OSError):
+            nxt = None
+        items = _open_items(nxt) if nxt else []
+        if not items:
+            return f"{slug} has no next step listed. Say what to build."
+        change = items[0].rsplit(" (size", 1)[0]
+    builds.propose_job(brain, slug, " ".join(change.split()), PLAN_TEXT, NOW().isoformat(timespec="seconds"))
+    return (f"Build plan saved for {slug}, waiting for your yes.\nChange: {' '.join(change.split())}\n"
+            f"Not started. Branch only, ${builds.CAPS['sonnet']} cap, never pushed.")
+
+
+_BUILD_WORDS = {"running": "is running", "finished": "finished, not marked ready", "failed": "failed",
+                "ready": "is ready", "stopped": "was stopped"}
+
+
+def _pick_job(jobs: list):
+    """Running first, then finished or failed, then a waiting plan, then the newest closed one."""
+    rank = {"running": 0, "finished": 1, "failed": 1, "waiting for you": 2}
+    newest_first = sorted(jobs, key=lambda j: j.started, reverse=True)  # ISO text sorts by time
+    return min(newest_first, key=lambda j: rank.get(j.status, 3))  # min keeps the first of equals
+
+
+def build_status(args: dict) -> str:
+    """State of the current build, else the last one. project is optional."""
+    from . import builds
+    brain = brain_root()
+    slug = _project("build_status", args)[0] if args.get("project") else None
+    for p in {j.project for j in builds.list_jobs(brain, slug) if j.status == "running"}:
+        builds.open_jobs(brain, p)  # a running job with a dead process becomes failed
+    jobs = builds.list_jobs(brain, slug)
+    if not jobs:
+        return f"No builds for {slug}." if slug else "No builds yet."
+    job = _pick_job(jobs)
+    if job.status == builds.WAITING:
+        first = f"{job.project} has a plan waiting for your yes."
+    else:
+        first = f"{job.project} build {_BUILD_WORDS.get(job.status, job.status)}."
+    lines = [first, f"Request: {job.request.split(' | Plan:')[0][:160]}"]
+    if job.branch:
+        lines.append(f"Branch: {job.branch}")
+    if job.summary:
+        lines.append(f"Summary: {job.summary[:240]}")
+    return "\n".join(lines)
