@@ -613,6 +613,16 @@ def _revert(ctx: Ctx, c: dict) -> bool:
         ctx.backup(p)
         managers.save_manager(ctx.root, m)
         return True
+    if op == "file_create":  # a file the entry made: remove it if it still holds what we wrote
+        text = _read(p)
+        if text is None or _sha(text) != new:
+            return False
+        p.unlink()
+        try:
+            p.parent.rmdir()  # only when empty (kai/projects/<slug>/)
+        except OSError:
+            pass
+        return True
     if op in ("manager_list", "manager_note"):
         m = managers.load_manager(ctx.root, p.stem, ctx.today)
         lst = m.deadlines if op == "manager_list" else m.notes
