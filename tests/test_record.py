@@ -62,7 +62,7 @@ def test_state_updates_every_file(brain):
     assert "**Last touched:** 2026-11-11. Smoke test pending." in note
     assert "A dashboard." in note  # prose untouched
     assert managers.load_manager(brain, "deck", TODAY).band == "completed"  # done is not closed
-    assert "State: done (2026-11-11)" in (brain / "kai" / "about" / "deck.md").read_text()
+    # about/ State write dropped 2026-11-26: kai.md replaces about/ (project_refresh.py)
     assert "[x] deck untouched" in (brain / "kai" / "loops.md").read_text()
     assert (brain / "ledger" / "_ledger-backup" / "2026-11-11" / "projects__deck.md").read_text().count("v1 built") == 1
 
