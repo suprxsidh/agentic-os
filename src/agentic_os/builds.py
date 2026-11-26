@@ -412,7 +412,7 @@ def _git_stats(job: Job) -> tuple[int, int]:
     if not job.worktree or not job.branch or not os.path.isdir(job.worktree):
         return -1, 0
     n = _git_out(job.worktree, "rev-list", "--count", "HEAD", "--not",
-                 f"--exclude=refs/heads/{job.branch}", "--branches")
+                 f"--exclude={job.branch}", "--branches")  # relative to refs/heads: git ignores a refs/heads/ prefix here
     st = _git_out(job.worktree, "status", "--porcelain")
     try:
         return int((n or "").strip()), 1 if (st or "").strip() else 0
