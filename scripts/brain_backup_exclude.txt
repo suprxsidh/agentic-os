@@ -41,3 +41,11 @@ graphify-out/
 /.sync-state/
 # Kai code/test snapshots: copies of source, may hold work text or keys.
 /kai/snapshots/
+
+# Private logs and personal evaluations (decision 2026-11-26, option A).
+/kai/journal/
+/kai/managers/
+/kai/phone_log.jsonl*
+/kai/ledger.jsonl
+/daily/
+/memories/suprasidh-psych-eval.md

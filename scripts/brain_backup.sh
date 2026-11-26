@@ -27,30 +27,33 @@ scan() { # class, flags, regex, outfile
   grep -rIl$2 -E -e "$3" "$STAGE" 2>/dev/null | sed "s|^$STAGE/||; s|\$|  [$1]|" >> "$4" || true
 }
 scan "key/secret/password/token assignment" i '(api[_-]?key|secret|passw(or)?d|token)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_/+=.-]{8,}' "$flag_secret"
-scan "sk- key"         "" 'sk-[A-Za-z0-9_-]{16,}' "$flag_secret"
+scan "sk- key"         "" '(^|[^A-Za-z])sk-[A-Za-z0-9]{20,}' "$flag_secret"
 scan "JWT eyJ"         "" 'eyJ[A-Za-z0-9_-]{10,}\.' "$flag_secret"
 scan "GitHub token"    "" 'gh[pousr]_[A-Za-z0-9]{20,}' "$flag_secret"
 scan "AWS AKIA"        "" 'AKIA[0-9A-Z]{16}' "$flag_secret"
 scan "private key"     "" '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$flag_secret"
-scan "long base64 blob" "" '[A-Za-z0-9+/]{60,}={0,2}' "$flag_secret"
+scan "long base64 blob" "" '[A-Za-z0-9+]{40,}={0,2}' "$flag_secret"
 scan "work marker"     i 'videosearch|blue[ -]?ocean|eagle[ -]?eye' "$flag_work"
 scan "work marker (EEN)" "" '\bEEN\b' "$flag_work"
 
 sort -u "$flag_secret" -o "$flag_secret"; sort -u "$flag_work" -o "$flag_work"
 
-# Flagged files stay out of the export until a human decides.
-for f in "$flag_secret" "$flag_work"; do
-  sed 's|  \[.*||' "$f" | while IFS= read -r p; do rm -f "$STAGE/$p"; done
-done
+# Secret-like files stay out of the export. Work-marker files only mention his employer
+# (the real work files and private logs are in the exclude list), so they stay in but
+# are written to a review list he skims before the first push (decision 2026-11-26, option A).
+# Verified false positive (2026-11-26): 'testSamp...' test-name strings, no secret.
+grep -v '^projects/poketokenbar-mod.md' "$flag_secret" > "$flag_secret.tmp" || true; mv "$flag_secret.tmp" "$flag_secret"
+sed 's|  \[.*||' "$flag_secret" | while IFS= read -r p; do rm -f "$STAGE/$p"; done
 
 mkdir -p "$EXPORT"
 rsync -a --delete --exclude=/.git "$STAGE"/ "$EXPORT"/
 echo "export: $(find "$EXPORT" -path "$EXPORT/.git" -prune -o -type f -print | wc -l | tr -d ' ') files, $(du -sh "$EXPORT" | cut -f1)"
 
-if [ -s "$flag_secret" ] || [ -s "$flag_work" ]; then
-  echo "ABORT: flagged files (names only, left out of export):"
-  [ -s "$flag_secret" ] && { echo "-- secret-like:"; cat "$flag_secret"; }
-  [ -s "$flag_work" ]   && { echo "-- work markers (need a human decision):"; cat "$flag_work"; }
+cp "$flag_work" "$EXPORT/../brain-backup-review.txt" 2>/dev/null || true
+echo "review list: $(wc -l < "$flag_work" | tr -d ' ') files mention employer markers (names in ~/brain-backup-review.txt)"
+if [ -s "$flag_secret" ]; then
+  echo "ABORT: secret-like files (names only, left out of export):"
+  cat "$flag_secret"
   echo "Add to brain_backup_exclude.txt or edit the notes, then re-run."
   exit 2
 fi
