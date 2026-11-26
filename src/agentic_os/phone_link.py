@@ -732,13 +732,13 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                   "quiet": False, "spoken": _spoken_for(spoken, False, say, line), "ts": int(time.time())},
                  private=bool(getattr(_CURRENT, "private", False)))
             result["commands"] += 1
-        elif msg.get("type") in ("sessions", "tail", "say"):
+        elif msg.get("type") in ("sessions", "tail", "say", "key"):
             fresh = _paired()
             fresh["last_seen_seq"] = last  # saved first: a crash mid-say never types twice
             _save_pair(fresh)
             from . import claude_sessions as cs
             body = cs.handle_phone_message(msg) or {"type": "reply", "ok": False, "text": "unhandled"}
-            ttl = cs.READ_REPLY_TTL_S if msg.get("type") != "say" else DEFAULT_TTL_S
+            ttl = cs.READ_REPLY_TTL_S if msg.get("type") not in ("say", "key") else DEFAULT_TTL_S
             send({**body, "ack": seq, "ts": int(time.time())}, ttl=ttl)
             result["claude"] = result.get("claude", 0) + 1
     pair = _paired()

@@ -13,6 +13,7 @@ import re
 import shutil
 import os
 import subprocess
+import time
 import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -492,6 +493,48 @@ def say(pane_id: int, text_or_key: str, expect_hash: str | None = None) -> str:
     return "sent"
 
 
+# ---------- phone key bar (named Claude Code shortcuts) ----------
+
+# Name -> raw chunks, each sent with `send-text --no-paste`. Source: code.claude.com interactive-mode docs.
+# ctrl+enter ("send queued messages now") needs a terminal that reports extended keys; its twin
+# Ctrl+X Ctrl+S (bytes 0x18 0x13) works in any terminal, so `send_now` sends that.
+# Alt keys need Option as Meta: they arrive as ESC then the letter.
+PHONE_KEYS: dict[str, tuple[str, ...]] = {
+    "enter": ("\r",), "esc": ("\x1b",), "esc_esc": ("\x1b", "\x1b"), "tab": ("\t",),
+    "shift_tab": ("\x1b[Z",), "up": ("\x1b[A",), "down": ("\x1b[B",),
+    "right": ("\x1b[C",), "left": ("\x1b[D",),
+    "ctrl_c": ("\x03",), "ctrl_d": ("\x04",), "ctrl_l": ("\x0c",), "ctrl_r": ("\x12",),
+    "ctrl_o": ("\x0f",), "ctrl_b": ("\x02",), "ctrl_t": ("\x14",), "ctrl_g": ("\x07",),
+    "ctrl_j": ("\n",), "send_now": ("\x18\x13",), "alt_p": ("\x1bp",), "alt_t": ("\x1bt",),
+}
+SUBMIT_KEYS = {"enter", "ctrl_j", "send_now"}   # would pick the highlighted option on an approval menu
+KEY_GAP_S = 0.12                                # between the two Esc of esc_esc
+
+
+def press_key(pane_id: int, name: str) -> str:
+    """Send one named shortcut to a Claude pane. Raises SessionError when refused.
+    Unlike say(), no Claude prompt is needed: the transcript view (ctrl+o) hides it, and Esc must leave it."""
+    work = False
+    try:
+        if name not in PHONE_KEYS:
+            raise SessionError("unknown key")
+        pane = _find_claude_pane(pane_id)       # a pane below 0 is read-only: refused here
+        work = is_work_cwd(_cwd_path(pane.get("cwd", "")))
+        if work:
+            raise SessionError("work pane: Kai does not type there")
+        if name in SUBMIT_KEYS and shows_approval(_get_text(pane_id, 15)):
+            raise SessionError("an approval menu is open: answer it with the approval buttons")
+        for i, chunk in enumerate(PHONE_KEYS[name]):
+            if i:
+                time.sleep(KEY_GAP_S)
+            _wezterm("send-text", "--pane-id", str(pane_id), "--no-paste", chunk)
+    except SessionError as e:
+        pl.log_event("claude_key", ok=False, pane=pane_id, work=work, key=str(name)[:30], why=str(e))
+        raise
+    pl.log_event("claude_key", ok=True, pane=pane_id, work=work, key=name)
+    return "sent"
+
+
 # ---------- phone messages (block 4, step 2) ----------
 
 TAIL_MAX_LINES = 60
@@ -683,10 +726,18 @@ def handle_phone_message(msg: dict) -> dict | None:
     """Answer a signed `sessions`, `tail` or `say` message. Returns the reply body
     (the drain adds `ack` and `ts`), or None for another type. Never raises."""
     kind = msg.get("type")
-    if kind not in ("sessions", "tail", "say"):
+    if kind not in ("sessions", "tail", "say", "key"):
         return None
     reply_type = f"{kind}_reply"
     try:
+        if kind == "key":
+            if "pane" not in msg and "session" in msg:
+                raise SessionError("read-only: this session has no WezTerm pane")
+            pane = _pane_arg(msg)
+            name = msg.get("key")
+            if "text" in msg or not isinstance(name, str):
+                raise SessionError("send a key name only")
+            return {"type": reply_type, "ok": True, "pane_id": pane, "text": press_key(pane, name)}
         if kind == "sessions":
             return {"type": reply_type, "ok": True, "sessions": phone_sessions()}
         if kind == "tail":
