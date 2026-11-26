@@ -19,7 +19,7 @@ from . import hands_brain, hands_create, hands_files, hands_mac, hands_spoken, h
 from . import private_io
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
-                          peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
+                          attach_to_pending, peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
 from .providers import ChatMessage, ProviderError
 from .task_model import CATEGORIES
 
@@ -557,7 +557,7 @@ RULES = (
     "with the corrected name. If you do not recognise the name as a real person, channel, brand, show or site, "
     "do not search for the words you heard: reply with unsure. Use web_search only when the user asks to search the web. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
-    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song (value = how many songs to skip, 1 to 10, so \"skip 2\" is next with value 2), restart replays the current song, volume sets Sonora's level: value 0 to 100, or for louder or quieter value up or down then 1 to 10 steps, each step 10 points (\"up 2\" is two notches; no steps means 1; a volume call with no value is an error) "
+    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song (value = how many songs to move, 1 to 10, so \"skip 2\" is next with value 2 and \"back 2 songs\" is prev with value 2; plain prev goes to the previous song, never a restart), restart replays the current song, volume sets Sonora's level: value 0 to 100, or for louder or quieter value up or down then 1 to 10 steps, each step 10 points (\"up 2\" is two notches; no steps means 1; a volume call with no value is an error) "
     "(spoken numbers become digits), but transport volume is only Sonora's own volume: use it only when the "
     "user says Sonora, Spotify or music volume. Bare \"volume 100\" or \"set volume to 35\" means the Mac: "
     "mac_control volume with value \"100\".claude_in_wezterm starts Claude Code in a project folder "
@@ -1073,6 +1073,31 @@ def _answer_build(text: str, target: dict) -> int:
     return 0 if ok else 1
 
 
+NOT_UNDERSTOOD = "I can't do that, or I did not understand."
+
+
+def _saved_rest(payload) -> list[dict]:
+    """The steps saved with a question (see _keep_rest): only well-formed ones for a known tool."""
+    rest = payload.get("rest") if isinstance(payload, dict) else None
+    return [{"tool": s["tool"], "args": s["args"]} for s in rest or []
+            if isinstance(s, dict) and s.get("tool") in REGISTRY and s["tool"] != "none"
+            and isinstance(s.get("args"), dict)]
+
+
+def _keep_rest(steps: list[dict]) -> str:
+    """A step asked him a question: save the steps after it with the question, so his answer runs them.
+    They live and die with the question (same 120 s). Returns a note for the reply line, tool names only."""
+    steps = [s for s in steps if s["tool"] != "none"]
+    if not steps:
+        return ""
+    names = ", ".join(s["tool"] for s in steps)
+    if attach_to_pending("rest", steps):
+        hands_trace.note(steps_kept=len(steps))
+        return f" (After your answer I will also run: {names}.)"
+    hands_trace.note(steps_lost=len(steps))
+    return f" (I could not keep these later steps: {names}. Say them again.)"
+
+
 def _run(text: str) -> int:
     import time as _time
 
@@ -1120,10 +1145,18 @@ def _run(text: str) -> int:
             return 0
         partial = False
         extra = ""  # code-built note naming an app a step opened without being asked
+        rest = _saved_rest(saved_payload) if taken else []  # steps that waited behind the question he just answered
+        dropped_rest: list[str] = []
+        if rest and not reply["ask"]:
+            if all(x["tool"] == "none" for x in reply["steps"]):  # his answer was not an answer: say what is not run
+                dropped_rest = [x["tool"] for x in rest]
+            else:
+                reply = {**reply, "steps": list(reply["steps"]) + rest}
         if reply["ask"]:
             if reply.get("unsure"):  # a yes re-runs this request with the guess (see run_guess); Mac only
                 if not from_phone():
-                    set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text}})
+                    set_pending(reply["ask"], payload={"unsure": {**reply["unsure"], "text": text},
+                                                       **({"rest": rest} if rest else {})})
             else:
                 # a model question never drops the saved payload, waiting tool or options
                 set_pending(reply["ask"], payload=saved_payload, **saved_meta)
@@ -1147,10 +1180,11 @@ def _run(text: str) -> int:
                         hands_trace.step(s["tool"], s["args"], None, True,
                                          int((_time.monotonic() - t_step) * 1000))
                         hands_trace.note(outcome="ask")
+                        kept = _keep_rest(queue[pos:])  # the later steps wait with the question
                         if not from_phone() and peek_sendable_question() == why:  # a held request: one tap answers it
                             print("Held for your tap." if s["tool"] == "claude_in_wezterm" else "Asked.")
                             return _ask_with_buttons(why, "Start" if s["tool"] == "claude_in_wezterm" else "Send")
-                        print(why)
+                        print(why + kept)
                         banner(why)
                         return 0
                     if isinstance(exc, ArgError):  # bad argument: one retry, then one question; ran steps never rerun
@@ -1190,7 +1224,9 @@ def _run(text: str) -> int:
             if retried:  # the spoken line and checks follow what actually ran
                 reply = {**reply, "steps": [{"tool": t, "args": a} for t, a, _ in ran]}
             if all(s["tool"] == "none" for s in reply["steps"]):
-                line = f"Did not catch: {text}"
+                line = NOT_UNDERSTOOD
+                if dropped_rest:
+                    line += f" Not run: {', '.join(dropped_rest)}."
             else:
                 line = f"Heard: {text}. Did: {'; '.join(done)}"
             if unexpected:
@@ -1229,6 +1265,8 @@ def _run(text: str) -> int:
     elif wa:
         phone_say(("whatsapp, typed but not confirmed" if partial else "whatsapp, done") + extra,
                   hands_spoken.for_steps(ran, partial, extra) or "Done")
+    elif all(x["tool"] == "none" for x in reply["steps"]):  # nothing ran: never say "Done."
+        phone_say(line, NOT_UNDERSTOOD)
     else:
         spoken = short_say(reply["steps"])
         if partial:

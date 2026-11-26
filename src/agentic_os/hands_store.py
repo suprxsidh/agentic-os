@@ -53,6 +53,19 @@ def set_pending(question: str, now: float | None = None, payload: dict | None = 
     _write_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"), data)
 
 
+def attach_to_pending(key: str, value, now: float | None = None) -> bool:
+    """Add one key to the open question's payload (the question and its age stay). False when no fresh
+    question is open, so the caller can say the value was not kept."""
+    path = _kai_file("HANDS_PENDING_FILE", "hands_pending.json")
+    data = _read_json(path)
+    if not _fresh(data, now):
+        return False
+    payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+    data["payload"] = {**payload, key: value}
+    _write_json(path, data)
+    return True
+
+
 def _ttl(data) -> float:
     """Seconds a pending question lives: 120, or the payload's own `ttl` (a build question: up to 1 hour)."""
     pay = data.get("payload") if isinstance(data, dict) else None

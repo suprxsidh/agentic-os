@@ -139,8 +139,11 @@ def _run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
 
 
 # ---- resolving a name ----
-def _ask(question: str, text: str, alias: str, options: list[str] | None = None, contact: str | None = None) -> HandsError:
+def _ask(question: str, text: str, alias: str, options: list[str] | None = None, contact: str | None = None,
+         held: dict | None = None) -> HandsError:
     payload = {"text": text, "alias": alias}
+    if held:  # an earlier draft still waiting for his yes: it rides along, so this question never drops it
+        payload["held"] = held
     if contact:  # "What should I say?": the contact stays here, the answer is the text
         payload["contact"] = contact
     set_pending(question, payload=payload, waiting_tool="whatsapp_send", options=options)
@@ -320,6 +323,58 @@ def whatsapp_send(args: dict) -> str:
     """Prepare a message. Saves {number, text, name}. Never sends."""
     spoken, text = args["contact"].strip(), args.get("text", "")
     saved = take_pending_payload()
+    ready = bool(saved) and all(k in saved for k in ("number", "text", "name"))
+    held = saved if ready else (saved.get("held") if saved and isinstance(saved.get("held"), dict) else None)
+    try:
+        return _prepare(spoken, text, saved, held)
+    except HandsError:
+        if held and not peek_payload():  # the new draft failed without a question of its own: keep the old one
+            _put_draft(held)
+        raise
+
+
+def _draft_question(d: dict) -> str:
+    return f"Send to {d['name']}: {d['text']}?"
+
+
+def _put_draft(d: dict) -> None:
+    set_pending(_draft_question(d), payload=d, waiting_tool="confirm")
+
+
+MAX_DRAFTS = 5
+
+
+def _queue_draft(held: dict, new: dict) -> str:
+    """A second draft while one waits for his yes: it joins the queue behind the first. Nothing is overwritten."""
+    queue = list(held.get("queue") or [])
+    if held["number"] == new["number"] and held["text"] == new["text"]:  # the same draft again: new card, no copy
+        _put_draft({**held, "id": new["id"]})
+        return _draft_question(held)
+    if any(d["number"] == new["number"] and d["text"] == new["text"] for d in queue):
+        _put_draft(held)
+        return _draft_question(held) + " That draft is already waiting."
+    if len(queue) + 2 > MAX_DRAFTS:
+        _put_draft(held)
+        raise HandsError(f"{MAX_DRAFTS} drafts are waiting already. Say yes or no to the first one: "
+                         f"{_draft_question(held)}")
+    _put_draft({**held, "queue": queue + [new]})
+    return (_draft_question(held) + f" Then {len(queue) + 1} more waiting: "
+            + "; ".join(_draft_question(d) for d in [*queue, new]))
+
+
+def _next_draft(payload: dict) -> str:
+    """After a draft is sent or dropped: the next queued draft becomes the open question. "" when none."""
+    queue = list(payload.get("queue") or [])
+    if not queue:
+        return ""
+    nxt = {**queue[0], "id": secrets.token_hex(4)}
+    if queue[1:]:
+        nxt["queue"] = queue[1:]
+    _put_draft(nxt)
+    return _draft_question(nxt)
+
+
+def _prepare(spoken: str, text: str, saved: dict | None, held: dict | None) -> str:
     follow_up = bool(saved and saved.get("alias") and "number" not in saved and "text" in saved)
     if follow_up:
         if not _is_placeholder(saved["text"]):
@@ -328,19 +383,19 @@ def whatsapp_send(args: dict) -> str:
         if saved.get("contact"):  # answering "What should I say to X?": X is kept, the answer is the text
             spoken = saved["contact"]
     if _is_placeholder(text):  # never prepare an empty or stand-in message
-        raise _ask(f"What should I say to {spoken}?", "", original if follow_up else spoken, contact=spoken)
+        raise _ask(f"What should I say to {spoken}?", "", original if follow_up else spoken, contact=spoken, held=held)
     contacts = CONTACTS_READER()
     found = _candidates(contacts, spoken)
     if not found:
         near = closest_names(contacts, spoken)
         hint = f" Closest: {', '.join(near)}. Say the name." if near else ""
-        raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original, options=near)
+        raise _ask(f"Who is {spoken}?{hint}", text, spoken if not follow_up else original, options=near, held=held)
     if len(found) > 1:
         found = _by_frequency(found)  # the people he writes to most come first
         top, second = _sent(found[0]), _sent(found[1])
         if not (top >= 100 and top >= 3 * max(second, 1)):  # one clear favourite is picked; the notice names them
             raise _ask(_or_list([c["name"] for c in found]) + "?", text, spoken if not follow_up else original,
-                       options=[c["name"] for c in found])
+                       options=[c["name"] for c in found], held=held)
         found = found[:1]
     contact = found[0]
     alias = original if follow_up else spoken
@@ -349,8 +404,10 @@ def whatsapp_send(args: dict) -> str:
         set_alias(original, contact["name"])
     _remember_front_app()
     question = f"Send to {contact['name']}: {text}?"
-    set_pending(question, payload={"number": number, "text": text, "name": contact["name"],
-                                   "id": secrets.token_hex(4)},  # the phone card carries this id; a tap must match it
+    draft = {"number": number, "text": text, "name": contact["name"], "id": secrets.token_hex(4)}  # the phone card carries this id; a tap must match it
+    if held:  # another draft already waits: queue this one behind it
+        return _queue_draft(held, draft)
+    set_pending(question, payload=draft,
                 waiting_tool="confirm")  # live 2026-11-22: "whatsapp_send" here re-prepared on every reply, even "play"
     return question
 
@@ -515,8 +572,11 @@ def confirm(args: dict) -> str:
 
         return hands_tools.claude_in_wezterm({**payload["claude"], "_confirmed": True})
     if not said_yes or not payload or not all(k in payload for k in ("number", "text", "name")):
-        return "Okay, nothing sent."
-    return _send(payload)
+        nxt = _next_draft(payload) if payload else ""
+        return "Okay, nothing sent." + (f" Next draft: {nxt}" if nxt else "")
+    result = _send(payload)
+    nxt = _next_draft(payload)
+    return result + (f" Next draft: {nxt}" if nxt else "")
 
 
 def confirm_tap(card_id: str, answer: str) -> tuple[bool, str]:

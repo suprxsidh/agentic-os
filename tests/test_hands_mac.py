@@ -144,7 +144,8 @@ def test_actions_constant_is_the_allowlist():
 @pytest.mark.parametrize("n", ["0", "1", "40", "100"])
 def test_volume_argv(run, n):
     out = hm.mac_control({"action": "volume", "value": n})
-    assert run.calls == [["osascript", "-e", f"set volume output volume {n}"]]
+    (call,) = run.calls  # one osascript call: read the old level, set the new one
+    assert call[:2] == ["osascript", "-e"] and f"set volume output volume {n}\n" in call[2]
     assert n in out
 
 
@@ -164,16 +165,16 @@ def test_volume_needs_value(run):
 def test_mute_and_unmute(run):
     hm.mac_control({"action": "mute"})
     hm.mac_control({"action": "unmute"})
-    assert run.calls == [["osascript", "-e", "set volume output muted true"],
-                         ["osascript", "-e", "set volume output muted false"]]
+    assert [c[2].splitlines()[1] for c in run.calls] == ["set volume output muted true",
+                                                         "set volume output muted false"]
 
 
 @pytest.mark.parametrize("value,tail", [("on", "to true"), ("off", "to false"), ("toggle", "to not dark mode")])
 def test_dark_mode_argv(run, value, tail):
     hm.mac_control({"action": "dark_mode", "value": value})
-    assert run.calls == [["osascript", "-e",
-                          'tell application "System Events" to tell appearance preferences '
-                          f"to set dark mode {tail}"]]
+    (call,) = run.calls  # one call: read the old mode, set the new one
+    assert 'tell application "System Events" to tell appearance preferences' in call[2]
+    assert f"set dark mode {tail}\n" in call[2]
 
 
 @pytest.mark.parametrize("value", ["", "maybe", "dark"])

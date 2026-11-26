@@ -65,6 +65,23 @@ def _osa(script: str) -> None:
     _run(["osascript", "-e", script])
 
 
+def _osa_out(script: str) -> str:
+    return _run(["osascript", "-e", script]).stdout or ""
+
+
+def _before_after(out: str, names: dict[str, str]) -> tuple[str, str] | None:
+    """Parse "old,new" from a state script. names maps the raw word to a plain one. None when unreadable."""
+    m = re.fullmatch(r"\s*([A-Za-z0-9]+),([A-Za-z0-9]+)\s*", out)
+    if not m:
+        return None
+    return names.get(m.group(1).lower(), m.group(1)), names.get(m.group(2).lower(), m.group(2))
+
+
+def _with_states(label: str, got: tuple[str, str] | None) -> str:
+    """One result format for every state tool: "<what happened> (<before> to <after>)"."""
+    return f"{label} ({got[0]} to {got[1]})" if got else f"{label} (before value not readable)"
+
+
 VOLUME_NOTCH = 10  # points of volume per step
 VOLUME_MAX_STEPS = 10
 
@@ -101,15 +118,18 @@ def _volume(value: str) -> str:
     if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 100:
         raise ArgError("mac_control: volume needs a number from 0 to 100, or up or down then 1 to "
                        f"{VOLUME_MAX_STEPS} steps")
-    _osa(f"set volume output volume {int(value)}")
-    return f"volume {int(value)}"
+    out = _osa_out("set old to output volume of (get volume settings)\n"
+                   f"set volume output volume {int(value)}\nreturn (old as text) & \",\" & {int(value)}")
+    return _with_states(f"volume {int(value)}", _before_after(out, {}))
 
 
 def _dark_mode(value: str) -> str:
     if value not in _DARK:
         raise ArgError("mac_control: dark_mode needs on, off or toggle")
-    _osa(f"tell application \"System Events\" to tell appearance preferences to set dark mode to {_DARK[value]}")
-    return f"dark mode {value}"
+    out = _osa_out('tell application "System Events" to tell appearance preferences\n'
+                   f"set old to dark mode\nset dark mode to {_DARK[value]}\n"
+                   'return (old as text) & "," & (dark mode as text)\nend tell')
+    return _with_states(f"dark mode {value}", _before_after(out, _ON_OFF))
 
 
 def _brightness(value: str) -> str:
@@ -119,7 +139,8 @@ def _brightness(value: str) -> str:
     direction, steps = rel
     _osa(f'tell application "System Events"\nrepeat {steps} times\nkey code {_KEYS[direction]}\n'
          "end repeat\nend tell")
-    return f"brightness {direction} {steps}"
+    undo = "down" if direction == "up" else "up"
+    return f"brightness {direction} {steps} (level not readable; undo is {undo} {steps})"
 
 
 def _wifi(value: str) -> str:
@@ -134,10 +155,16 @@ def _screenshot(_value: str) -> str:
     return "screenshot saved to Desktop"
 
 
-def _simple(argv_script: str, label: str):
+_ON_OFF = {"true": "on", "false": "off"}
+_MUTE_WORDS = {"true": "muted", "false": "unmuted"}
+
+
+def _mute(state: str, label: str):
     def go(_value: str) -> str:
-        _osa(argv_script)
-        return label
+        out = _osa_out("set old to output muted of (get volume settings)\n"
+                       f"set volume output muted {state}\n"
+                       'return (old as text) & "," & (output muted of (get volume settings) as text)')
+        return _with_states(label, _before_after(out, _MUTE_WORDS))
     return go
 
 
@@ -148,8 +175,8 @@ def _sleep_display(_value: str) -> str:
 
 _HANDLERS = {
     "volume": _volume,
-    "mute": _simple("set volume output muted true", "muted"),
-    "unmute": _simple("set volume output muted false", "unmuted"),
+    "mute": _mute("true", "muted"),
+    "unmute": _mute("false", "unmuted"),
     "dark_mode": _dark_mode,
     "brightness": _brightness,
     "sleep_display": _sleep_display,

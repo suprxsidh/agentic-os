@@ -219,7 +219,9 @@ def test_closed_sonora_is_never_launched_by_transport(closed, action):
 def test_closed_sonora_hands_every_action_to_media_first(closed, monkeypatch, action):
     seen = []
     monkeypatch.setattr(hands_media, "handle", lambda a, run: seen.append(a) or "did it in the browser")
-    assert ht.transport({"action": action}) == "did it in the browser"
+    out = ht.transport({"action": action})
+    assert out.startswith("did it in the browser")
+    assert ("may only restart" in out) == (action == "prev")  # no seek on the media path: prev says so
     assert seen == [action]
     assert not [c for c in closed.calls if c[0] == "open"]
 
@@ -228,7 +230,7 @@ def test_closed_sonora_volume_value_still_sets_mac_volume(closed, monkeypatch):
     from agentic_os import hands_mac
     monkeypatch.setattr(hands_mac, "RUNNER", closed)
     out = ht.transport({"action": "volume", "value": 40})
-    assert ["osascript", "-e", "set volume output volume 40"] in closed.calls
+    assert any(c[0] == "osascript" and "set volume output volume 40\n" in c[2] for c in closed.calls)
     assert "Mac volume" in out and not [c for c in closed.calls if c[0] == "open"]
 
 

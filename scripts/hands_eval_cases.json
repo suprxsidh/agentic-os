@@ -2150,5 +2150,107 @@
     }
    }
   }
+ },
+ {
+  "id": "p01",
+  "say": "go back two songs",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "prev",
+     "value": "2"
+    }
+   }
+  }
+ },
+ {
+  "id": "p02",
+  "say": "previous song",
+  "group": "pronoun",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "prev"
+    }
+   },
+   "args_absent": {
+    "transport": {
+     "action": "restart"
+    }
+   }
+  }
+ },
+ {
+  "id": "p03",
+  "say": "skip three songs",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "next",
+     "value": "3"
+    }
+   }
+  }
+ },
+ {
+  "id": "p04",
+  "say": "open sonora then message Zed hi then open arc",
+  "group": "chains",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "open_app",
+    "whatsapp_send",
+    "open_app"
+   ],
+   "args_contain": {
+    "whatsapp_send": {
+     "contact": "zed"
+    }
+   },
+   "or_ask": true
+  }
+ },
+ {
+  "id": "p05",
+  "say": "tell Ravi I will be late and tell Bunty dinner is ready",
+  "group": "two intents",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "whatsapp_send",
+    "whatsapp_send"
+   ]
+  }
+ },
+ {
+  "id": "p06",
+  "say": "mute the mac",
+  "group": "K5",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "mute"
+    }
+   }
+  }
  }
 ]

@@ -119,10 +119,11 @@ def test_no_escalation_when_fast_ok(env, monkeypatch):
     assert calls == ["cheap"]
 
 
-def test_smart_none_is_did_not_catch(env, monkeypatch, capsys):
+def test_smart_none_says_it_did_not_understand(env, monkeypatch, capsys):
     monkeypatch.setenv("HANDS_STUB_REPLY", NONE)
     assert hands.run("blah") == 0
-    assert "Did not catch: blah" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "did not understand" in out and "blah" not in out
 
 
 def test_pending_round_trip_and_expiry(env, monkeypatch):

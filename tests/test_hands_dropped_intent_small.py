@@ -88,7 +88,8 @@ def test_mac_volume_reports_before_after_and_limit(fake):
 
 def test_mac_volume_absolute_still_works(fake):
     hm.mac_control({"action": "volume", "value": "35"})
-    assert osa_scripts(fake) == ["set volume output volume 35"]
+    (script,) = osa_scripts(fake)
+    assert "set volume output volume 35\n" in script
 
 
 def test_rules_and_schema_describe_volume_steps():

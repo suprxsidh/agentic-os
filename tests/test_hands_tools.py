@@ -479,6 +479,12 @@ def test_transport_argv(run, clock, args, argv):
     ht.transport(args)
     cur = [S + ["--json", "current"]]
     extra = cur if args["action"] in ("next", "prev", "resume") else []  # act-on-what-plays reads Sonora state
+    if args["action"] == "prev":  # prev goes to the start first, so it lands one real song back
+        assert run.calls == cur + extra + [S + ["seek", "0"], S + ["prev"]]
+        return
+    if args["action"] == "volume":  # an absolute level reads the level before and after (undo needs both)
+        assert run.calls == cur + [S + ["volume"], S + argv, S + ["volume"]]
+        return
     assert run.calls == cur + extra + [S + argv]
 
 
@@ -504,7 +510,7 @@ def test_transport_volume_never_opens_sonora(run, clock, monkeypatch):
     run.on(*S, "--json", "current", rc=1)  # Sonora closed
     out = ht.transport({"action": "volume", "value": 100})
     assert not [c for c in run.calls if c[0] == "open"]
-    assert ["osascript", "-e", "set volume output volume 100"] in run.calls
+    assert any(c[0] == "osascript" and "set volume output volume 100\n" in c[2] for c in run.calls)
     assert "Mac volume" in out
     with pytest.raises(hands.HandsError, match="0 to 100"):
         ht.transport({"action": "volume", "value": 400})

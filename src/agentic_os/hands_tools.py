@@ -521,20 +521,94 @@ def check_transport_args(args: dict) -> None:
 
 
 def transport(args: dict) -> str:
-    """next and prev take value = how many songs to move (1 to 10, default 1).
+    """next and prev take value = how many songs to move (1 to 10, default 1). prev goes that many songs
+    back, never a restart (restart is its own action).
     volume takes value = 0 to 100, or "up" / "down" then 1 to 10 steps ("up 2"). A missing value is an error."""
     check_transport_args(args)
     action, value = args["action"], args.get("value")
     if action in ("next", "prev") and value is not None:
         if not 1 <= value <= 10:
             raise ArgError("transport: next/prev count must be 1 to 10")
-        out = ""
-        for i in range(value):
-            out = _transport_once({"action": action})
-            if i < value - 1:
-                time.sleep(0.4)  # let the player settle between presses
-        return out if value == 1 else f"{action} x{value}: {out}"
+        if value > 1:
+            return _transport_many(action, value)
     return _transport_once(args)
+
+
+def _pick_transport_target(action: str) -> tuple:
+    """Choose the player ONCE for a repeated next/prev: ("sonora",), ("browser", (win, tab)), ("key",)
+    or ("none", message). Same order as _transport_once: a silent Sonora yields to a playing browser video."""
+    from . import hands_media
+
+    running = sonora_running()
+    if not running or sonora_playing() is False:
+        tabs = hands_media.browser_tabs(_run) or []
+        playing = [t for t in tabs if t[2] == "playing"]
+        if action == "next" and playing:
+            return ("browser", (playing[0][0], playing[0][1]))
+        if hands_media.audio_playing(_run) or hands_media.browser_video_open(_run):
+            return ("key",)
+    if running:
+        return ("sonora",)
+    return ("none", f"Sonora is not running; nothing to {action}")
+
+
+_TRACK_KEYS = ("uri", "id", "link", "url", "title", "name", "artist", "by", "album")
+
+
+def _sonora_track() -> str | None:
+    """A text id of the current Sonora track from `sonora --json current`; None when it cannot be read."""
+    try:
+        r = _run(_sonora("--json", "current"), 5)
+        data = json.loads(r.stdout or "") if r.returncode == 0 else None
+    except (HandsError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    inner = [v for v in data.values() if isinstance(v, dict)]
+    found = {k: v for d in [data, *inner] for k, v in d.items() if k in _TRACK_KEYS and isinstance(v, (str, int))}
+    return json.dumps(found, sort_keys=True) if found else None
+
+
+def _track_label(ident: str | None) -> str:
+    try:
+        d = json.loads(ident or "")
+    except ValueError:
+        return ""
+    return str(d.get("title") or d.get("name") or "")
+
+
+def _transport_many(action: str, n: int) -> str:
+    """next/prev N times against ONE player, chosen before the first press, then read the result back."""
+    from . import hands_media
+
+    target = _pick_transport_target(action)
+    if target[0] == "none":
+        return target[1]
+    name = {"sonora": "Sonora", "browser": "browser video", "key": "media key"}[target[0]]
+    last = _sonora_track() if target[0] == "sonora" else None
+    moved = 0
+    for i in range(n):
+        if target[0] == "sonora":
+            _sonora_prev() if action == "prev" else _sonora_do(action)
+        elif target[0] == "browser":
+            hands_media._do_in_tab(_run, "next", *target[1])
+        else:
+            hands_media.press(_run, action)
+        if i < n - 1:
+            time.sleep(0.4)  # let the player settle between presses
+        if target[0] == "sonora" and last is not None:
+            now = _sonora_track()
+            if now is not None and now != last:
+                moved += 1
+            last = now if now is not None else last
+    head = f"{action} x{n} ({name})"
+    if target[0] == "sonora" and last is not None:
+        label = _track_label(last)
+        now_txt = f", now: {label}" if label else ""
+        if moved == n:
+            return f"{head}: moved {n} of {n}{now_txt}"
+        return f"{head}: moved {moved} of {n}{now_txt}, not confirmed"
+    return _prev_note(action, f"{head}: pressed {n} times, track change not confirmed (the player does not show it)")
 
 
 def _transport_once(args: dict) -> str:
@@ -552,7 +626,8 @@ def _transport_once(args: dict) -> str:
                 " (Mac volume; Sonora is closed)"
         from . import hands_media
 
-        return hands_media.handle(action, _run) or f"Sonora is not running; nothing to {action}"
+        said = hands_media.handle(action, _run)
+        return _prev_note(action, said) if said else f"Sonora is not running; nothing to {action}"
     if action in ("pause", "resume", "next", "prev"):
         # Act on what is playing now: Sonora is open but silent, and a browser video plays.
         from . import hands_media
@@ -562,7 +637,7 @@ def _transport_once(args: dict) -> str:
             if tabs and any(t[2] == "playing" for t in tabs):
                 said = hands_media.handle(action, _run)
                 if said:
-                    return said
+                    return _prev_note(action, said)
     if action == "pause":
         _sonora_do("pause")
         return "paused"
@@ -591,10 +666,29 @@ def _transport_once(args: dict) -> str:
             return text
         if not 0 <= value <= 100:
             raise ArgError("transport: volume must be 0 to 100")
+        before = _sonora_do("volume")
         _sonora_do("volume", str(value))
-        return f"volume {value}"
+        after = _sonora_do("volume")
+        if before.strip().isdigit() and after.strip().isdigit():
+            return f"volume {value} ({int(before)} to {int(after)})"
+        return f"volume {value} (before value not readable)"
+    if action == "prev":
+        _sonora_prev()
+        return "prev (previous song)"
     _sonora_do(action)
     return action
+
+
+def _sonora_prev() -> None:
+    """One real step back. A player's prev only restarts the song when it is more than a few seconds in,
+    so go to the start first: then prev lands on the previous track."""
+    _sonora_do("seek", "0")
+    _sonora_do("prev")
+
+
+def _prev_note(action: str, said: str) -> str:
+    """The browser and the media key have no seek: say that prev may only restart the song."""
+    return f"{said} (no seek here: previous may only restart this song)" if action == "prev" else said
 
 
 # ---- projects ----
