@@ -205,6 +205,7 @@ RULES = ("Rules: work only on the current branch in this folder. Run the project
          "Never chain commands with && or ; or |: a chain is denied when any part needs approval. "
          "Ask for a command only if a simple call was really denied (for example node tools/x.js). "
          "A node:test file runs with plain `node <file>`: never ask for `node --test`. "
+         "Python tests run as `python -m pytest <file>` (the project's own venv is used): never ask for scripts, uv or a venv path. "
          "Then stop and end your final message with `NEEDS_COMMAND: <one exact command>` "
          "(one line per command, at most 5, in order) then `WHY: <one short line>`. "
          "If a doubt blocks you, end with exactly one line `DOUBT: <one question>`. "
@@ -251,6 +252,40 @@ def _job_env() -> dict[str, str]:
     front = [str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin"]
     env["PATH"] = os.pathsep.join(front + [p for p in os.environ.get("PATH", "").split(os.pathsep) if p])
     return env
+
+
+def project_python_env(wt: Path, env: dict) -> dict:
+    """Use the project's own Python for `python -m pytest`: its .venv (found above the build worktree) and,
+    for a src layout, the worktree's src first on the path, so tests run against the branch. No network."""
+    out = dict(env)
+    for base in [wt, *list(wt.parents)[:4]]:
+        venv_bin = base / ".venv" / "bin"
+        if (venv_bin / "python").exists():
+            out["PATH"] = os.pathsep.join([str(venv_bin), out.get("PATH", "")])
+            break
+    if (wt / "src").is_dir():
+        out["PYTHONPATH"] = os.pathsep.join([str(wt / "src"), out.get("PYTHONPATH", "")]).rstrip(os.pathsep)
+    return out
+
+
+def project_python_read_rules(wt: Path) -> list[str]:
+    """Read-only access for the project's own venv and the Python it was made from (the sandbox hides home).
+    Nothing is writable, and the network stays off."""
+    q = dispatch._sbpl_string
+    for base in [wt, *list(wt.parents)[:4]]:
+        venv = base / ".venv"
+        if (venv / "bin" / "python").exists():
+            rules = [f'(allow file-read* (subpath "{q(venv.resolve())}"))']
+            try:
+                cfg = (venv / "pyvenv.cfg").read_text()
+            except OSError:
+                return rules
+            for line in cfg.splitlines():
+                if line.strip().startswith("home") and "=" in line:
+                    home_bin = Path(line.split("=", 1)[1].strip()).resolve()
+                    rules.append(f'(allow file-read* (subpath "{q(home_bin.parent)}"))')
+            return rules
+    return []
 
 
 def _re_escape_sbpl(path: Path) -> str:
@@ -667,7 +702,7 @@ def _check_step(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
             elif not rest or rest[0].startswith("-"):
                 return None, "python runs a script file or -m pytest only."
     else:
-        return None, f"{head!r} is not an allowed command."
+        return None, f"{head!r} is not an allowed command. Allowed: python -m pytest <file>, pytest <file>, node <file>, npm test, npm run <script>, ruff, and simple git."
     wt = worktree.resolve()
     for k, a in enumerate(rest):
         if k in msg_at:  # a commit message is text, not a path
@@ -704,7 +739,7 @@ def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess
     argvs, why = validate_steps(cmd, wt)
     if argvs is None:
         return False, why
-    env = _job_env()
+    env = project_python_env(wt, _job_env())
     exes = []
     for argv in argvs:
         exe = shutil.which(argv[0], path=env["PATH"])
@@ -716,7 +751,8 @@ def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess
     parts, rc = [], 0
     for i, (exe, argv) in enumerate(zip(exes, argvs), 1):
         try:
-            sbx, sandbox_tmp = dispatch.confined_argv([exe, *argv[1:]], wt, network=dispatch.NETWORK_NONE)
+            sbx, sandbox_tmp = dispatch.confined_argv([exe, *argv[1:]], wt, extra_rules=project_python_read_rules(wt),
+                                                      network=dispatch.NETWORK_NONE)
         except (RuntimeError, OSError) as e:
             return False, _one_line(f"not confined: {e}")[:200]
         env["TMPDIR"] = str(sandbox_tmp)

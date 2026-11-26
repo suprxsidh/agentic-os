@@ -448,3 +448,33 @@ def test_refusal_retry_keeps_the_earlier_brief(env, monkeypatch):
     calls = _cmd_runs(monkeypatch, ["NEEDS_COMMAND: rm -rf /\\nWHY: x", "all done"])
     builds.run_job(root, "proj", "ab", lambda t, b: None, brief="Rules: x EARLIER OUTPUT: 9 passed")
     assert "EARLIER OUTPUT: 9 passed" in " ".join(map(str, calls[1]))
+
+
+def test_project_python_env_uses_venv_and_worktree_src(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python").write_text("")
+    wt = repo / ".claude" / "worktrees" / "d1"
+    (wt / "src").mkdir(parents=True)
+    env = builds.project_python_env(wt, {"PATH": "/usr/bin"})
+    assert env["PATH"].startswith(str(repo / ".venv" / "bin"))
+    assert env["PYTHONPATH"].split(":")[0] == str(wt / "src")
+
+
+def test_project_python_env_without_venv_changes_nothing(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    assert builds.project_python_env(wt, {"PATH": "/usr/bin"}) == {"PATH": "/usr/bin"}
+
+
+def test_project_python_read_rules_allow_venv_and_its_python_read_only(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python").write_text("")
+    (repo / ".venv" / "pyvenv.cfg").write_text(f"home = {tmp_path}/py/bin\\n")
+    (tmp_path / "py" / "bin").mkdir(parents=True)
+    wt = repo / ".claude" / "worktrees" / "d1"
+    wt.mkdir(parents=True)
+    rules = builds.project_python_read_rules(wt)
+    assert len(rules) == 2 and all(r.startswith("(allow file-read* (subpath") and "write" not in r for r in rules)
+    assert builds.project_python_read_rules(tmp_path / "none") == []
