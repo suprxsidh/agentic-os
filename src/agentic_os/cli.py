@@ -221,6 +221,22 @@ def _inbox_cmd(args) -> int:
     return 0
 
 
+def _call_cmd(args) -> int:
+    """`agentic call test [--at ISO]`: print the call decision as JSON. Rings nothing, writes nothing."""
+    from datetime import datetime
+
+    from . import call
+
+    try:
+        at = datetime.fromisoformat(args.at) if args.at else None
+        out = call.decide(brain_root(), at)
+        out["quiet_hours"] = call.in_quiet_hours(at or datetime.now())
+    except Exception as exc:  # never a traceback on stdout
+        out = {"call": False, "reason": f"error: {type(exc).__name__}: {exc}", "items": []}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
 def _kai_cmd(args) -> int:
     """`agentic kai opening [--force] --json`: the evening card as JSON. Never a traceback."""
     from . import evening
@@ -521,6 +537,10 @@ def main(argv: list[str] | None = None) -> int:
     p_ntfy = sub.add_parser("ntfy", help="phone alerts through ntfy.sh: setup, test")
     p_ntfy.add_argument("action", choices=["setup", "test"])
 
+    p_call = sub.add_parser("call", help="Kai call rules: 'test' prints the decision (JSON), rings nothing")
+    p_call.add_argument("action", choices=["test"])
+    p_call.add_argument("--at", default=None, help="fake clock, ISO time like 2026-11-26T01:00:00")
+
     p_claude = sub.add_parser("claude", help="Live Claude sessions in WezTerm: list, tail, say")
     p_claude.add_argument("action", choices=["list", "tail", "say"])
     p_claude.add_argument("pane", nargs="?", type=int)
@@ -569,6 +589,8 @@ def main(argv: list[str] | None = None) -> int:
 
         load_env()  # PHONE_RELAY_URL lives in .env; real env vars still win
         return phone_cli.run(args)
+    if args.cmd == "call":
+        return _call_cmd(args)
     if args.cmd == "ntfy":
         from . import ntfy
 
