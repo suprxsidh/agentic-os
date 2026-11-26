@@ -323,6 +323,17 @@ def build_propose(args: dict) -> str:
             f"Not started. Branch only, ${builds.CAPS['sonnet']} cap, never pushed.")
 
 
+def build_start(args: dict) -> str:
+    """Start the plan waiting for this project (his yes). Same start path as the room's yes."""
+    from . import builds, room_router
+    slug, _folder = _project("build_start", args)
+    brain = brain_root()
+    if not builds.waiting_jobs(brain, slug):
+        return f"No plan is waiting for {slug}."
+    text, _rows = room_router.confirm_project(brain, slug, "yes")
+    return text
+
+
 _BUILD_WORDS = {"running": "is running", "finished": "finished, not marked ready", "failed": "failed",
                 "ready": "is ready", "stopped": "was stopped"}
 

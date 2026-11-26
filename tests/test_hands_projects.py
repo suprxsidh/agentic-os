@@ -301,3 +301,21 @@ def test_status_spoken_line_carries_a_short_next_step(env):
     monkeypatch_none = hb.project_status({"project": "anilist-continue"})
     assert monkeypatch_none.splitlines()[0].endswith("Next: dark mode.")
     assert len(monkeypatch_none.splitlines()[0].split()) <= 12
+
+
+def test_build_start_says_when_no_plan_waits(env):
+    assert "No plan is waiting" in hb.build_start({"project": "anilist-continue"})
+
+
+def test_build_start_starts_the_waiting_plan_the_room_way(env, monkeypatch):
+    from agentic_os import room_router
+    hb.build_propose({"project": "anilist-continue", "change": "add an offline service worker"})
+    seen = []
+    monkeypatch.setattr(room_router, "confirm_project",
+                        lambda brain, slug, answer: seen.append((slug, answer)) or ("Started on branch x.", []))
+    assert hb.build_start({"project": "anilist-continue"}) == "Started on branch x."
+    assert seen == [("anilist-continue", "yes")]
+
+
+def test_build_start_needs_a_tap_from_the_phone():
+    assert "build_start" in hands.PHONE_HELD_TOOLS
