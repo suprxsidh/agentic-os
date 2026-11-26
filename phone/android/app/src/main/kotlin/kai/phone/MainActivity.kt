@@ -615,11 +615,15 @@ class MainActivity : FragmentActivity() {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text(c.title, style = MaterialTheme.typography.titleMedium)
                     Text(c.text, modifier = Modifier.padding(vertical = 4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text(c.yesLabel) }
-                        OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text(c.noLabel) }
+                    if (c.hasButtons) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text(c.yesLabel) }
+                            OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text(c.noLabel) }
+                        }
+                        if (cardSeq != 0L) Text("Waiting for the Mac...")
+                    } else {
+                        OutlinedButton(onClick = { card = null }) { Text("Dismiss") }
                     }
-                    if (cardSeq != 0L) Text("Waiting for the Mac...")
                 }
             }
             if (onIt) Text("On it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))

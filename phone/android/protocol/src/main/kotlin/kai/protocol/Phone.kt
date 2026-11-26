@@ -7,11 +7,16 @@ import com.google.gson.JsonObject
  * build (Ready or Not yet). The exact recipient or project, the text, one short id. Only a tap answers it.
  */
 data class ConfirmCard(val to: String, val text: String, val id: String, val kind: String = "whatsapp") {
-    val yesLabel: String get() = when (kind) { "build_start" -> "Start"; "build_ready" -> "Ready"; else -> "Send" }
-    val noLabel: String get() = when (kind) { "build_start" -> "Drop"; "build_ready" -> "Not yet"; else -> "Cancel" }
+    val yesLabel: String get() = when (kind) { "build_start" -> "Start"; "build_ready" -> "Ready"; "build_command" -> "Approve"; else -> "Send" }
+    val noLabel: String get() = when (kind) { "build_start" -> "Drop"; "build_ready" -> "Not yet"; "build_command" -> "Deny"; else -> "Cancel" }
+    /** build_question and build_info are text only: he answers a question by typing in the box. */
+    val hasButtons: Boolean get() = kind != "build_question" && kind != "build_info"
     val title: String get() = when (kind) {
         "build_start" -> "Build plan for $to"
         "build_ready" -> "Build done: $to"
+        "build_command" -> "Build wants to run a command: $to"
+        "build_question" -> "Build question: $to"
+        "build_info" -> "Build update: $to"
         else -> "WhatsApp to $to"
     }
 }
@@ -43,7 +48,7 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     }
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
-private val CARD_KINDS = setOf("whatsapp", "build_start", "build_ready")
+private val CARD_KINDS = setOf("whatsapp", "build_start", "build_ready", "build_command", "build_question", "build_info")
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
 
 /**

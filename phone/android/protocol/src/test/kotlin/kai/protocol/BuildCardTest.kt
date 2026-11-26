@@ -34,4 +34,23 @@ class BuildCardTest {
         assertNull(reply("build_start", id = "").card)
         assertNull(reply("build_start", text = "").card)
     }
+
+    @Test fun commandCardHasApproveAndDeny() {
+        val c = reply("build_command", text = "Run: node tools/gen-icons.js webapp/icons\nWhy: icons").card!!
+        assertEquals("Approve", c.yesLabel); assertEquals("Deny", c.noLabel)
+        assertEquals("Build wants to run a command: anime", c.title); assertEquals(true, c.hasButtons)
+    }
+
+    @Test fun questionAndInfoCardsHaveNoButtons() {
+        val q = reply("build_question", text = "Wood or steel?").card!!
+        assertEquals(false, q.hasButtons); assertEquals("Build question: anime", q.title)
+        val i = reply("build_info", text = "Build failed.").card!!
+        assertEquals(false, i.hasButtons); assertEquals("Build update: anime", i.title)
+    }
+
+    @Test fun oldCardsStillHaveButtons() {
+        assertEquals(true, reply("build_start").card!!.hasButtons)
+        assertEquals(true, reply("build_ready").card!!.hasButtons)
+        assertEquals(true, reply("whatsapp").card!!.hasButtons)
+    }
 }
