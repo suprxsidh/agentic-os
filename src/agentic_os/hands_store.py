@@ -43,6 +43,7 @@ def _write_json(path: Path, data) -> None:
 def set_pending(question: str, now: float | None = None, payload: dict | None = None,
                 waiting_tool: str | None = None, options: list[str] | None = None) -> None:
     """Save the open question. waiting_tool is the tool that asked; options are the choices it offers (set by the tool)."""
+    _expire_to_inbox(_read_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json")), now)
     data = {"question": question, "asked_at": now if now is not None else time.time()}
     if payload is not None:
         data["payload"] = payload
@@ -88,14 +89,50 @@ def _fresh(data, now: float | None):
     return (data["question"], asked) if 0 <= now - asked <= _ttl(data) else None
 
 
+INBOX_PROJECT = "kai-hands"
+
+
+def _expire_to_inbox(data, now: float | None) -> str | None:
+    """If `data` is a pending question past its TTL, queue the question text in the Kai inbox.
+    Returns the inbox id, or None (not expired, no question, or the inbox refused). Never raises:
+    a failed inbox write must not break a hands turn."""
+    if not isinstance(data, dict) or not isinstance(data.get("question"), str) or not data["question"].strip():
+        return None
+    now = now if now is not None else time.time()
+    try:
+        age = now - float(data.get("asked_at", 0))
+    except (TypeError, ValueError):
+        return None
+    if age <= _ttl(data):
+        return None
+    try:
+        from . import inbox
+        return inbox.add(brain_root(), INBOX_PROJECT, "doubt", data["question"], size="big", run="hands-expired")
+    except Exception:
+        return None
+
+
+def expire_pending(now: float | None = None) -> str | None:
+    """Move an unanswered, expired question to the inbox and clear the file. Returns the inbox id.
+    A file whose question was already taken (payload only) or is still fresh is left alone."""
+    path = _kai_file("HANDS_PENDING_FILE", "hands_pending.json")
+    iid = _expire_to_inbox(_read_json(path), now)
+    if iid:
+        path.unlink(missing_ok=True)
+    return iid
+
+
 def take_pending_full(now: float | None = None) -> tuple[str, float] | None:
     """Return (question, asked_at) if under 120 s old. One question at a time.
 
     The file is cleared, except a saved payload stays so a later take_pending_payload finds it.
+    An expired question is moved to the inbox instead of being dropped.
     """
     path = _kai_file("HANDS_PENDING_FILE", "hands_pending.json")
     data = _read_json(path)
     got = _fresh(data, now)
+    if not got:
+        _expire_to_inbox(data, now)
     if got and isinstance(data.get("payload"), dict):
         _write_json(path, {"asked_at": got[1], "payload": data["payload"],
                            **{k: data[k] for k in ("waiting_tool", "options") if k in data}})
