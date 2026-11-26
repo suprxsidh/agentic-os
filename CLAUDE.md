@@ -293,3 +293,10 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - NEEDS_COMMAND is a list of simple steps joined by `&&` only. Each step is validated, nothing runs through a shell, one signed Approve runs the stored list.
 - A card marked issued but never sent is invisible. Check `phone_log.jsonl` for a `sent` row with `confirm`. To reissue, remove the card id from `~/brain/kai/builds/cards.json`.
 - `wrangler`/`workerd` processes that are days old are his dev relay, not ours.
+
+## Kai build route (2026-11-26)
+- Phone and Mac builds use one runner and one sandbox (no network; writes inside the worktree only). Mac typed route: `agentic hands "..."`, then "yes, start it" (build_start) and "yes, approve that command" (build_approve). Phone needs a card tap for both.
+- Build request text is 200 characters at most. Put details in a spec file and name its path.
+- Python test steps use `python -m pytest <file>` with the project's own .venv, read-only (`project_python_read_rules`). Never ask for `uv`, scripts or venv paths. Use `node <file>`, never `node --test`.
+- A failed job blocks new builds for its project. Close it (status stopped) by hand until a close tool exists.
+- Never run adb with the phone unplugged. Tap coordinates: screenshot is 900x2000, real screen 1260x2800 (multiply by 1.4).
