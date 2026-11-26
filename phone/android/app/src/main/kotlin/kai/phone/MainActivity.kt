@@ -56,6 +56,7 @@ import kai.protocol.PairPayload
 import kai.protocol.PhoneClient
 import kai.protocol.PairResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -159,6 +160,7 @@ class MainActivity : FragmentActivity() {
                 macFp = ""
                 status = "Phone key was reset by Android. Run `agentic phone revoke` on the Mac, then pair again."
             } catch (e: Exception) {
+                if (Errors.isCancel(e)) throw e
                 status = "Locked: ${e.message}"
             }
         }
@@ -252,8 +254,11 @@ class MainActivity : FragmentActivity() {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
                                 val c = r.card
-                                if (c != null) { card = c; cardSeq = 0L }
-                                else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) { card = null; cardSeq = 0L }
+                                if (c != null) { tapGuard.release(c.id); card = c; cardSeq = 0L }  // the Mac shows it live again
+                                else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) {
+                                    if (!r.ok) card?.let { tapGuard.release(it.id) }
+                                    card = null; cardSeq = 0L
+                                }
                                 speechOut?.stop()  // drop a pending "still working"
                                 val spoken = r.spoken  // Part 6: the Mac decides; null means an old Mac, use say
                                 val fallback = r.say?.takeIf { it.isNotBlank() } ?: r.text ?: ""
@@ -267,6 +272,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 } catch (e: Exception) {
+                    if (Errors.isCancel(e)) throw e  // the poll was stopped on purpose: not an error
                     status = "Poll error: ${e.message}"
                     delay(5000)
                 }
@@ -305,7 +311,7 @@ class MainActivity : FragmentActivity() {
                 startPolling()
                 startStatusPings()
             } catch (e: Exception) {
-                status = "Pair failed: ${e.message}"
+                Errors.text("Pair failed", e)?.let { status = it }
             } finally { busy = false }
         }
     }
@@ -323,7 +329,7 @@ class MainActivity : FragmentActivity() {
                 manualPing = true
                 val seq = phone.ping("ping")
                 status = "Ping #$seq sent. The pong arrives when the Mac is awake."
-            } catch (e: Exception) { status = "Ping failed: ${e.message}" }
+            } catch (e: Exception) { Errors.text("Ping failed", e)?.let { status = it } }
         }
     }
 
@@ -421,17 +427,27 @@ class MainActivity : FragmentActivity() {
         })
     }
 
+    private val tapGuard = TapGuard()
+
     private fun tapCard(yes: Boolean) {
         val c = card ?: return
         if (cardSeq != 0L) return
+        when (tapGuard.check(c.id)) {
+            TapGuard.Verdict.IGNORE -> return
+            TapGuard.Verdict.ALREADY_SENT -> { status = "Already sent"; return }
+            TapGuard.Verdict.SEND -> {}
+        }
         cardSeq = -1L  // buttons off until the Mac answers
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val seq = phone.confirm(c.id, yes)
+                tapGuard.sent(c.id)
                 withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: " + if (yes) c.yesLabel else c.noLabel) }
             } catch (e: Exception) {
+                // A cancelled tap is not an error and the card must stay tappable.
+                withContext(NonCancellable + Dispatchers.Main) { cardSeq = 0L }
+                if (Errors.isCancel(e)) throw e
                 status = "Send failed: ${e.message}"
-                withContext(Dispatchers.Main) { cardSeq = 0L }
             }
         }
     }
@@ -458,8 +474,8 @@ class MainActivity : FragmentActivity() {
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) {
-                status = "Send failed: ${e.message}"
-                withContext(Dispatchers.Main) { onIt = false; mainHandler.removeCallbacks(stillWorking) }
+                Errors.text("Send failed", e)?.let { status = it }
+                withContext(NonCancellable) { withContext(Dispatchers.Main) { onIt = false; mainHandler.removeCallbacks(stillWorking) } }
             }
         }
     }
@@ -479,7 +495,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { setNote(kind, "Send failed: ${e.message}", true) }
+                Errors.text("Send failed", e)?.let { msgText -> withContext(Dispatchers.Main) { setNote(kind, msgText, true) } }
             }
         }
     }
