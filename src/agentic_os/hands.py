@@ -1048,6 +1048,14 @@ def join_verify(timeout: float = 5.0) -> None:
         t.join(max(0.0, end - time.monotonic()))
 
 
+def _build_waits_for_answer(target: dict) -> bool:
+    """True only while that job still has an open question. A dismissed or deleted one frees his next words."""
+    from . import builds
+    job = next((j for j in builds.list_jobs(brain_root(), str(target.get("project", "")))
+                if j.id == str(target.get("job_id", ""))), None)
+    return job is not None and job.status == builds.NEEDS_ANSWER
+
+
 def _answer_build(text: str, target: dict) -> int:
     """His reply to a build question: hand it to the build, say what happened."""
     from . import builds
@@ -1077,7 +1085,9 @@ def _run(text: str) -> int:
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
         if taken and isinstance(saved_payload, dict) and isinstance(saved_payload.get("build_answer"), dict):
-            return _answer_build(text, saved_payload["build_answer"])  # no model: the text IS the answer
+            if _build_waits_for_answer(saved_payload["build_answer"]):
+                return _answer_build(text, saved_payload["build_answer"])  # no model: the text IS the answer
+            taken, unsure_yes = None, False  # the build is gone or no longer asking: this is a new command
         try:
             t_model = _time.monotonic()
             reply = (decide(text, taken[0], saved_meta) if taken and saved_meta

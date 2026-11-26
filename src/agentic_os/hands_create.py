@@ -109,8 +109,7 @@ def _repo_files(name: str, slug: str, idea: str) -> dict[str, str]:
               "Run the tests: add the command here when the first tests exist.\n\n"
               "Rules:\n- Work in small blocks. Write the test first.\n- Never push. This repo has no remote.\n"
               "- Never touch files outside this folder.\n"
-              "- At the end of each block, update kai.md and next.md in ~/brain/kai/projects/"
-              f"{slug}/.\n")
+              "- Kai keeps kai.md and next.md in the brain. Never write them from a build.\n")
     return {"README.md": f"# {name}\n\n{idea}\n", "CLAUDE.md": claude,
             "future_plans.md": "# Future plans\n\n", ".gitignore": GITIGNORE}
 

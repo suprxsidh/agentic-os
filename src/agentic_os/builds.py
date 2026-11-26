@@ -204,6 +204,7 @@ RULES = ("Rules: work only on the current branch in this folder. Run the project
          "Run each Bash command as its own simple call (git add, git commit -m, node --check, tests). "
          "Never chain commands with && or ; or |: a chain is denied when any part needs approval. "
          "Ask for a command only if a simple call was really denied (for example node tools/x.js). "
+         "A node:test file runs with plain `node <file>`: never ask for `node --test`. "
          "Then stop and end your final message with `NEEDS_COMMAND: <one exact command>` "
          "(one line per command, at most 5, in order) then `WHY: <one short line>`. "
          "If a doubt blocks you, end with exactly one line `DOUBT: <one question>`. "
@@ -502,10 +503,11 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
             job.status = "running"
             _log(job, f"refused its command: {refused_why}")
             save_job(brain_root, job)
+            base = brief if brief is not None else _brief(job.request)  # keep what the build already knew
             return run_job(brain_root, project, job_id, notify, _refused=True, brief=(
-                f"{job.request}\n\nYour last NEEDS_COMMAND was refused: {refused_why} "
+                f"{base}\n\nYour last NEEDS_COMMAND was refused: {refused_why} "
                 f"Do not ask for it again. Finish the work another way, or end with one allowed "
-                f"command, or a `DOUBT:` line.\n\n{RULES}"))
+                f"command, or a `DOUBT:` line."))
     save_job(brain_root, job)
     doubt = marker[2]
     if doubt:  # the job has a question: it comes back as the manager's ask, in the room
@@ -658,7 +660,7 @@ def _check_step(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
             if len(rest) != 2:
                 return None, "node --check takes one script file."
         elif head == "node" and any(a.startswith("-") for a in rest):
-            return None, "node runs a script file with no options."
+            return None, "node runs a script file with no options. To run node:test tests, ask for `node <file>` with no flag."
         if head in ("python", "python3"):
             if rest[:2] in (["-m", "pytest"], ["-m", "ruff"]):
                 pass

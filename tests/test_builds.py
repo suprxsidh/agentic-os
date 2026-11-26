@@ -440,3 +440,11 @@ def test_bad_needs_command_twice_fails_with_reason(env, monkeypatch):
     builds.run_job(root, "proj", "ab", lambda t, b: None)
     j = builds.list_jobs(root, "proj")[0]
     assert j.status == "failed" and "not allowed" in j.summary and len(calls) == 2
+
+
+def test_refusal_retry_keeps_the_earlier_brief(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    calls = _cmd_runs(monkeypatch, ["NEEDS_COMMAND: rm -rf /\\nWHY: x", "all done"])
+    builds.run_job(root, "proj", "ab", lambda t, b: None, brief="Rules: x EARLIER OUTPUT: 9 passed")
+    assert "EARLIER OUTPUT: 9 passed" in " ".join(map(str, calls[1]))

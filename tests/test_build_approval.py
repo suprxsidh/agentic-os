@@ -449,10 +449,26 @@ def test_typed_answer_reaches_the_build_through_hands(tmp_path, monkeypatch):
     monkeypatch.setattr(hands, "brain_root", lambda: tmp_path)
     got = []
     monkeypatch.setattr(builds, "answer_question", lambda root, p, j, t, **k: got.append((p, j, t)) or (True, "Sent."))
+    builds.save_job(tmp_path, _job(status=builds.NEEDS_ANSWER, pending_question="Wood?"))
     hands_store.set_pending("Wood?", payload={"build_answer": {"project": "proj", "job_id": "a1"}, "ttl": 3600})
     assert hands._run("steel") == 0
     assert got == [("proj", "a1", "steel")]
     assert hands_store.take_pending_payload() is None  # spent
+
+
+def test_gone_build_question_does_not_swallow_a_new_command(tmp_path, monkeypatch):
+    from agentic_os import hands
+    monkeypatch.setenv("HANDS_PENDING_FILE", str(tmp_path / "pend.json"))
+    monkeypatch.setattr(hands, "brain_root", lambda: tmp_path)
+    got = []
+    monkeypatch.setattr(builds, "answer_question", lambda *a, **k: got.append(a) or (True, "Sent."))
+    hands_store.set_pending("Wood?", payload={"build_answer": {"project": "proj", "job_id": "gone"}, "ttl": 3600})
+    assert hands._build_waits_for_answer({"project": "proj", "job_id": "gone"}) is False
+    try:
+        hands._run("hello")
+    except Exception:
+        pass
+    assert got == []  # never sent to the dead build
 
 
 def test_build_pending_lives_an_hour_but_others_120s(tmp_path, monkeypatch):
