@@ -228,7 +228,7 @@ def test_doubt_becomes_manager_ask_and_notification(brain, spawns, monkeypatch):
     m = managers.load_manager(brain, "alpha", T)
     assert "wooden or steel" in m.ask and not m.acked
     assert sent and "needs you" in sent[0][1] and "wooden or steel" in sent[0][1]
-    assert builds.list_jobs(brain, "alpha")[0].status == "finished"
+    assert builds.list_jobs(brain, "alpha")[0].status == "needs answer"  # 2026-11-26: a DOUBT stops the job for an answer
 
 
 def test_no_doubt_no_ask(brain, spawns, monkeypatch):
