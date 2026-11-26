@@ -69,9 +69,9 @@ class VoiceSwapTest {
     }
 
     @Test
-    fun voiceOffersOnlyTheTwoFactoryMethods() {
+    fun voiceOffersOnlyTheFactoryMethodsAndWarmUp() {
         val names = Voice::class.java.declaredMethods.filter { !it.isSynthetic && !it.name.contains('$') }.map { it.name }.toSet()
-        assertEquals(setOf("input", "output"), names)
+        assertEquals(setOf("input", "output", "warmUp"), names)  // warmUp added by I8 (Piper preload); still only Voice.kt names engines
     }
 
     @Test
