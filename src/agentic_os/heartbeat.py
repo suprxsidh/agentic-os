@@ -60,6 +60,19 @@ def in_brief_window(now: datetime) -> bool:
     return start <= now.time() <= end
 
 
+def refresh_bands_daily(brain_root: Path, today: date, state: dict) -> None:
+    """Recompute every project band from dates, once a day. Zero model calls."""
+    if state.get("last_bands") == today.isoformat():
+        return
+    from .managers import refresh_bands
+
+    try:
+        refresh_bands(brain_root, today)
+        state["last_bands"] = today.isoformat()
+    except Exception:
+        pass  # housekeeping must never block the tick
+
+
 def run_tick(now: datetime, store, brain_root: Path, state_dir: Path, chain, events=()) -> None:
     state = load_state(state_dir)
     today: date = now.date()
@@ -68,6 +81,8 @@ def run_tick(now: datetime, store, brain_root: Path, state_dir: Path, chain, eve
         expire_loops(brain_root, today)
     except Exception:
         pass  # housekeeping must never block the tick
+
+    refresh_bands_daily(brain_root, today, state)
 
     findings = scan(store, brain_root, now, events)
     non_event = [(f.key, f.text) for f in findings if not f.key.startswith("event-")]

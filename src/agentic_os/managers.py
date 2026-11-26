@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-BANDS = ("active", "stale", "blocked", "completed", "hard_completed")
+BANDS = ("active", "cooling", "stale", "unknown", "blocked", "completed", "hard_completed")
+PINNED_BANDS = ("blocked", "completed", "hard_completed")  # only these beat dates
 _MAX_LIST = 8
 _KEYS = ("band", "last_contact", "last_reminded", "session_pending", "deferred",
          "deferred_text", "deferred_since", "suggested", "character", "personality",
@@ -43,6 +44,7 @@ class Manager:
     last_notified: datetime | None = None  # when the ask last reached his screen
     acked: bool = False  # he has seen the ask: repeats stop (the ask stays in the window)
     status_set: date | None = None  # the day he last gave this project a status (room v2 walk)
+    last_session: date | None = None  # last session end seen by a marker (band evidence)
 
 
 def default_character(project: str) -> str:
@@ -107,7 +109,10 @@ def render(m: Manager) -> str:
            f"last_notified: {m.last_notified.isoformat(timespec='seconds') if m.last_notified else 'never'}",
            f"acked: {'yes' if m.acked else 'no'}",
            f"status_set: {_fmt_d(m.status_set)}",
-           "", "## Pending asks"]
+           ]
+    if m.last_session:
+        out.append(f"last_session: {_fmt_d(m.last_session)}")
+    out += ["", "## Pending asks"]
     out += [f"- {_one_line(p)}" for p in m.pending[-_MAX_LIST:]]
     out += ["", "## Notes"]
     out += [f"- {n}" for n in list(dict.fromkeys(_one_line(n) for n in m.notes))[-_MAX_LIST * 4:]]
@@ -170,6 +175,8 @@ def parse(project: str, text: str, today: date) -> Manager | None:
                 m.acked = val == "yes"
             elif key == "status_set":
                 m.status_set = _d(val)
+            elif key == "last_session":
+                m.last_session = _d(val)
     return m if seen_band else None
 
 
@@ -355,6 +362,7 @@ def ingest_markers(brain_root: Path, today: date) -> list[str]:
         if m.band == "hard_completed":
             continue
         m.last_contact = today
+        m.last_session = today
         if m.band == "active":
             m.session_pending = True
         save_manager(brain_root, m)
@@ -930,6 +938,19 @@ def _last_commit_date(folder: str) -> date | None:
         return None
 
 
+def _folder_of(brain_root: Path, project: str) -> str:
+    """The project's folder: the note's Path line, else the shared resolver. '' when none."""
+    folder = project_paths(brain_root).get(project)
+    if folder and os.path.isdir(folder):
+        return folder
+    from . import project_files
+
+    try:
+        return project_files.resolve_folder(brain_root, project)
+    except (OSError, ValueError):
+        return folder or ""
+
+
 def last_touch(brain_root: Path, project: str) -> date | None:
     """Later of the last git commit and the brain note's modified date."""
     from datetime import datetime
@@ -939,10 +960,72 @@ def last_touch(brain_root: Path, project: str) -> date | None:
         days.append(datetime.fromtimestamp((brain_root / "projects" / f"{project}.md").stat().st_mtime).date())
     except OSError:
         pass
-    folder = project_paths(brain_root).get(project)
+    folder = _folder_of(brain_root, project)
     if folder and (c := _last_commit_date(folder)):
         days.append(c)
     return max(days) if days else None
+
+
+# --- computed band (block A2) --------------------------------------------------
+
+ACTIVE_DAYS = 14
+COOLING_DAYS = 30
+
+
+def band_for_days(days: int) -> str:
+    return "active" if days <= ACTIVE_DAYS else "cooling" if days <= COOLING_DAYS else "stale"
+
+
+def band_evidence(brain_root: Path, m: Manager) -> date | None:
+    """Newest of: last git commit (via the folder resolver), last session end, last build
+    start. None when the project has no folder or no dates. Note file dates do not count."""
+    folder = _folder_of(brain_root, m.project)
+    if not folder:
+        return None
+    from . import builds
+
+    days: list[date] = []
+    if c := _last_commit_date(folder):
+        days.append(c)
+    if m.last_session:
+        days.append(m.last_session)
+    try:
+        for job in builds.list_jobs(brain_root, m.project):
+            if d := _d(job.started[:10]):
+                days.append(d)
+    except (OSError, ValueError):
+        pass
+    return max(days) if days else None
+
+
+def computed_band(brain_root: Path, m: Manager, today: date) -> str | None:
+    """The band the dates give, or None when a pin (blocked, completed, hard_completed) wins."""
+    if m.band in PINNED_BANDS:
+        return None
+    touched = band_evidence(brain_root, m)
+    return "unknown" if touched is None else band_for_days(max((today - touched).days, 0))
+
+
+def band_disagreements(brain_root: Path, today: date) -> list[tuple[str, str, str]]:
+    """(project, stored band, computed band) for every unpinned manager that disagrees. Read-only."""
+    out = []
+    for m in list_managers(brain_root, today):
+        want = computed_band(brain_root, m, today)
+        if want is not None and want != m.band:
+            out.append((m.project, m.band, want))
+    return out
+
+
+def refresh_bands(brain_root: Path, today: date) -> list[tuple[str, str, str]]:
+    """Write the computed band into each unpinned manager file. Returns the changes."""
+    changes = band_disagreements(brain_root, today)
+    for project, _old, new in changes:
+        m = load_manager(brain_root, project, today)
+        if m.band in PINNED_BANDS:
+            continue
+        m.band = new
+        save_manager(brain_root, m)
+    return changes
 
 
 def seed(brain_root: Path, today: date) -> list[tuple[str, str, date]]:

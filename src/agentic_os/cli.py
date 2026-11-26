@@ -477,6 +477,9 @@ def main(argv: list[str] | None = None) -> int:
     p_pf.add_argument("slug", nargs="?")
     p_pf.add_argument("--json", action="store_true")
 
+    p_bands = sub.add_parser("bands", help="project bands vs git dates (read-only with --check)")
+    p_bands.add_argument("--check", action="store_true", required=True)
+
     p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
     p_mgr.add_argument("action", choices=["status", "seed", "reply", *_MEETING_VERBS])
     p_mgr.add_argument("project", nargs="?")
@@ -579,6 +582,14 @@ def main(argv: list[str] | None = None) -> int:
                 "active", "stale", "blocked", "done", "closed", "home"):
             ap.error(f"unknown reply word {args.word[0]!r}")
         return _managers_cmd(args)
+    if args.cmd == "bands":
+        from . import managers
+
+        rows = managers.band_disagreements(brain_root(), date.today())
+        for project, have, want in rows:
+            print(f"{project}: file says {have}, dates say {want}")
+        print(f"{len(rows)} bands disagree with git")
+        return 1 if rows else 0
     if args.cmd == "project-files":
         return _project_files_cmd(args)
     if args.cmd == "activity":
