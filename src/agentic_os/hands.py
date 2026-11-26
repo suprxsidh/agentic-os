@@ -1183,7 +1183,7 @@ def _run(text: str) -> int:
     card = (from_phone() and not reply["ask"] and bool(question)
             and any(x["tool"] == "whatsapp_send" for x in reply["steps"]) and question in line)
     if reply["ask"]:
-        phone_say(reply["ask"])
+        phone_say(reply["ask"], hands_spoken.for_question(reply["ask"]))
     elif card and (phone_spoken("Message ready, tap Send on the card") or phone_card()):
         phone_say(question, False)  # prepared, not sent: the phone shows the card, the tap sends
     elif wa:
@@ -1256,7 +1256,7 @@ def _ask_again(taken: tuple[str, float], payload: dict | None, meta: dict | None
     set_pending(question, now=taken[1], payload=payload, **(meta or {}))
     hands_trace.note(outcome="ask")
     print(question)
-    phone_say(question)
+    phone_say(question, hands_spoken.for_question(question))
     banner(question)
     return 0
 
@@ -1267,7 +1267,7 @@ def _ask_arg_error(question: str, ran_before: list[str]) -> int:
     hands_trace.note(outcome="ask")
     note = f" Already ran: {'; '.join(ran_before)}" if ran_before else ""
     print(question + note)
-    phone_say(question)
+    phone_say(question, hands_spoken.for_question(question))
     banner(question + note)
     return 0
 

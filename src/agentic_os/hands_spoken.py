@@ -91,6 +91,18 @@ def for_words(say: str, fallback: str = FAIL_FALLBACK) -> str:
     return cap(say, fallback)
 
 
+def for_question(question: str) -> str:
+    """A question that needs his answer: speak the question sentence, never the example after it.
+    Cut to 12 words from the start when longer. Never the failure line."""
+    q = _clean(question)
+    if not q:
+        return ASK_FALLBACK
+    sentences = [s.strip() for s in q.replace("? ", "?\n").replace(". ", ".\n").replace("! ", "!\n").split("\n") if s.strip()]
+    pick = next((s for s in sentences if s.endswith("?")), sentences[0])
+    words = _clean(pick).split()
+    return " ".join(words[:MAX_WORDS]) if words else ASK_FALLBACK
+
+
 def for_steps(ran: list[tuple], partial: bool = False, extra: str = "") -> str:
     """Spoken sentence for the steps that ran. Caller handles the tone-only case first."""
     parts = []

@@ -143,3 +143,36 @@ def test_mac_reply_carries_spoken_field_empty_for_tone_only(env):
     reply = phone_link._spoken_for("", True, "paused", "Heard: x")
     assert reply == ""
     assert phone_link._spoken_for("Message ready", False, "x", "y") == "Message ready"
+
+
+# Real failing case (phone_log seq 463): a long ask spoke the generic failure line.
+LONG_ASK = ("Which project should the kai.md and manager.md files go in? "
+            "For example agentic-os, or should I start a new folder?")
+
+
+def test_ask_speaks_the_question_part_not_the_failure_line(env, capsys):
+    _decide(env, [], ask=LONG_ASK)
+    s = _spoken(capsys)
+    assert s == "Which project should the kai.md and manager.md files go in?"
+    assert hands_spoken.FAIL_FALLBACK not in s
+
+
+def test_ask_keeps_pending_so_the_answer_continues(env, capsys):
+    _decide(env, [], ask=LONG_ASK)
+    _spoken(capsys)
+    assert hands.take_pending() == LONG_ASK  # the full question is kept for the answer
+
+
+def test_long_question_is_cut_to_cap_keeping_the_start():
+    q = "Do you want me to move all of the old notes from the downloads folder into the archive folder now?"
+    s = hands_spoken.for_question(q)
+    assert s and _words(s) <= 12 and s.startswith("Do you want me to move")
+
+
+def test_question_picks_question_sentence_not_example():
+    s = hands_spoken.for_question("Sure. Which file? For example a.txt or b.txt, or something else entirely please?")
+    assert s == "Which file?"
+
+
+def test_empty_question_uses_ask_fallback():
+    assert hands_spoken.for_question("  ") == hands_spoken.ASK_FALLBACK
