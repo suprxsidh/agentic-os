@@ -274,6 +274,9 @@ def start_job(brain_root: Path, project: str, request: str, model: str, now: str
     if managers.is_een(brain_root, project):
         raise PermissionError(f"{project} is a work project; Kai does not build it")
     path = folder or managers.project_paths(brain_root).get(project)
+    if not path:  # no Path line: the same resolver the proposal step uses (import avoids a cycle)
+        from . import room_router
+        path = room_router.project_folder(brain_root, project)
     if not path:
         raise ValueError(f"no folder known for project {project}")
     if not dispatch.is_allowed_project_path(Path(path)):
