@@ -1,0 +1,43 @@
+# rsync exclude list for brain_backup.sh. Default-deny: anything risky stays out.
+# Patterns starting with / are anchored at the root of ~/brain.
+
+# Live git history. The backup gets a fresh history instead.
+/.git/
+.git
+
+# EEN work content. Must never reach a personal account.
+/tasks/work.md
+/projects/eagle-eye-networks.md
+/projects/videosearch.md
+/projects/blue-ocean.md
+# Generated copies of work projects (videosearch, Blue Ocean).
+/graphify/videosearch/
+/graphify/blue-ocean/
+
+# All scripts: jira-run, jira-run.bak-*, eta-agent-hook may hold tokens or work logic.
+/bin/
+
+# Old copies, trash and ledger backups: unknown content, not worth the risk.
+/_backup-*
+/_trash-*
+/_ledger-backup
+/backups/
+
+# Generated graph output and logs: large, noisy, may quote source code.
+graphify-out/
+/logs/
+
+# Kai raw transcripts and activity log: private, already gitignored in the live repo.
+/kai/sessions/
+/kai/activity/
+
+# macOS noise.
+.DS_Store
+
+# Lock files.
+*.lock
+
+# agentd bookkeeping (nudge/marker files). No backup value, noisy in scans.
+/.sync-state/
+# Kai code/test snapshots: copies of source, may hold work text or keys.
+/kai/snapshots/
