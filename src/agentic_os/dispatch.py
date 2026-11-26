@@ -487,6 +487,7 @@ def sandboxed_env(sandbox_tmp: Path) -> dict[str, str]:
 # ports are refused by the kernel.
 NETWORK_OPEN = "open"
 NETWORK_WEB = "web"
+NETWORK_NONE = "none"  # nothing at all: approved phone commands run with this
 
 
 def _network_rules(mode: str) -> list[str]:
@@ -505,6 +506,8 @@ def _network_rules(mode: str) -> list[str]:
             '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
             "(allow system-socket)",
         ]
+    if mode == NETWORK_NONE:
+        return []  # profile is (deny default): no rule means no network
     raise ValueError(f"unknown network mode {mode!r}")
 
 

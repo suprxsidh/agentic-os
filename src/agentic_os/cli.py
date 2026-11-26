@@ -496,6 +496,11 @@ def main(argv: list[str] | None = None) -> int:
     p_inb.add_argument("--json", action="store_true", help="list: accepted, output is always JSON")
     p_inb.add_argument("--via", default="room", choices=["room", "phone"])
 
+    p_ba = sub.add_parser("build-ask", help="put a build job into 'needs approval' (sends the phone card)")
+    p_ba.add_argument("job_id")
+    p_ba.add_argument("--command", required=True)
+    p_ba.add_argument("--why", default="")
+
     p_kai = sub.add_parser("kai", help="Kai speaks first: the evening card (JSON)")
     p_kai.add_argument("action", choices=["opening"])
     p_kai.add_argument("--force", action="store_true", help="show it even if already shown tonight")
@@ -594,6 +599,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{project}: file says {have}, dates say {want}")
         print(f"{len(rows)} bands disagree with git")
         return 1 if rows else 0
+    if args.cmd == "build-ask":
+        from . import builds
+
+        try:
+            job = builds.ask_approval(brain_root(), args.job_id, args.command, args.why)
+        except ValueError as e:
+            print(e)
+            return 1
+        print(f"{job.project}-{job.id}: needs approval ({job.pending_command})")
+        return 0
     if args.cmd == "project-files":
         return _project_files_cmd(args)
     if args.cmd == "project-refresh":

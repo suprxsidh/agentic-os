@@ -53,8 +53,18 @@ def set_pending(question: str, now: float | None = None, payload: dict | None = 
     _write_json(_kai_file("HANDS_PENDING_FILE", "hands_pending.json"), data)
 
 
+def _ttl(data) -> float:
+    """Seconds a pending question lives: 120, or the payload's own `ttl` (a build question: up to 1 hour)."""
+    pay = data.get("payload") if isinstance(data, dict) else None
+    try:
+        t = float(pay.get("ttl")) if isinstance(pay, dict) and "ttl" in pay else PENDING_TTL_S
+    except (TypeError, ValueError):
+        return PENDING_TTL_S
+    return min(max(t, PENDING_TTL_S), 3600.0)
+
+
 def _fresh(data, now: float | None):
-    """Return (question, asked_at) of a pending dict if under 120 s old, else None."""
+    """Return (question, asked_at) of a pending dict if under its TTL (120 s unless the payload says more), else None."""
     if not isinstance(data, dict) or not isinstance(data.get("question"), str):
         return None
     now = now if now is not None else time.time()
@@ -62,7 +72,7 @@ def _fresh(data, now: float | None):
         asked = float(data.get("asked_at", 0))
     except (TypeError, ValueError):
         return None
-    return (data["question"], asked) if 0 <= now - asked <= PENDING_TTL_S else None
+    return (data["question"], asked) if 0 <= now - asked <= _ttl(data) else None
 
 
 def take_pending_full(now: float | None = None) -> tuple[str, float] | None:
@@ -93,7 +103,7 @@ def take_pending_payload(now: float | None = None) -> dict | None:
         asked = float(data.get("asked_at", 0))
     except (TypeError, ValueError):
         return None
-    return data["payload"] if 0 <= now - asked <= PENDING_TTL_S else None
+    return data["payload"] if 0 <= now - asked <= _ttl(data) else None
 
 
 def peek_sendable_question(now: float | None = None) -> str | None:

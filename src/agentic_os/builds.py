@@ -3,14 +3,19 @@ named <project>-<id>.md. Open jobs (running, finished, failed) block Kai from
 saying a project is done. No network."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import uuid
+from datetime import datetime
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -18,8 +23,10 @@ from agentic_os import dispatch, managers
 from agentic_os.managers import _check_name
 
 WAITING = "waiting for you"  # a plan he has not said yes to; no branch, no process
-STATUSES = ("running", "finished", "failed", "ready", "stopped", WAITING)
-OPEN_STATUSES = ("running", "finished", "failed")
+NEEDS_APPROVAL = "needs approval"  # the build asked for one exact command; a tap on the phone answers
+NEEDS_ANSWER = "needs answer"      # the build asked a question; a typed answer continues it
+STATUSES = ("running", "finished", "failed", "ready", "stopped", WAITING, NEEDS_APPROVAL, NEEDS_ANSWER)
+OPEN_STATUSES = ("running", "finished", "failed", NEEDS_APPROVAL, NEEDS_ANSWER)
 _BUILD = re.compile(r"^\s*BUILD(?:\s+(sonnet|opus))?\s*:\s*(\S.*?)\s*$", re.I | re.S)
 
 
@@ -36,6 +43,16 @@ class Job:
     pid: int = 0
     started: str = ""
     summary: str = ""
+    pending_command: str = ""   # the one command the build asked to run (exact string, run as stored)
+    pending_why: str = ""
+    pending_question: str = ""
+    spent_usd: float = 0.0      # cumulative over the first run and every resume
+    round: int = 0              # how many runs have ended; a new round earns a new card
+    commits: int = -1           # commits on the job branch at the last end; -1 = unknown
+    dirty: int = 0              # 1 = uncommitted changes in the worktree
+    tests: str = ""             # best-effort test line from the build's final message
+    last_output: str = ""       # last approved command output (max 4 KB) or his typed answer
+    log: str = ""               # time-stamped approvals and results
 
 
 def builds_dir(brain_root: Path) -> Path:
@@ -58,6 +75,13 @@ def render(j: Job) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _num(raw, kind, default):
+    try:
+        return kind(raw) if raw not in (None, "") else default
+    except ValueError:
+        return default
+
+
 def parse(text: str) -> Job | None:
     """None when the text is not a usable job file."""
     vals: dict[str, str] = {}
@@ -74,7 +98,13 @@ def parse(text: str) -> Job | None:
                    status=vals["status"], model=vals.get("model", "sonnet"),
                    cap_usd=float(vals.get("cap_usd") or 0), branch=vals.get("branch", ""),
                    worktree=vals.get("worktree", ""), pid=int(vals.get("pid") or 0),
-                   started=vals.get("started", ""), summary=vals.get("summary", ""))
+                   started=vals.get("started", ""), summary=vals.get("summary", ""),
+                   pending_command=vals.get("pending_command", ""), pending_why=vals.get("pending_why", ""),
+                   pending_question=vals.get("pending_question", ""),
+                   spent_usd=_num(vals.get("spent_usd"), float, 0.0), round=_num(vals.get("round"), int, 0),
+                   commits=_num(vals.get("commits"), int, -1), dirty=_num(vals.get("dirty"), int, 0),
+                   tests=vals.get("tests", ""), last_output=vals.get("last_output", ""),
+                   log=vals.get("log", ""))
     except ValueError:
         return None
 
@@ -138,6 +168,7 @@ def open_jobs(brain_root: Path, project: str) -> list[Job]:
         if job.status == "running" and not _alive(job.pid):
             job.status = "failed"
             job.summary = job.summary or "build process died"
+            job.round += 1
             try:
                 save_job(brain_root, job)
             except (OSError, ValueError):
@@ -168,9 +199,25 @@ DENIED_TOOLS = ("Bash(git -*)", "Bash(git *push*)", "Bash(git config*)", "Bash(g
                 "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
                 "Bash(rm -rf*)")
 RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
-         "Commit your work. Never push. If a doubt blocks you, stop and make your last line "
-         "`DOUBT: <your question>`. End with a 3-line summary.")
+         "Commit your work. Never push. If you need a command you cannot run (for example node), "
+         "stop and end your final message with exactly these two lines: "
+         "`NEEDS_COMMAND: <one exact command>` then `WHY: <one short line>`. "
+         "If a doubt blocks you, end with exactly one line `DOUBT: <one question>`. "
+         "Otherwise end with a 3-line summary.")
 _DOUBT = re.compile(r"^\s*DOUBT:\s*(\S.*?)\s*$", re.M)
+_NEEDS = re.compile(r"^\s*NEEDS_COMMAND:\s*(\S.*?)\s*$", re.M)
+_WHY = re.compile(r"^\s*WHY:\s*(\S.*?)\s*$", re.M)
+_TESTS = re.compile(r"\b(\d+ passed(?:, \d+ (?:failed|skipped|errors?|warnings?))*)")
+
+
+def parse_markers(text: str) -> tuple[str, str, str]:
+    """(command, why, question) from the build's final message. This is the model's output, not his
+    speech. A command wins over a question. An old `DOUBT: May I run <cmd>` stays a question only."""
+    found = _NEEDS.findall(text or "")
+    if found:
+        why = _WHY.findall(text)
+        return _one_line(found[-1])[:300], (_one_line(why[-1])[:200] if why else ""), ""
+    return "", "", doubt_of(text)
 
 
 def doubt_of(text: str) -> str:
@@ -228,14 +275,14 @@ def claude_sandbox_rules() -> list[str]:
     return rules
 
 
-def sandboxed_build_command(job: Job, brief: str) -> tuple[list[str], dict[str, str]]:
+def sandboxed_build_command(job: Job, brief: str, budget: float | None = None) -> tuple[list[str], dict[str, str]]:
     """(argv, env) for the build run, confined to the job's worktree.
 
     Network is web-only (HTTPS, DNS, loopback): claude must reach its API, and
     nothing else a build needs is more than HTTPS. ssh and odd ports are refused.
     """
     argv, sandbox_tmp = dispatch.confined_argv(
-        build_command(job, brief), Path(job.worktree),
+        build_command(job, brief, budget), Path(job.worktree),
         extra_rules=claude_sandbox_rules(), network=dispatch.NETWORK_WEB)
     env = _job_env()
     env["TMPDIR"] = str(sandbox_tmp)
@@ -248,9 +295,10 @@ def sandboxed_build_command(job: Job, brief: str) -> tuple[list[str], dict[str, 
     return argv, env
 
 
-def build_command(job: Job, brief: str) -> list[str]:
+def build_command(job: Job, brief: str, budget: float | None = None) -> list[str]:
+    cap = CAPS[job.model] if budget is None else budget
     return [_claude_binary(), "-p", brief, "--model", job.model,
-            "--max-budget-usd", str(CAPS[job.model]),
+            "--max-budget-usd", f"{cap:g}",
             "--permission-mode", "acceptEdits",
             "--allowedTools", *ALLOWED_TOOLS,
             "--disallowedTools", *DENIED_TOOLS,
@@ -340,12 +388,56 @@ def _find(brain_root: Path, project: str, job_id: str) -> Job:
     raise ValueError(f"no job {project}-{job_id}")
 
 
-def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
-    job = _find(brain_root, project, job_id)
-    doubt = ""
+def _git_out(worktree: str, *args: str) -> str | None:
     try:
-        argv, env = sandboxed_build_command(job, _brief(job.request))
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", worktree, *args],
+                           capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    return r.stdout if getattr(r, "returncode", 1) == 0 and isinstance(r.stdout, str) else None
+
+
+def _git_stats(job: Job) -> tuple[int, int]:
+    """(commits on the job branch that no other branch has, 1 if uncommitted changes). (-1, 0) = unknown."""
+    if not job.worktree or not job.branch or not os.path.isdir(job.worktree):
+        return -1, 0
+    n = _git_out(job.worktree, "rev-list", "--count", "HEAD", "--not",
+                 f"--exclude=refs/heads/{job.branch}", "--branches")
+    st = _git_out(job.worktree, "status", "--porcelain")
+    try:
+        return int((n or "").strip()), 1 if (st or "").strip() else 0
+    except ValueError:
+        return -1, 0
+
+
+def stats_line(job: Job) -> str:
+    if job.commits < 0:
+        return ""
+    bits = ["nothing committed" if job.commits == 0 else f"{job.commits} commit{'s' * (job.commits != 1)}"]
+    if job.dirty:
+        bits.append("uncommitted changes")
+    if job.tests:
+        bits.append(f"tests: {job.tests}")
+    return ", ".join(bits)
+
+
+def _log(job: Job, msg: str) -> None:
+    job.log = _one_line(f"{job.log} ;; {datetime.now().isoformat(timespec='seconds')} {msg}".strip(" ;"))[-1500:]
+
+
+def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | None = None) -> int:
+    """Run (or, with `brief`, resume) the build. The $5/$10 cap is cumulative over every run."""
+    job = _find(brain_root, project, job_id)
+    marker = ("", "", "")
+    cost, subtype, ran = 0.0, "", False
+    budget = CAPS.get(job.model, 5) - job.spent_usd
+    try:
+        if brief is not None and budget < 0.25:
+            raise _CapHit(f"hit the ${CAPS[job.model]} cap")
+        argv, env = sandboxed_build_command(job, brief if brief is not None else _brief(job.request), budget)
         r = subprocess.run(argv, cwd=job.worktree, capture_output=True, text=True, env=env)
+    except _CapHit as e:
+        job.status, job.summary, code = "failed", str(e), 1
     except RuntimeError as e:  # no sandbox-exec: fail closed, never run unconfined
         job.status, job.summary, code = "failed", _one_line(f"build not confined: {e}")[:300], 125
     except FileNotFoundError:
@@ -353,34 +445,56 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
     except OSError as e:
         job.status, job.summary, code = "failed", f"could not run claude: {type(e).__name__}", 126
     else:
-        code = r.returncode
+        code, ran = r.returncode, True
         out = r.stdout or ""
         try:
             data = json.loads(out)
             text = str(data.get("result", out)) if isinstance(data, dict) else out
+            if isinstance(data, dict):
+                cost = _num(data.get("total_cost_usd"), float, 0.0)
+                subtype = str(data.get("subtype") or "")
         except ValueError:
             text = out
-        doubt = doubt_of(text)
+        marker = parse_markers(text) if code == 0 else ("", "", "")
+        tests = _TESTS.findall(text)
+        if tests:
+            job.tests = tests[-1]
         text = _one_line(text)[-300:]
         if code == 0:
             job.status, job.summary = "finished", text
+            if marker[0]:
+                job.status = NEEDS_APPROVAL
+                job.pending_command, job.pending_why, job.pending_question = marker[0], marker[1], ""
+            elif marker[2]:
+                job.status = NEEDS_ANSWER
+                job.pending_command, job.pending_why, job.pending_question = "", "", marker[2]
         else:
             job.status = "failed"
             job.summary = _one_line(f"claude exited with code {code}: {text}")[-300:]
+            if "budget" in subtype:
+                job.summary = f"hit the ${CAPS.get(job.model, 5)} cap. {text}"[-300:]
+    job.spent_usd = round_usd(job.spent_usd + cost)
+    job.round += 1
+    if ran:
+        job.commits, job.dirty = _git_stats(job)
     save_job(brain_root, job)
+    doubt = marker[2]
     if doubt:  # the job has a question: it comes back as the manager's ask, in the room
         try:
             managers.set_ask(brain_root, project, f"My build has a doubt: {doubt}")
         except (OSError, ValueError):
             pass
     try:
-        notify(f"Kai: {project}", f"Build needs you: {doubt}" if doubt
-               else f"Build {job.status}: {job.request[:80]}")
+        if job.status == NEEDS_APPROVAL:
+            msg = f"Build needs approval: {job.pending_command}"
+        else:
+            msg = f"Build needs you: {doubt}" if doubt else f"Build {job.status}: {job.request[:80]}"
+        notify(f"Kai: {project}", msg)
     except Exception:
         pass
     try:
         from . import ntfy
-        if doubt:
+        if doubt or job.status == NEEDS_APPROVAL:
             ntfy.alert_ask()
         elif job.status == "failed":
             ntfy.alert_failed()
@@ -389,6 +503,212 @@ def run_job(brain_root: Path, project: str, job_id: str, notify) -> int:
     except Exception:
         pass
     return code
+
+
+class _CapHit(Exception):
+    pass
+
+
+def round_usd(x: float) -> float:
+    return round(float(x), 4)
+
+
+# ---- phone approval: validate, run in the sandbox, resume -----------------------------
+CMD_TIMEOUT_S = 120
+OUT_MAX = 4096
+_META = set(";|&<>$`\n\r()\\")
+_GIT_SUBS = {"status", "diff", "log", "add", "commit", "checkout"}
+_GIT_BAD = ("-c", "-C", "--exec-path", "--git-dir", "--work-tree", "--upload-pack", "--receive-pack",
+            "--config", "--output", "--ext-diff", "--no-index")
+_PLAIN = {"node", "python3", "python", "pytest", "ruff"}
+_SCRIPT = re.compile(r"^[A-Za-z0-9:_-]+$")
+
+
+def validate_command(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
+    """(argv, "") when `cmd` is one allowed command with every path inside the worktree, else
+    (None, plain reason). No shell is ever used, so no metacharacter is accepted."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None, "There is no command."
+    if len(cmd) > 300:
+        return None, "The command is too long."
+    if any(ch in _META for ch in cmd):
+        return None, "The command has a shell character (; | & > < $ ` or a bracket). Only one plain command runs."
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return None, "The command has an open quote."
+    if not argv:
+        return None, "There is no command."
+    head, rest = argv[0], argv[1:]
+    if head == "git":
+        if not rest or rest[0] not in _GIT_SUBS:
+            return None, "Only git status, diff, log, add, commit and checkout -b are allowed."
+        if any(a in _GIT_BAD or a.startswith(tuple(b + "=" for b in _GIT_BAD)) for a in rest):
+            return None, "That git option is not allowed."
+        if rest[0] == "checkout" and not (len(rest) == 3 and rest[1] == "-b"):
+            return None, "Only git checkout -b <new branch> is allowed."
+    elif head == "npm":
+        if rest[:1] == ["test"]:
+            pass
+        elif rest[:1] == ["run"] and len(rest) >= 2 and _SCRIPT.match(rest[1]):
+            pass
+        else:
+            return None, "Only npm test and npm run <script> are allowed (no network, no install)."
+    elif head in _PLAIN:
+        if head == "node" and any(a.startswith("-") for a in rest):
+            return None, "node runs a script file with no options."
+        if head in ("python", "python3"):
+            if rest[:2] in (["-m", "pytest"], ["-m", "ruff"]):
+                pass
+            elif not rest or rest[0].startswith("-"):
+                return None, "python runs a script file or -m pytest only."
+    else:
+        return None, f"{head!r} is not an allowed command."
+    wt = worktree.resolve()
+    for a in rest:
+        if a.startswith("-"):
+            if "=" not in a:
+                continue
+            a = a.split("=", 1)[1]
+            if not a:
+                continue
+        if a.startswith("~"):
+            return None, f"{a!r} points outside the build folder."
+        try:
+            r = (wt / a).resolve()
+        except (OSError, RuntimeError):
+            return None, f"{a!r} cannot be resolved."
+        if r != wt and wt not in r.parents:
+            return None, f"{a!r} is outside the build folder (worktree)."
+    return argv, ""
+
+
+def _truncate(text: str) -> str:
+    t = text or ""
+    return t if len(t) <= OUT_MAX else t[-OUT_MAX:]
+
+
+def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess.run) -> tuple[bool, str]:
+    """Run the approved command: only the string stored in the job, validated again, no shell, inside the
+    sandbox (writes to the worktree and temp only, no network), 120 s, output cut to 4 KB and saved."""
+    if not job.pending_command or cmd != job.pending_command:
+        return False, "That is not the approved command."
+    wt = Path(job.worktree)
+    argv, why = validate_command(cmd, wt)
+    if argv is None:
+        return False, why
+    env = _job_env()
+    exe = shutil.which(argv[0], path=env["PATH"])
+    if not exe:
+        return False, f"{argv[0]} is not installed."
+    try:
+        sbx, sandbox_tmp = dispatch.confined_argv([exe, *argv[1:]], wt, network=dispatch.NETWORK_NONE)
+    except (RuntimeError, OSError) as e:
+        return False, _one_line(f"not confined: {e}")[:200]
+    env["TMPDIR"] = str(sandbox_tmp)
+    env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
+               GIT_CONFIG_VALUE_0="", GIT_TERMINAL_PROMPT="0")
+    try:
+        r = runner(sbx, cwd=str(wt), capture_output=True, text=True, env=env, timeout=CMD_TIMEOUT_S,
+                   shell=False, stdin=subprocess.DEVNULL)
+        rc = r.returncode
+        out = _truncate((r.stdout or "") + (r.stderr or ""))
+    except subprocess.TimeoutExpired as e:
+        rc, out = -1, _truncate(f"timed out after {CMD_TIMEOUT_S} s. " + str(e.stdout or ""))
+    except OSError as e:
+        rc, out = -1, f"could not run: {type(e).__name__}"
+    fresh = next((j for j in list_jobs(brain_root, job.project) if j.id == job.id), job)
+    fresh.last_output = _truncate(_one_line(out))
+    _log(fresh, f"ran {cmd!r} rc={rc}")
+    save_job(brain_root, fresh)
+    return rc == 0, out if rc == 0 else f"exit {rc}: {out}"
+
+
+def resume_brief(job: Job, output: str | None = None) -> str:
+    out = _truncate(output if output is not None else job.last_output)
+    return (f"{job.request}\n\nThe command `{job.pending_command}` was approved and ran. "
+            f"Its output (cut to 4 KB):\n{out}\n\nNow finish the work, run the tests and commit.\n\n{RULES}")
+
+
+def answer_brief(job: Job) -> str:
+    return (f"{job.request}\n\nYou asked: {job.pending_question}\nHis answer: {job.last_output}\n\n"
+            f"Continue, finish the work, run the tests and commit.\n\n{RULES}")
+
+
+def approve_and_resume(brain_root: Path, project: str, job_id: str, notify) -> int:
+    """Runner for an approved command: run it, then resume the build in the same worktree and branch."""
+    job = _find(brain_root, project, job_id)
+    cmd = job.pending_command
+    ok, out = run_approved_command(brain_root, job, cmd)
+    job = _find(brain_root, project, job_id)
+    if not ok:
+        job.status, job.summary = "failed", _one_line(f"approved command failed: {out}")[:300]
+        job.pending_command = job.pending_why = ""
+        job.round += 1
+        job.commits, job.dirty = _git_stats(job)
+        save_job(brain_root, job)
+        try:
+            notify(f"Kai: {project}", f"Build stopped: the approved command failed.")
+        except Exception:
+            pass
+        return 1
+    brief = resume_brief(job, out)
+    job.pending_command = job.pending_why = ""
+    save_job(brain_root, job)
+    return run_job(brain_root, project, job_id, notify, brief=brief)
+
+
+def resume_after_answer(brain_root: Path, project: str, job_id: str, notify) -> int:
+    job = _find(brain_root, project, job_id)
+    brief = answer_brief(job)
+    job.pending_question = ""
+    save_job(brain_root, job)
+    return run_job(brain_root, project, job_id, notify, brief=brief)
+
+
+def _spawn_runner(brain_root: Path, job: Job, verb: str, spawn) -> None:
+    """Start the detached runner; on failure put the job back and re-raise."""
+    proc = spawn([sys.executable, "-m", "agentic_os.builds", verb, job.project, job.id],
+                 start_new_session=True, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fresh = next((j for j in list_jobs(brain_root, job.project) if j.id == job.id), job)
+    if fresh.status == "running":
+        fresh.pid = proc.pid
+        save_job(brain_root, fresh)
+
+
+def answer_question(brain_root: Path, project: str, job_id: str, text: str, spawn=None) -> tuple[bool, str]:
+    """His typed answer to a build question: store it and resume the build. Once per question."""
+    spawn = spawn or subprocess.Popen
+    job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
+    if job is None or job.status != NEEDS_ANSWER:
+        return False, "That build question is old."
+    answer = _one_line(text)[:500]
+    if not answer:
+        return False, "I heard no answer."
+    job.status, job.last_output, job.pid = "running", answer, os.getpid()
+    _log(job, f"answered {answer!r}")
+    save_job(brain_root, job)
+    try:
+        _spawn_runner(brain_root, job, "resume", spawn)
+    except Exception as e:
+        job.status = NEEDS_ANSWER
+        save_job(brain_root, job)
+        return False, f"Could not continue the build: {type(e).__name__}"
+    return True, f"Sent your answer. The {project} build continues."
+
+
+def ask_approval(brain_root: Path, job_id: str, command: str, why: str) -> Job:
+    """Put an existing job into `needs approval` (for `agentic build-ask`). A new round means a new card."""
+    job = next((j for j in list_jobs(brain_root) if j.id == job_id), None)
+    if job is None:
+        raise ValueError(f"no job {job_id}")
+    job.status, job.pending_command, job.pending_why = NEEDS_APPROVAL, _one_line(command), _one_line(why)
+    job.pending_question = ""
+    job.round += 1
+    save_job(brain_root, job)
+    return job
 
 
 # ---- room v2: a plan waits for his yes, then it becomes a real job --------------
@@ -472,7 +792,9 @@ def stop_job(brain_root: Path, project: str) -> str:
         except (ProcessLookupError, PermissionError):
             pass
     job.status = "stopped"
-    job.summary = job.summary or "stopped by user"
+    job.summary = "stopped by user"
+    job.round += 1
+    job.commits, job.dirty = _git_stats(job)
     save_job(brain_root, job)
     return f"stopped build {project}-{job.id}"
 
@@ -482,6 +804,8 @@ def mark_ready(brain_root: Path, project: str) -> str:
     if not jobs:
         return "no build job to mark ready"
     for status, msg in (("running", f"build for {project} is still running; not ready"),
+                        (NEEDS_APPROVAL, f"build for {project} waits for your approval; not ready"),
+                        (NEEDS_ANSWER, f"build for {project} waits for your answer; not ready"),
                         ("failed", f"build for {project} failed; not ready")):
         if any(j.status == status for j in jobs):
             return msg
@@ -517,37 +841,116 @@ def _save_cards(brain_root: Path, cards: dict) -> None:
     os.replace(tmp, p)
 
 
+_MD = re.compile(r"[*_`#>]+|:\*\*")
+
+
+def clean_line(text: str, n: int = 120) -> str:
+    """One plain line from a build's summary: no markdown, no stop markers, cut at n."""
+    t = re.split(r"\b(?:NEEDS_COMMAND|WHY|DOUBT):", text or "")[0]
+    return _one_line(_MD.sub("", t))[:n].rstrip(" ,;:-")
+
+
+def card_kind(job: Job) -> str | None:
+    """Which card this job's current end state needs, or None (no card: running, ready, old or quiet)."""
+    if job.status == WAITING:
+        return "build_start"
+    if job.status == NEEDS_APPROVAL:
+        return "build_command" if job.pending_command else None
+    if job.status == NEEDS_ANSWER:
+        return "build_question" if job.pending_question else None
+    if job.status == "finished":  # Ready only when the branch holds a commit; unknown (-1) keeps the old card
+        return "build_info" if job.commits == 0 else "build_ready"
+    if job.status == "failed":
+        return "build_info" if job.round > 0 else None
+    if job.status == "stopped":
+        return "build_info" if job.round > 0 and job.summary.startswith("stopped") else None
+    return None
+
+
 def card_text(job: Job, kind: str) -> str:
     if kind == "build_start":
         return f"{job.request.split(' | Plan:')[0][:200]}\n{CARD_PLAN}"
-    return f"Build finished: {job.summary[:200] or job.request[:100]}\nMark it ready for review?"
+    if kind == "build_command":
+        return f"Run: {job.pending_command[:200]}\nWhy: {job.pending_why[:120] or 'not given'}\nNo network, this build folder only."
+    if kind == "build_question":
+        return f"{job.pending_question[:250]}\nType your answer below."
+    stats = stats_line(job)
+    if kind == "build_ready":
+        what = clean_line(job.summary) or job.request[:100]
+        return f"Build finished: {what}\n{stats}\nMark it ready for review?".replace("\n\n", "\n")
+    # build_info: one line from parsed fields, never the raw summary
+    if job.status == "finished":
+        q = doubt_of(job.summary)
+        line = "Build stopped, nothing committed" + (f". It asked: {q[:150]}" if q else "")
+        line += ". Say what to do next." if q else "."
+    elif job.status == "stopped":
+        line = "Build stopped by you" + (f" ({stats})" if stats else "") + "."
+    elif "cap" in job.summary.lower()[:40]:
+        line = job.summary.split(".")[0][:100].capitalize() + (f" ({stats})" if stats else "") + "."
+    else:
+        line = "Build failed: " + (clean_line(job.summary, 140) or "no reason given") + (f" ({stats})" if stats else "")
+    return line
 
 
 def card_question(card: dict) -> str:
     """The question Kai speaks with a card. Short, one sentence."""
     from . import hands_spoken
-    q = (f"Start the build for {card['to']}?" if card["kind"] == "build_start"
-         else f"{card['to']} build is done. Mark it ready?")
+    k, to = card["kind"], card["to"]
+    q = {"build_start": f"Start the build for {to}?",
+         "build_command": f"{to} build wants to run a command. Approve?",
+         "build_question": f"The {to} build has a question.",
+         "build_info": f"The {to} build stopped."}.get(k, f"{to} build is done. Mark it ready?")
     return hands_spoken.for_question(q)
 
 
+@contextlib.contextmanager
+def _cards_lock(brain_root: Path):
+    d = builds_dir(brain_root)
+    d.mkdir(parents=True, exist_ok=True)
+    fd = os.open(d / "cards.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def card_ttl(kind: str) -> int:
+    return CARD_TTL_S if kind in ("build_start", "build_ready", "build_command") else 24 * 3600
+
+
+def card_job(brain_root: Path, card_id: str) -> tuple[str, str] | None:
+    c = _load_cards(brain_root).get(card_id)
+    return (c["project"], c["job_id"]) if isinstance(c, dict) and "project" in c and "job_id" in c else None
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def issue_cards(brain_root: Path, now: float) -> list[dict]:
-    """New cards to send: one per waiting plan and one per finished job that has none yet.
-    Each is saved as issued, so a plan or job never gets a second card. Caller sends them and
-    calls forget_card for any it could not send."""
-    cards = _load_cards(brain_root)
-    cards = {k: v for k, v in cards.items() if now - float(v.get("issued", 0)) < _CARD_KEEP_S}
-    have = {(v.get("kind"), v.get("job_id"), v.get("project")) for v in cards.values()}
-    out = []
-    for job in list_jobs(brain_root):
-        kind = {WAITING: "build_start", "finished": "build_ready"}.get(job.status)
-        if kind is None or (kind, job.id, job.project) in have:
-            continue
-        cid = uuid.uuid4().hex[:8]
-        cards[cid] = {"kind": kind, "project": job.project, "job_id": job.id,
-                      "issued": now, "expires": now + CARD_TTL_S, "used": False}
-        out.append({"kind": kind, "to": job.project, "text": card_text(job, kind), "id": cid})
-    _save_cards(brain_root, cards)
+    """New cards to send: one per waiting plan and one per job end state (finished, needs approval,
+    needs answer, failed, stopped). A job gets one card per kind per round, saved as issued, so a stop
+    is never silent and never doubled. Caller sends them and calls forget_card for any it could not send."""
+    with _cards_lock(brain_root):
+        cards = _load_cards(brain_root)
+        cards = {k: v for k, v in cards.items() if now - float(v.get("issued", 0)) < _CARD_KEEP_S}
+        have = {(v.get("kind"), v.get("job_id"), v.get("project"), v.get("round", 0)) for v in cards.values()}
+        out = []
+        for job in list_jobs(brain_root):
+            if job.status == "finished" and job.commits < 0:  # old job: look at its branch once
+                job.commits, job.dirty = _git_stats(job)
+                if job.commits >= 0:
+                    save_job(brain_root, job)
+            kind = card_kind(job)
+            if kind is None or (kind, job.id, job.project, job.round) in have:
+                continue
+            cid = uuid.uuid4().hex[:8]
+            cards[cid] = {"kind": kind, "project": job.project, "job_id": job.id, "round": job.round,
+                          "issued": now, "expires": now + card_ttl(kind), "used": False,
+                          "cmd_sha": _sha(job.pending_command) if kind == "build_command" else ""}
+            out.append({"kind": kind, "to": job.project, "text": card_text(job, kind), "id": cid})
+        _save_cards(brain_root, cards)
     return out
 
 
@@ -564,7 +967,7 @@ def has_card(brain_root: Path, card_id: str) -> bool:
 def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: float,
                 spawn=None) -> tuple[bool, str, str, str]:
     """A signed phone tap on a build card. Returns (ok, line, say, spoken).
-    Start or Ready = yes, Drop or Not yet = no. Unknown, used, expired or changed cards are refused."""
+    Start, Ready, Approve = yes; Drop, Not yet, Deny = no. Unknown, used, expired or changed cards are refused."""
     from . import hands_spoken
     spk = lambda t: hands_spoken.cap(t, "")
     refuse = lambda t: (False, t, t, hands_spoken.cap(t, "I could not do that."))
@@ -587,6 +990,33 @@ def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: 
                 msg = f"Plan dropped for {project}."
         except (PermissionError, RuntimeError, ValueError) as e:
             return refuse(_one_line(str(e))[:200])  # the plan stays waiting, the card stays live
+    elif kind == "build_command":
+        job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
+        if (job is None or job.status != NEEDS_APPROVAL or not job.pending_command
+                or _sha(job.pending_command) != c.get("cmd_sha")):
+            return refuse("That command changed. Ask me again.")
+        if answer == "yes":
+            argv, why = validate_command(job.pending_command, Path(job.worktree))
+            if argv is None:  # refused: the card stays live so he can tap Deny
+                return refuse(f"Refused. {why}")
+            job.status, job.pid = "running", os.getpid()
+            _log(job, f"approved {job.pending_command!r}")
+            save_job(brain_root, job)
+            try:
+                _spawn_runner(brain_root, job, "approve", spawn or subprocess.Popen)
+            except Exception as e:
+                job.status = NEEDS_APPROVAL
+                save_job(brain_root, job)
+                return refuse(f"Could not start the command: {type(e).__name__}")
+            msg = f"Running it for {project}. I will tell you when it ends."
+        else:
+            _log(job, f"denied {job.pending_command!r}")
+            job.status, job.summary = "stopped", "command denied, branch kept"
+            job.pending_command = job.pending_why = ""
+            save_job(brain_root, job)
+            msg = f"Denied. The {project} branch is kept."
+    elif kind in ("build_question", "build_info"):
+        return refuse("That card has no buttons.")
     else:
         job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
         if job is None or job.status != "finished":
@@ -607,6 +1037,23 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "run":
         from agentic_os.config import brain_root as _brain_root
         from agentic_os.digest import send_notification
-        sys.exit(run_job(_brain_root(), sys.argv[2], sys.argv[3], send_notification))
-    print("usage: python -m agentic_os.builds run <project> <job_id>", file=sys.stderr)
+        rc = run_job(_brain_root(), sys.argv[2], sys.argv[3], send_notification)
+        try:  # never silent: the card goes out now, not at the next drain
+            from agentic_os import phone_link
+            phone_link.send_build_cards()
+        except Exception:
+            pass
+        sys.exit(rc)
+    if len(sys.argv) == 4 and sys.argv[1] in ("approve", "resume"):
+        from agentic_os.config import brain_root as _brain_root
+        from agentic_os.digest import send_notification
+        fn = approve_and_resume if sys.argv[1] == "approve" else resume_after_answer
+        rc = fn(_brain_root(), sys.argv[2], sys.argv[3], send_notification)
+        try:  # never silent: the card goes out now, not at the next drain
+            from agentic_os import phone_link
+            phone_link.send_build_cards()
+        except Exception:
+            pass
+        sys.exit(rc)
+    print("usage: python -m agentic_os.builds run|approve|resume <project> <job_id>", file=sys.stderr)
     sys.exit(2)

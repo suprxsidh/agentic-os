@@ -572,6 +572,18 @@ def run_build_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict
     return ok, line, say, False, None, spoken
 
 
+def _arm_build_answer(root, card: dict) -> None:
+    """Make his next typed or spoken line the answer to this build question (valid for 1 hour)."""
+    try:
+        from . import builds, hands_store
+        target = builds.card_job(root, card["id"])
+        if target:
+            hands_store.set_pending(card["text"].split("\n")[0], payload={
+                "build_answer": {"project": target[0], "job_id": target[1]}, "ttl": 3600})
+    except Exception as e:
+        log_event("build_card_error", error=type(e).__name__)
+
+
 def send_build_cards() -> int:
     """Send a card for each waiting plan or finished build that has none. A card the phone never got
     is forgotten, so the next drain tries again. Returns the number sent."""
@@ -587,8 +599,11 @@ def send_build_cards() -> int:
         try:
             line = builds.card_question(card)
             send({"type": "reply", "ok": True, "text": f"{card['to']}: {card['text']}", "say": line,
-                  "quiet": False, "spoken": line, "ts": int(time.time()), "confirm": card}, ttl=builds.CARD_TTL_S)
+                  "quiet": False, "spoken": line, "ts": int(time.time()), "confirm": card},
+                 ttl=builds.card_ttl(card["kind"]))
             n += 1
+            if card["kind"] == "build_question":  # his typed answer goes to this build (hands checks the payload)
+                _arm_build_answer(root, card)
         except Exception as e:
             builds.forget_card(root, card["id"])
             log_event("build_card_error", error=type(e).__name__)

@@ -1045,6 +1045,17 @@ def join_verify(timeout: float = 5.0) -> None:
         t.join(max(0.0, end - time.monotonic()))
 
 
+def _answer_build(text: str, target: dict) -> int:
+    """His reply to a build question: hand it to the build, say what happened."""
+    from . import builds
+    from .hands_store import take_pending_payload
+    take_pending_payload()
+    ok, line = builds.answer_question(brain_root(), str(target.get("project", "")), str(target.get("job_id", "")), text)
+    print(line)
+    phone_say(line)
+    return 0 if ok else 1
+
+
 def _run(text: str) -> int:
     import time as _time
 
@@ -1062,6 +1073,8 @@ def _run(text: str) -> int:
         taken = take_pending_full()
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
+        if taken and isinstance(saved_payload, dict) and isinstance(saved_payload.get("build_answer"), dict):
+            return _answer_build(text, saved_payload["build_answer"])  # no model: the text IS the answer
         try:
             t_model = _time.monotonic()
             reply = (decide(text, taken[0], saved_meta) if taken and saved_meta
