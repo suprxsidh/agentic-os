@@ -172,7 +172,7 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 ## Banner click and build jobs (built 2026-11-09)
 
 - Banners use `terminal-notifier -open kairoom://<project>` (`digest.py`). The room handles `kairoom://` (`RoomLink.swift`). Needs System Settings > Notifications > terminal-notifier ON. If it is off, `agentd` falls back to `osascript` (click does nothing).
-- Typed "done"/"closed" are refused while a job is open. Only the typed word "ready" closes a `finished` job. A `failed` job is dismissed with Stop or Dismiss.
+- Typed "done"/"closed" are refused while a job is open. Only the typed word "ready" or a signed phone tap on the Ready card (rule change, approved 2026-11-26) closes a `finished` job. A signed tap on a plan card may also Start a build (`builds.answer_card`). All other build rules stay. A `failed` job is dismissed with Stop or Dismiss.
 - A manager reply starting `BUILD:` starts `claude -p` in a worktree on branch `kai/<slug>-<id>` (`builds.py`). Sonnet $5; `BUILD opus:` $10. Max 2 running. Job files: `~/brain/kai/builds/`.
 - The job env is an allowlist. `agentic` loads provider keys from `.env`; passing them made `claude` fail with "Invalid API key".
 - `agentic` runs the `~/agentic-os` checkout. Restart `agentd` after a merge.

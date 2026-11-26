@@ -68,7 +68,7 @@ Job states: `running`, `finished`, `ready`, `stopped`, `failed`.
 
 1. "Done" is refused while any job is `running`, `finished` or `failed`.
 2. The manager says why: "boardom has a build job: dark mode, finished, waiting for you."
-3. Only your word "ready" moves `finished` to `ready`. The session ending never does it.
+3. Only your word "ready", or a signed phone tap on the Ready card (changed 2026-11-26), moves `finished` to `ready`. The session ending never does it.
 4. "Stopped" jobs (you pressed Stop) do not block "done".
 5. Kai never marks a job `ready`. This follows the existing rule: only you verify.
 
