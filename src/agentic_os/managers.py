@@ -528,16 +528,16 @@ def _strip_front(text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def about(brain_root: Path, project: str) -> str:
-    """What a project IS, never its status. Order: kai/about/<project>.md, the brain
-    note's "What it is" section, a `what:` field, the first prose paragraph.
-    At most 1,500 chars. "" for work projects or when nothing is found."""
+def about(brain_root: Path, project: str, use_about_dir: bool = True) -> str:
+    """What a project IS, never its status. Order: kai/about/<project>.md (skipped when
+    use_about_dir is False), the brain note's "What it is" section, a `what:` field, the
+    first prose paragraph. At most 1,500 chars. "" for work projects or when nothing is found."""
     try:
         _check_name(project)
         if is_een(brain_root, project):
             return ""
         f = brain_root / "kai" / "about" / f"{project}.md"
-        if f.is_file():
+        if use_about_dir and f.is_file():
             body = _strip_front(f.read_text(errors="replace"))
             if body:
                 return body[:ABOUT_CHARS]
@@ -565,6 +565,140 @@ def about(brain_root: Path, project: str) -> str:
         return " ".join(para)[:ABOUT_CHARS]
     except (OSError, ValueError):
         return ""
+
+
+# --- project files readers (block A3) -------------------------------------------
+
+NOTE_CAP = 3000  # chars of facts one answer reads
+NOTE_HEAD = 700  # chars kept from the top of a long note: title, status, path
+_ISO_DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
+
+
+def kai_files(brain_root: Path, project: str) -> tuple[str | None, str | None]:
+    """(kai.md text, next.md text or None) when kai.md exists and passes the checks.
+    (None, None) when kai.md is missing, over a cap or invalid: callers use the brain note."""
+    from . import project_files as pf
+
+    try:
+        kai = pf.read_kai(brain_root, project)
+        if kai is None or pf.validate_kai(kai, project):
+            return None, None
+        try:
+            nxt = pf.read_next(brain_root, project)
+            if nxt is not None and pf.validate_next(nxt, project):
+                nxt = None
+        except (OSError, ValueError):
+            nxt = None
+        return kai, nxt
+    except (OSError, ValueError):
+        return None, None
+
+
+def _file_updated(text: str | None) -> date | None:
+    m = re.search(r"^updated: (\d{4}-\d{2}-\d{2})", text or "", re.M)
+    return _d(m.group(1)) if m else None
+
+
+def kai_glance(kai: str) -> str:
+    from . import project_files as pf
+
+    _, _, sec = pf._parse_kai(kai)
+    return " ".join(" ".join(sec.get("At a glance", [])).split())
+
+
+def next_open(nxt: str | None) -> list[str]:
+    """Texts of the open items of a next.md, in file order."""
+    from . import project_files as pf
+
+    out = []
+    for ln in (nxt or "").splitlines():
+        mi = pf._ITEM.match(ln)
+        if mi and mi.group(1) == " ":
+            out.append(mi.group(2))
+    return out
+
+
+def note_newest(text: str, cap: int = NOTE_CAP) -> str:
+    """A brain note cut to cap chars, keeping the top (title, status) and the NEWEST entries.
+    Notes grow at the bottom, so a plain head cut hides the latest entry."""
+    body = _strip_front(text)
+    if len(body) <= cap:
+        return body
+    head = body[:min(NOTE_HEAD, cap // 3)]
+    mark = "\n[older entries cut]\n"
+    tail = body[-max(cap - len(head) - len(mark), 0):]
+    nl = tail.find("\n")
+    if 0 <= nl < 200:
+        tail = tail[nl + 1:]
+    return head + mark + tail
+
+
+def note_as_of(text: str, mtime: date | None, today: date) -> date | None:
+    """Newest dated entry in a note (not after today), else the file's date."""
+    best = None
+    for d in _ISO_DATE.findall(text):
+        dd = _d(d)
+        if dd and dd <= today and (best is None or dd > best):
+            best = dd
+    return best or mtime
+
+
+def project_facts(brain_root: Path, project: str, today: date, cap: int = NOTE_CAP) -> str:
+    """What Kai knows about a project, for an answer. kai.md and next.md when they are valid.
+    Else the brain note's top and its NEWEST entries (bounded by cap). Starts with the
+    'as of' date. Says so when the file is older than the project's last commit.
+    '' when there is nothing. Never raises."""
+    try:
+        _check_name(project)
+        folder = _folder_of(brain_root, project)
+        commit = _last_commit_date(folder) if folder else None
+        kai, nxt = kai_files(brain_root, project)
+        if kai is not None:
+            from . import project_files as pf
+
+            _, head, sec = pf._parse_kai(kai)
+            asof = _file_updated(kai)
+            now = "; ".join(b[2:].strip() for b in sec.get("Now", []) if b.strip())
+            blocked = " ".join(" ".join(sec.get("Blocked on", [])).split())
+            lines = [f"Project file kai.md, as of {asof.isoformat() if asof else 'unknown date'}"
+                     f" (kind {head.get('kind', '?')}):",
+                     f"At a glance: {kai_glance(kai)}", f"Now: {now}", f"Blocked on: {blocked}"]
+            items = next_open(nxt)
+            if items:
+                nd = _file_updated(nxt)
+                lines.append(f"Next steps (next.md, as of {nd.isoformat() if nd else 'unknown date'}): "
+                             + " | ".join(items[:5]))
+            body = "\n".join(lines)[:cap]
+            dates = [x for x in (asof, _file_updated(nxt) if items else None) if x]
+            old = min(dates) if dates else None
+            what = "kai.md"
+        else:
+            f = brain_root / "projects" / f"{project}.md"
+            raw = f.read_text(errors="replace")
+            mt = None
+            try:
+                from datetime import datetime
+                mt = datetime.fromtimestamp(f.stat().st_mtime).date()
+            except OSError:
+                pass
+            old = note_as_of(raw, mt, today)
+            body = (f"Brain note, newest entry as of {old.isoformat() if old else 'unknown date'}:\n"
+                    + note_newest(raw, cap))
+            what = "the note's newest entry"
+        if commit and old and old < commit:
+            body = (f"WARNING: {what} ({old.isoformat()}) is older than the last commit "
+                    f"({commit.isoformat()}). Say it may be out of date. Do not guess.\n" + body)
+        return body
+    except (OSError, ValueError):
+        return ""
+
+
+def glance(brain_root: Path, project: str) -> str:
+    """One plain sentence about what the project is: kai.md, else the note. Never the about/ dir."""
+    kai, _ = kai_files(brain_root, project)
+    if kai is not None:
+        return kai_glance(kai)
+    return about(brain_root, project, use_about_dir=False)
 
 
 def _plan_head(brain_root: Path, project: str, lines: int = PLAN_HEAD_LINES,
@@ -694,6 +828,7 @@ def make_reminder(brain_root: Path, m: Manager, chain, today: date) -> tuple[str
 # --- delivery, throttle, deferred reminders (task 5) -------------------------
 
 MAX_REMINDERS_PER_DAY = 2
+MAX_STALE_NEW_PER_DAY = 2  # new stale-project reminders a day, longest stale first (2026-11-26)
 
 
 def _log(msg: str) -> None:
@@ -756,10 +891,14 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
         if m.deferred:
             cands.append((m.deferred_since or m.last_contact or today, m.project, "home", m))
         elif (since := due_since(m, today)) is not None:
+            if m.band == "stale":  # longest stale (oldest activity) first, not oldest due date
+                since = band_evidence(brain_root, m) or m.last_contact or date.min
             cands.append((since, m.project, "remind", m))
     cands.extend(_suggestion_candidates(items, today))
     cands.sort(key=lambda c: (c[0], c[1]))
 
+    stale_left = MAX_STALE_NEW_PER_DAY - sum(
+        1 for m in items if m.band == "stale" and m.last_reminded == today)
     at_home: bool | None = None
     chain = None
     chain_tried = False
@@ -785,6 +924,9 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
             text = _suggestion_text(m, today)
             m.suggested = today
         else:
+            if m.band == "stale":
+                if stale_left <= 0:
+                    continue  # waits for tomorrow
             if not chain_tried and not is_een(brain_root, project):
                 chain_tried = True
                 try:
@@ -802,6 +944,8 @@ def _send_new(brain_root, now, items, room, get_chain, notify, place_fn) -> list
         set_ask(brain_root, project, text, notified=now)  # saved before the banner
         add_usage(brain_root, today, tokens, 1)
         room -= 1
+        if kind == "remind" and m.band == "stale":
+            stale_left -= 1
         try:
             notify(f"Kai: {project}", text)
             fired.append(project)

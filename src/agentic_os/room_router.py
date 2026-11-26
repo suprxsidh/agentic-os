@@ -360,17 +360,16 @@ def validate(reply: str, names: dict[str, str], een: set[str] | None = None,
 
 
 def detail_block(brain_root: Path, today: date, names: list[str]) -> str:
-    """The first lines of the notes the model asked about. A work project is never read."""
+    """The facts of the projects the model asked about (kai.md, else the note's newest entries). A work project is never read."""
     work = [x.project for x in managers.list_managers(brain_root, today) if is_een(brain_root, x.project)]
     parts: list[str] = []
     for n in names[:MAX_DETAIL]:
         if is_een(brain_root, n):
             continue
-        try:
-            note = (brain_root / "projects" / f"{n}.md").read_text(errors="replace")
-        except OSError:
+        facts = managers.project_facts(brain_root, n, today, DETAIL_CHARS)
+        if not facts:
             continue
-        head = _one_line(managers._strip_front(note))[:DETAIL_CHARS]
+        head = _one_line(facts)[:DETAIL_CHARS + 200]
         parts.append(f"## {n}\n{room_index.redact(head, work)}")
     return "\n\n".join(parts)
 
@@ -447,12 +446,13 @@ def project_context(brain_root: Path, project: str, today: date) -> str:
     """Everything one manager knows: manager file, note, plan head, git log."""
     m = managers.load_manager(brain_root, project, today)
     parts = [f"Manager file:\n{managers.render(m)}"]
-    try:
-        note = (brain_root / "projects" / f"{project}.md").read_text(errors="replace")
-        parts.append(f"Brain note:\n{managers._strip_front(note)[:3000]}")
-    except OSError:
+    facts = managers.project_facts(brain_root, project, today)
+    if facts:
+        parts.append(facts)
+    else:
         parts.append("Brain note: none. You have no notes on this project.")
-    if about := managers.about(brain_root, project):
+    if managers.kai_files(brain_root, project)[0] is None and \
+            (about := managers.about(brain_root, project)):
         parts.append(f"About:\n{about}")
     folder = project_folder(brain_root, project)
     if folder:

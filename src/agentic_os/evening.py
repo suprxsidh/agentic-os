@@ -275,8 +275,8 @@ def _blocked_text(lines: list[str]) -> str:
     return " ".join(body).strip()
 
 
-def _blocked_on_him(lines: list[str]) -> bool:
-    text = _blocked_text(lines).lower()
+def _blocked_on_him(lines: list[str], text: str | None = None) -> bool:
+    text = (_blocked_text(lines) if text is None else text).lower()
     if not text or re.match(r"(nothing|none|no active|n/a)", text):
         return False
     return bool(re.search(r"\b(user|suprasidh|him|you|your|human)\b", text))
@@ -316,7 +316,17 @@ def _eligible(root: Path, today: date) -> tuple[dict[str, dict], list[tuple[str,
         if (d := meeting.date_passed(root, p, today)):
             passed.append((p, d))
             continue
-        out[p] = {"manager": m, "lines": lines, "touch": _touch(root, m, lines)}
+        kai, nxt = managers.kai_files(root, p)
+        info = {"manager": m, "lines": lines, "touch": _touch(root, m, lines), "kai": kai is not None}
+        if kai is not None:  # facts from kai.md and next.md, not the note
+            from . import project_files as pf
+
+            info["blocked"] = " ".join(pf._parse_kai(kai)[2].get("Blocked on", [])).strip()
+            items = managers.next_open(nxt)
+            if nxt is not None:
+                info["step"] = (_clip(_imperative(_sentence(_plain(items[0])).rstrip(".")), STEP_CHARS)
+                                if items else "")
+        out[p] = info
     return out, passed
 
 
@@ -340,7 +350,8 @@ def _rank(root: Path, today: date, info: dict[str, dict]) -> list[dict]:
             reason = f"{_plain(it['text']) or 'deadline'} {radar.days_phrase(it['date'], today)} ({it['date']})"
             why = "dated"
         waits_test = p in waiting and bool(re.search(r"test", waiting[p], re.I))
-        head = _field(d["lines"], "status") + " " + _blocked_text(d["lines"])
+        blocked_txt = d["blocked"] if "blocked" in d else _blocked_text(d["lines"])
+        head = _field(d["lines"], "status") + " " + blocked_txt
         if not waits_test and _TEST_WAIT.search(head):
             waits_test = True
             waiting.setdefault(p, head)
@@ -350,7 +361,7 @@ def _rank(root: Path, today: date, info: dict[str, dict]) -> list[dict]:
                 reason = "a test is waiting on you" if re.search(r"test", waiting[p], re.I) \
                     else "something is waiting on you"
                 why = "test" if "test" in reason else "waiting"
-        blocked = _blocked_on_him(d["lines"])
+        blocked = _blocked_on_him(d["lines"], d.get("blocked"))
         if blocked:
             score += 150
             if not reason:
@@ -363,7 +374,7 @@ def _rank(root: Path, today: date, info: dict[str, dict]) -> list[dict]:
             why = "touch"
             if d["manager"].band == "stale":
                 score -= 60
-        step = next_step(d["lines"])
+        step = d["step"] if "step" in d else next_step(d["lines"])
         n = len(step.split())
         score += (20 if n <= 15 else 10) if step else -20
         rows.append({"project": p, "reason": reason, "why": why, "step": step, "test": waits_test,
@@ -392,7 +403,7 @@ def _graveyard(root: Path, today: date, info: dict[str, dict], skip: set[str]) -
     if not stale:
         return None
     t, p = min(stale)
-    about = _clip(_sentence(_plain(managers.about(root, p))), 110)
+    about = _clip(_sentence(_plain(managers.glance(root, p))), 110)
     days = (today - t).days if t != date.min else None
     return {"project": p, "since": t.isoformat() if t != date.min else "", "days": days, "about": about}
 

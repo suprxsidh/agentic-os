@@ -185,6 +185,8 @@ def refresh(brain_root: Path, today: date, chain=None) -> dict:
     live = [m.project for m in managers.list_managers(brain_root, today)
             if m.band != "hard_completed" and not managers.is_een(brain_root, m.project)]
     for name in live:
+        if managers.kai_files(brain_root, name)[0] is not None:
+            continue  # kai.md is the summary: no model call
         f = brain_root / "projects" / f"{name}.md"
         try:
             mtime = f.stat().st_mtime
@@ -259,6 +261,32 @@ def _deadline(m, today: date) -> str:
     return f"due {best[0].isoformat()} ({when}): {best[1]}".rstrip(": ")
 
 
+def _kind(brain_root: Path, project: str, kai: str | None) -> str:
+    if kai is not None:
+        from . import project_files as pf
+
+        return pf._parse_kai(kai)[1].get("kind", "") or "hobby"
+    if managers.is_een(brain_root, project):
+        return "work"
+    if managers.freelance_state(project):
+        return "freelance"
+    return "folder" if project in managers.folder_notes(brain_root) else "hobby"
+
+
+def index_rows(brain_root: Path, today: date) -> list[dict]:
+    """The one project index as data: slug, band, kind, path, kai (kai.md is valid). One row
+    per project that is not hard completed. Path comes from the note's Path line or the folder
+    resolver, '' when none. No model call, no new file."""
+    rows = []
+    for m in managers.list_managers(brain_root, today):
+        if m.band == "hard_completed":
+            continue
+        kai, _ = managers.kai_files(brain_root, m.project)
+        rows.append({"slug": m.project, "band": m.band, "kind": _kind(brain_root, m.project, kai),
+                     "path": managers._folder_of(brain_root, m.project), "kai": kai is not None})
+    return rows
+
+
 def build_index(brain_root: Path, today: date, chain=None) -> list[str]:
     """One line per live project (not closed). A work project is name and band only.
     Without a chain the cached summaries are used, or the first-sentence fallback."""
@@ -276,20 +304,35 @@ def build_index(brain_root: Path, today: date, chain=None) -> list[str]:
             note = (brain_root / "projects" / f"{m.project}.md").read_text(errors="replace")
         except OSError:
             note = ""
+        kai, nxt = managers.kai_files(brain_root, m.project)
         ent = cache.get(m.project) or {}
         summary = ent.get("summary") or fallback_summary(note)
+        if kai is not None:
+            summary = managers.kai_glance(kai).split(". ")[0][:SUMMARY_CHARS] or summary
         tags = _clean_tags(ent.get("tags"))
         review = f"status confirmed {m.status_set.isoformat()}" if m.status_set else "unreviewed"
         parts = [f"{m.project} [{m.band}]", _idle(brain_root, m.project, today), review, summary]
         if tags:
             parts.append("tags: " + ", ".join(tags))
-        if (le := _latest_entry(note, today)):
+        if kai is not None:
+            ud = managers._file_updated(kai)
+            parts.append(f"kai.md as of {ud.isoformat()}" if ud else "kai.md")
+        elif (le := _latest_entry(note, today)):
             parts.append(f"newest entry {le}")
         if dl := _deadline(m, today):
             parts.append(dl)
-        if b := _blocked(note):
-            parts.append(f"blocked: {b}")
-        if n := _next(note):
-            parts.append(f"next: {n}")
+        if kai is not None:
+            from . import project_files as pf
+
+            kb = managers._one_line(" ".join(pf._parse_kai(kai)[2].get("Blocked on", [])))[:FIELD_CHARS]
+            if kb and kb.lower() not in ("nothing", "none"):
+                parts.append(f"blocked: {kb}")
+            if items := managers.next_open(nxt):
+                parts.append(f"next: {managers._one_line(items[0])[:FIELD_CHARS]}")
+        else:
+            if b := _blocked(note):
+                parts.append(f"blocked: {b}")
+            if n := _next(note):
+                parts.append(f"next: {n}")
         lines.append(redact(" | ".join(parts), work)[:LINE_CHARS])
     return lines
