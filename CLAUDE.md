@@ -284,3 +284,12 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Only `Voice.kt` names Android speech engines.
 - A bare did-you-mean "yes" is not private; WhatsApp tools and `remember_name` are.
 - The full suite takes about 8.5 min: run it once before a commit. Build the phone with `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
+
+## Live-trial lessons (2026-11-26)
+
+- Tests are isolated from the real brain (`tests/conftest.py` sets AGENTIC_BRAIN and AGENTIC_STATE to tmp; a guard raises on writes under real `~/brain`). A test once drained real phone state and swallowed a live card.
+- `git rev-list --exclude=<branch> --branches`: the pattern is relative to refs/heads. A `refs/heads/` prefix matches nothing, so commit counts read 0.
+- The build sandbox must allow Claude Code's `/private/tmp/claude-<hex>-cwd` file. Without it every Bash call exits 1 and the build says "Bash is denied".
+- NEEDS_COMMAND is a list of simple steps joined by `&&` only. Each step is validated, nothing runs through a shell, one signed Approve runs the stored list.
+- A card marked issued but never sent is invisible. Check `phone_log.jsonl` for a `sent` row with `confirm`. To reissue, remove the card id from `~/brain/kai/builds/cards.json`.
+- `wrangler`/`workerd` processes that are days old are his dev relay, not ours.
