@@ -503,8 +503,27 @@ def _norm_title(t: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", "", t.lower()).split())
 
 
+def check_transport_args(args: dict) -> None:
+    """Shape of transport's value. Used by the reply check and again before running."""
+    from . import hands_mac
+
+    action, value = args["action"], args.get("value")
+    if action == "volume":
+        if value is None:
+            raise ArgError("transport: volume needs a value: 0 to 100, or up or down then 1 to "
+                           f"{hands_mac.VOLUME_MAX_STEPS} steps")
+        if isinstance(value, str) and not hands_mac.parse_relative(
+                "transport", "volume", value, hands_mac.VOLUME_MAX_STEPS):
+            raise ArgError("transport: volume value must be 0 to 100, or up or down then 1 to "
+                           f"{hands_mac.VOLUME_MAX_STEPS} steps")
+    elif isinstance(value, str):
+        raise ArgError(f"transport: {action} value must be a whole number, not text")
+
+
 def transport(args: dict) -> str:
-    """next and prev take value = how many songs to move (1 to 10, default 1)."""
+    """next and prev take value = how many songs to move (1 to 10, default 1).
+    volume takes value = 0 to 100, or "up" / "down" then 1 to 10 steps ("up 2"). A missing value is an error."""
+    check_transport_args(args)
     action, value = args["action"], args.get("value")
     if action in ("next", "prev") and value is not None:
         if not 1 <= value <= 10:
@@ -525,7 +544,7 @@ def _transport_once(args: dict) -> str:
     if not sonora_running():
         if action == "volume" and value is not None:
             # Never open Sonora for a volume change (bug 2026-11-20: "volume 100" opened it over YouTube).
-            if not 0 <= value <= 100:
+            if isinstance(value, int) and not 0 <= value <= 100:
                 raise ArgError("transport: volume must be 0 to 100")
             from . import hands_mac
 
@@ -553,7 +572,23 @@ def _transport_once(args: dict) -> str:
     if action == "restart":  # "play that again": back to the start of the current song
         _sonora_do("seek", "0")
         return "restarted"
-    if action == "volume" and value is not None:
+    if action == "volume":
+        if isinstance(value, str):  # relative: Sonora takes +N / -N, then read the level back
+            from . import hands_mac
+
+            direction, steps = hands_mac.parse_relative("transport", "volume", value, hands_mac.VOLUME_MAX_STEPS)
+            delta = hands_mac.VOLUME_NOTCH * steps
+            before = _sonora_do("volume")
+            _sonora_do("volume", f"{'+' if direction == 'up' else '-'}{delta}")
+            after = _sonora_do("volume")
+            text = f"volume {direction} {steps}"
+            if before.strip().isdigit() and after.strip().isdigit():
+                b, a = int(before), int(after)
+                text += f" ({b} to {a})"
+                want = b + delta if direction == "up" else b - delta
+                if a != want:
+                    text += f", stopped at {a}: the limit is {'100' if a == 100 else '0'}"
+            return text
         if not 0 <= value <= 100:
             raise ArgError("transport: volume must be 0 to 100")
         _sonora_do("volume", str(value))

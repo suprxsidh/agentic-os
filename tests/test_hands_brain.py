@@ -285,7 +285,8 @@ def test_add_task_accepts_past_due(env):
 def test_next_event_returns_next_three_sorted_after_now(env, cal):
     cal.events = [ev("Later", 16), ev("Past", 8), ev("Soon", 11), ev("Tomorrow", 9, day=19), ev("Evening", 19)]
     out = hb.next_event({"days": 3})
-    assert out.splitlines() == ["Wed 11:00 Soon", "Wed 16:00 Later", "Wed 19:00 Evening"]
+    assert out.splitlines() == ["Wed 11:00 Soon", "Wed 16:00 Later", "Wed 19:00 Evening",
+                                "and 1 more"]  # the 4th event is counted, not shown
     assert cal.reads == [(TODAY, 3)]
     assert "Past" not in out and "Tomorrow" not in out
 

@@ -474,7 +474,7 @@ def test_play_query_cannot_look_like_option(run, clock):
 @pytest.mark.parametrize("args,argv", [
     ({"action": "next"}, ["next"]), ({"action": "prev"}, ["prev"]),
     ({"action": "resume"}, ["play"]),
-    ({"action": "volume", "value": 40}, ["volume", "40"]), ({"action": "volume"}, ["volume"])])
+    ({"action": "volume", "value": 40}, ["volume", "40"])])
 def test_transport_argv(run, clock, args, argv):
     ht.transport(args)
     cur = [S + ["--json", "current"]]

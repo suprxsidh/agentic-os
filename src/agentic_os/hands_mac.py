@@ -65,14 +65,42 @@ def _osa(script: str) -> None:
     _run(["osascript", "-e", script])
 
 
+VOLUME_NOTCH = 10  # points of volume per step
+VOLUME_MAX_STEPS = 10
+
+
+def parse_relative(tool: str, what: str, value, max_steps: int) -> tuple[str, int] | None:
+    """"up", "down", or either then 1..max_steps ("up 3"). None when value is not that form."""
+    m = re.fullmatch(r"(up|down)(?: ([0-9]{1,2}))?", value) if isinstance(value, str) else None
+    if not m:
+        return None
+    steps = int(m.group(2) or 1)
+    if not 1 <= steps <= max_steps:
+        raise ArgError(f"{tool}: {what} steps must be 1 to {max_steps}")
+    return m.group(1), steps
+
+
 def _volume(value: str) -> str:
-    if value in ("up", "down"):  # "louder" and "quieter": one notch of 10, never a jump to 0 or 100
-        sign = "+" if value == "up" else "-"
-        _osa("set v to (output volume of (get volume settings)) " + sign + " 10\n"
-             "if v > 100 then set v to 100\nif v < 0 then set v to 0\nset volume output volume v")
-        return f"volume {value}"
+    rel = parse_relative("mac_control", "volume", value, VOLUME_MAX_STEPS)
+    if rel:  # "louder", "up twice": direction plus steps, each step one notch. Never a jump to 0 or 100.
+        direction, steps = rel
+        delta = VOLUME_NOTCH * steps * (1 if direction == "up" else -1)
+        out = _run(["osascript", "-e",
+                    "set old to output volume of (get volume settings)\n"
+                    f"set v to old + ({delta})\n"
+                    "if v > 100 then set v to 100\nif v < 0 then set v to 0\n"
+                    "set volume output volume v\nreturn (old as text) & \",\" & (v as text)"]).stdout or ""
+        text = f"volume {direction} {steps}"
+        m = re.fullmatch(r"\s*([0-9]+),([0-9]+)\s*", out)
+        if m:
+            old, new = int(m.group(1)), int(m.group(2))
+            text += f" ({old} to {new})"
+            if new != old + delta:
+                text += f", stopped at {new}: the limit is {'100' if new == 100 else '0'}"
+        return text
     if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 100:
-        raise ArgError("mac_control: volume needs a number from 0 to 100")
+        raise ArgError("mac_control: volume needs a number from 0 to 100, or up or down then 1 to "
+                       f"{VOLUME_MAX_STEPS} steps")
     _osa(f"set volume output volume {int(value)}")
     return f"volume {int(value)}"
 
@@ -85,13 +113,13 @@ def _dark_mode(value: str) -> str:
 
 
 def _brightness(value: str) -> str:
-    m = re.fullmatch(r"(up|down)(?: ([1-8]))?", value)
-    if not m:
+    rel = parse_relative("mac_control", "brightness", value, 8)
+    if not rel:
         raise ArgError("mac_control: brightness needs up or down, then 1 to 8 steps")
-    steps = int(m.group(2) or 1)
-    _osa(f'tell application "System Events"\nrepeat {steps} times\nkey code {_KEYS[m.group(1)]}\n'
+    direction, steps = rel
+    _osa(f'tell application "System Events"\nrepeat {steps} times\nkey code {_KEYS[direction]}\n'
          "end repeat\nend tell")
-    return f"brightness {m.group(1)} {steps}"
+    return f"brightness {direction} {steps}"
 
 
 def _wifi(value: str) -> str:
@@ -139,15 +167,27 @@ def mac_control(args: dict) -> str:
 
 
 # ---- timer and reminder ----
-def _notify_in(message: str, minutes: int) -> None:
-    _run([*_NOTIFIER, message, "-in", f"{minutes}m"])
+def _notify_in(message: str, delay: str) -> None:
+    _run([*_NOTIFIER, message, "-in", delay])
 
 
 def timer(args: dict) -> str:
-    minutes = _int_in("timer", "minutes", args.get("minutes"), 1, 600)
+    """minutes and/or seconds, added together. Whole minutes keep the "<n>m" argument; anything else
+    is sent in seconds. Nothing is rounded."""
+    mins, secs = args.get("minutes"), args.get("seconds")
+    if mins is None and secs is None:
+        raise ArgError("timer: give minutes (1 to 600), seconds (1 to 36000), or both")
+    total = 0
+    if mins is not None:
+        total += 60 * _int_in("timer", "minutes", mins, 1, 600)
+    if secs is not None:
+        total += _int_in("timer", "seconds", secs, 1, 36000)
+    if total > 36000:
+        raise ArgError("timer: total must be 10 hours or less")
     label = (args.get("label") or "").strip() or "Timer done"
-    _notify_in(label, minutes)
-    return f"timer set for {minutes} min"
+    _notify_in(label, f"{total // 60}m" if total % 60 == 0 else f"{total}s")
+    m, s = divmod(total, 60)
+    return f"timer set for {m} min" + (f" {s} s" if s else "") if m else f"timer set for {s} s"
 
 
 def _future(tool: str, when) -> datetime:
@@ -166,10 +206,12 @@ def reminder(args: dict) -> str:
     delta = (at - NOW()).total_seconds()
     if delta <= _DAY_S:
         minutes = max(1, math.ceil(delta / 60))
-        _notify_in(text, minutes)
-        return f"reminder in {minutes} min: {text}"
+        _notify_in(text, f"{minutes}m")
+        note = " (rounded up to the next whole minute)" if delta % 60 else ""
+        return f"reminder in {minutes} min{note}: {text}"
     BrainStore(brain_root()).add(Task(text=text, due=at.date()), "personal")
-    return f"reminder saved as a task for {at.date().isoformat()}: {text}"
+    lost = f"; the time {at:%H:%M} is NOT kept, tasks hold a date only" if (at.hour or at.minute) else ""
+    return f"reminder saved as a task for {at.date().isoformat()}{lost}: {text}"
 
 
 # ---- shortcuts ----

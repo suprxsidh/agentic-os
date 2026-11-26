@@ -2050,5 +2050,105 @@
    "ask": true,
    "or_none": true
   }
+ },
+ {
+  "id": "a30",
+  "say": "turn the volume up twice",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume",
+     "value": "up 2"
+    }
+   }
+  }
+ },
+ {
+  "id": "a31",
+  "say": "a bit quieter please",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "mac_control"
+   ],
+   "args_contain": {
+    "mac_control": {
+     "action": "volume",
+     "value": "down"
+    }
+   }
+  }
+ },
+ {
+  "id": "a32",
+  "say": "music volume up three notches",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "volume",
+     "value": "up 3"
+    }
+   }
+  }
+ },
+ {
+  "id": "a33",
+  "say": "spotify louder",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "transport"
+   ],
+   "args_contain": {
+    "transport": {
+     "action": "volume",
+     "value": "up"
+    }
+   }
+  }
+ },
+ {
+  "id": "a34",
+  "say": "set a timer for 30 seconds",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "seconds": "30"
+    }
+   }
+  }
+ },
+ {
+  "id": "a35",
+  "say": "timer for two minutes thirty seconds",
+  "group": "numbers",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "timer"
+   ],
+   "args_contain": {
+    "timer": {
+     "seconds": "30"
+    }
+   }
+  }
  }
 ]

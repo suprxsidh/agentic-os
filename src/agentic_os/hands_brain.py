@@ -120,7 +120,9 @@ def next_event(args: dict) -> str:
     events = sorted((e for e in _read(now.date(), days) if e.start >= now), key=lambda e: e.start)
     if not events:
         return f"No events in the next {days} days"
-    return "\n".join(f"{e.start:%a %H:%M} {e.title}" for e in events[:3])
+    shown = "\n".join(f"{e.start:%a %H:%M} {e.title}" for e in events[:3])
+    more = len(events) - 3
+    return shown + (f"\nand {more} more" if more > 0 else "")
 
 
 def add_event(args: dict) -> str:
