@@ -2,8 +2,19 @@ package kai.protocol
 
 import com.google.gson.JsonObject
 
-/** A WhatsApp message the Mac prepared and has not sent. The exact recipient and text, one short id. */
-data class ConfirmCard(val to: String, val text: String, val id: String)
+/**
+ * A card the Mac waits on: a WhatsApp message (Send or Cancel), a build plan (Start or Drop) or a finished
+ * build (Ready or Not yet). The exact recipient or project, the text, one short id. Only a tap answers it.
+ */
+data class ConfirmCard(val to: String, val text: String, val id: String, val kind: String = "whatsapp") {
+    val yesLabel: String get() = when (kind) { "build_start" -> "Start"; "build_ready" -> "Ready"; else -> "Send" }
+    val noLabel: String get() = when (kind) { "build_start" -> "Drop"; "build_ready" -> "Not yet"; else -> "Cancel" }
+    val title: String get() = when (kind) {
+        "build_start" -> "Build plan for $to"
+        "build_ready" -> "Build done: $to"
+        else -> "WhatsApp to $to"
+    }
+}
 
 data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {
     /** Reply text from the Mac, if this is a reply. */
@@ -14,12 +25,12 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     val spoken: String? get() = message["spoken"]?.takeIf { it.isJsonPrimitive }?.asString
     /** True when the Mac says the action was simple and finished cleanly: play a tone, do not speak. Old Macs omit it. */
     val quiet: Boolean get() = message["quiet"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
-    /** The WhatsApp card on a reply, or null. Needs kind "whatsapp" and non-empty to, text and id. */
+    /** The card on a reply, or null. Kind is whatsapp, build_start or build_ready; to, text and id are non-empty. */
     val card: ConfirmCard? get() {
         val c = message["confirm"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         fun f(k: String) = c[k]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
-        if (f("kind") != "whatsapp" || f("to").isEmpty() || f("text").isEmpty() || f("id").isEmpty()) return null
-        return ConfirmCard(f("to"), f("text"), f("id"))
+        if (f("kind") !in CARD_KINDS || f("to").isEmpty() || f("text").isEmpty() || f("id").isEmpty()) return null
+        return ConfirmCard(f("to"), f("text"), f("id"), f("kind"))
     }
     /** Seconds the Mac has been idle, on a pong. Null from an old Mac. */
     val idleSeconds: Long? get() = message["idle_s"]?.takeIf { it.isJsonPrimitive }?.asLong
@@ -32,6 +43,7 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     }
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
+private val CARD_KINDS = setOf("whatsapp", "build_start", "build_ready")
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
 
 /**

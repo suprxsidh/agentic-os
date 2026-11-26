@@ -83,7 +83,7 @@ class MainActivity : FragmentActivity() {
     private var commandText by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private val inbox = mutableStateListOf<String>()
-    /** The WhatsApp card the Mac is waiting on. Only a tap on its buttons sends or cancels. */
+    /** The card the Mac is waiting on (WhatsApp, build plan, finished build). Only a tap on its buttons answers it. */
     private var card by mutableStateOf<kai.protocol.ConfirmCard?>(null)
     private var cardSeq by mutableStateOf(0L)  // seq of our tap while its reply is pending; 0 = not tapped
     private var pollJob: Job? = null
@@ -428,7 +428,7 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val seq = phone.confirm(c.id, yes)
-                withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: " + if (yes) "Send" else "Cancel") }
+                withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: " + if (yes) c.yesLabel else c.noLabel) }
             } catch (e: Exception) {
                 status = "Send failed: ${e.message}"
                 withContext(Dispatchers.Main) { cardSeq = 0L }
@@ -613,11 +613,11 @@ class MainActivity : FragmentActivity() {
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
             card?.let { c ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Text("WhatsApp to ${c.to}", style = MaterialTheme.typography.titleMedium)
+                    Text(c.title, style = MaterialTheme.typography.titleMedium)
                     Text(c.text, modifier = Modifier.padding(vertical = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text("Send") }
-                        OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text("Cancel") }
+                        Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text(c.yesLabel) }
+                        OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text(c.noLabel) }
                     }
                     if (cardSeq != 0L) Text("Waiting for the Mac...")
                 }
