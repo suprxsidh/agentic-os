@@ -792,12 +792,27 @@ def answer_brief(job: Job) -> str:
             f"Continue, finish the work, run the tests and commit.\n\n{RULES}")
 
 
+MAX_FAIL_RESUMES = 4  # a build may be handed failing test output this many rounds before it stops
+
+
+def _ran_and_failed(out: str) -> bool:
+    """True when the command ran and exited non-zero (output is useful to the build); false when it never ran."""
+    return out.startswith("exit ") or (out.startswith("step ") and " failed (" in out[:60])
+
+
 def approve_and_resume(brain_root: Path, project: str, job_id: str, notify) -> int:
     """Runner for an approved command: run it, then resume the build in the same worktree and branch."""
     job = _find(brain_root, project, job_id)
     cmd = job.pending_command
     ok, out = run_approved_command(brain_root, job, cmd)
     job = _find(brain_root, project, job_id)
+    if not ok and _ran_and_failed(out) and job.round < MAX_FAIL_RESUMES:
+        # A failing test is information, not the end: hand the output back and let the build fix it.
+        job.round += 1
+        brief = resume_brief(job, out) + "\nThe command failed (non-zero exit). Read the output, fix the cause, run it again."
+        job.pending_command = job.pending_why = ""
+        save_job(brain_root, job)
+        return run_job(brain_root, project, job_id, notify, brief=brief)
     if not ok:
         job.status, job.summary = "failed", _one_line(f"approved command failed: {out}")[:300]
         job.pending_command = job.pending_why = ""

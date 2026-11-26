@@ -379,13 +379,31 @@ def test_approve_and_resume_runs_command_then_resumes(tmp_path, wt, monkeypatch)
     assert "12 icons" in got["brief"] and CMD in got["brief"]
 
 
-def test_failed_command_ends_failed_not_silent(tmp_path, wt, monkeypatch):
+def test_nonzero_exit_resumes_the_build_with_the_output(tmp_path, wt, monkeypatch):
     builds.save_job(tmp_path, _job(worktree=str(wt), status="running"))
+    monkeypatch.setattr(builds, "run_approved_command", lambda root, job, cmd, **k: (False, "exit 1: 1 failed boom"))
+    got = {}
+    monkeypatch.setattr(builds, "run_job", lambda root, p, i, notify, brief=None: got.update(brief=brief) or 0)
+    builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
+    assert "boom" in got["brief"] and "failed" in got["brief"]
+    assert builds.list_jobs(tmp_path, "proj")[0].status != "failed"
+
+
+def test_nonzero_exit_stops_after_too_many_rounds(tmp_path, wt, monkeypatch):
+    builds.save_job(tmp_path, _job(worktree=str(wt), status="running", round=builds.MAX_FAIL_RESUMES))
     monkeypatch.setattr(builds, "run_approved_command", lambda root, job, cmd, **k: (False, "exit 1: boom"))
     monkeypatch.setattr(builds, "run_job", lambda *a, **k: pytest.fail("resumed"))
     builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
+    assert builds.list_jobs(tmp_path, "proj")[0].status == "failed"
+
+
+def test_failed_command_ends_failed_not_silent(tmp_path, wt, monkeypatch):
+    builds.save_job(tmp_path, _job(worktree=str(wt), status="running"))
+    monkeypatch.setattr(builds, "run_approved_command", lambda root, job, cmd, **k: (False, "git is not installed."))
+    monkeypatch.setattr(builds, "run_job", lambda *a, **k: pytest.fail("resumed"))
+    builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
     j = builds.list_jobs(tmp_path, "proj")[0]
-    assert j.status == "failed" and "boom" in j.summary and j.round == 2
+    assert j.status == "failed" and "not installed" in j.summary and j.round == 2
     assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
 
 
