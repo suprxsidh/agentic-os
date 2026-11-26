@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_brain, hands_create, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from . import private_io
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
@@ -65,6 +65,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "project_status": ({"project": (str, True)}, hands_brain.project_status),
     "build_propose": ({"project": (str, True), "change": (str, False)}, hands_brain.build_propose),
     "build_status": ({"project": (str, False)}, hands_brain.build_status),
+    "project_create": ({"name": (str, True), "idea": (str, True)}, hands_create.project_create),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
     "none": ({}, hands_tools.none),
 }
@@ -85,7 +86,7 @@ MAY_LAUNCH: dict[str, object] = {
     "next_event": ("Calendar",), "add_event": ("Calendar",),
     "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
     "find_file": "*",
-    "project_status": (), "build_propose": (), "build_status": (),
+    "project_status": (), "build_propose": (), "build_status": (), "project_create": (),
     "none": (),
 }
 RUNNING_APPS = hands_tools.running_apps  # tests replace this
@@ -586,6 +587,8 @@ RULES = (
     "build_propose proposes a code change on a new branch of a personal project, only a plan he must approve later, nothing runs: "
     "change is what to build in his words, or left out when he means the next step on the project's list. "
     "build_status says how the current or last build is going; project is optional. "
+    "project_create makes a brand new personal project from an idea: name is a short plain name, idea is his idea in one or two sentences in his words; "
+    "code makes the folder, git repo and notes, nothing is built yet. Use it only when he asks for a new project, never for an existing one. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
     "Filler or a half sentence with no request (uh, hmm, okay) is the single step none with actions_heard 0, never a question. "
     "A short phrase of one or two words that is not filler, not a name and fits no tool is probably a command that "
