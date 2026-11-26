@@ -190,7 +190,8 @@ CAPS = {"sonnet": 5, "opus": 10}
 MAX_RUNNING = 2
 MIN_FREE_BYTES = 20 * 10**9
 ALLOWED_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash(git *)", "Bash(uv run pytest*)",
-                 "Bash(python3 -m pytest*)", "Bash(npm test*)", "Bash(swift test*)")
+                 "Bash(python3 -m pytest*)", "Bash(npm test*)", "Bash(swift test*)",
+                 "Bash(node --check*)")  # --check only parses a file; it never runs it
 # `git -c k=v push`, `git --exec-path=.. ...`, `git -C x push` all put an option
 # before the subcommand and dodge a plain `git push*` deny, so every
 # option-first form is denied, plus any command line that names push at all.
@@ -199,9 +200,12 @@ DENIED_TOOLS = ("Bash(git -*)", "Bash(git *push*)", "Bash(git config*)", "Bash(g
                 "Bash(git branch -f*)", "Bash(git reset --hard*)", "Bash(git worktree*)",
                 "Bash(rm -rf*)")
 RULES = ("Rules: work only on the current branch in this folder. Run the project's tests. "
-         "Commit your work. Never push. If you need a command you cannot run (for example node), "
-         "stop and end your final message with exactly these two lines: "
-         "`NEEDS_COMMAND: <one exact command>` then `WHY: <one short line>`. "
+         "Commit your work. Never push. "
+         "Run each Bash command as its own simple call (git add, git commit -m, node --check, tests). "
+         "Never chain commands with && or ; or |: a chain is denied when any part needs approval. "
+         "Ask for a command only if a simple call was really denied (for example node tools/x.js). "
+         "Then stop and end your final message with `NEEDS_COMMAND: <one exact command>` "
+         "(one line per command, at most 5, in order) then `WHY: <one short line>`. "
          "If a doubt blocks you, end with exactly one line `DOUBT: <one question>`. "
          "Otherwise end with a 3-line summary.")
 _DOUBT = re.compile(r"^\s*DOUBT:\s*(\S.*?)\s*$", re.M)
@@ -216,7 +220,10 @@ def parse_markers(text: str) -> tuple[str, str, str]:
     found = _NEEDS.findall(text or "")
     if found:
         why = _WHY.findall(text)
-        return _one_line(found[-1])[:300], (_one_line(why[-1])[:200] if why else ""), ""
+        # Several lines (or one line chained with &&) are an ordered list of steps. It is the model's
+        # output, not his speech; every step is still validated alone before anything runs.
+        cmd = " && ".join(_one_line(f) for f in found)
+        return cmd[:CMD_LIST_MAX], (_one_line(why[-1])[:200] if why else ""), ""
     return "", "", doubt_of(text)
 
 
@@ -267,6 +274,9 @@ def claude_sandbox_rules() -> list[str]:
         f'(allow file-read* file-write* (subpath "{q(home / "Library/Caches/claude-cli-nodejs")}"))',
         # claude keeps its own scratch dir here, whatever TMPDIR says.
         f'(allow file-read* file-write* (subpath "/private/tmp/claude-{os.getuid()}"))',
+        # The Bash tool's shell writes /tmp/claude-<hex>-cwd after every call. Blocked, it
+        # turned every git add/commit into exit 1 and the model read that as "Bash is denied".
+        '(allow file-read* file-write* (regex #"^/private/tmp/claude-[0-9a-f]+-cwd$"))',
     ]
     for name in ("hooks", "commands", "agents", "skills", "plugins", "output-styles"):
         rules.append(f'(deny file-write* (subpath "{q(home / ".claude" / name)}"))')
@@ -524,15 +534,81 @@ _PLAIN = {"node", "python3", "python", "pytest", "ruff"}
 _SCRIPT = re.compile(r"^[A-Za-z0-9:_-]+$")
 
 
+MAX_STEPS = 5
+CMD_LIST_MAX = 400
+
+
+def split_steps(cmd: str) -> tuple[list[str] | None, str]:
+    """Split on `&&` outside quotes. Any other shell character outside quotes is refused. Inside quotes a
+    newline or backslash is refused; other characters pass here (no shell runs) and `_check_step` limits
+    them to a git commit message."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None, "There is no command."
+    bad = "The command has a shell character (; | & > < $ ` or a bracket). Only plain commands joined by && run."
+    steps, cur, q, i = [], [], "", 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if q:
+            if ch in "\n\r\\":
+                return None, bad
+            if ch == q:
+                q = ""
+            cur.append(ch)
+        elif ch in "'\"":
+            q = ch
+            cur.append(ch)
+        elif ch == "&" and cmd[i + 1:i + 2] == "&" and cmd[i + 2:i + 3] != "&":
+            steps.append("".join(cur).strip())
+            cur, i = [], i + 1
+        elif ch in _META:
+            return None, bad
+        else:
+            cur.append(ch)
+        i += 1
+    if q:
+        return None, "The command has an open quote."
+    steps.append("".join(cur).strip())
+    if not all(steps):
+        return None, "There is an empty step."
+    return steps, ""
+
+
 def validate_command(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
     """(argv, "") when `cmd` is one allowed command with every path inside the worktree, else
     (None, plain reason). No shell is ever used, so no metacharacter is accepted."""
-    if not isinstance(cmd, str) or not cmd.strip():
-        return None, "There is no command."
-    if len(cmd) > 300:
+    if isinstance(cmd, str) and len(cmd) > 300:
         return None, "The command is too long."
-    if any(ch in _META for ch in cmd):
-        return None, "The command has a shell character (; | & > < $ ` or a bracket). Only one plain command runs."
+    steps, why = split_steps(cmd)
+    if steps is None:
+        return None, why
+    if len(steps) != 1:
+        return None, "Only one plain command runs here."
+    return _check_step(steps[0], worktree)
+
+
+def validate_steps(cmd: str, worktree: Path) -> tuple[list[list[str]] | None, str]:
+    """(argv list, "") for an ordered list of steps joined by &&; every step passes `_check_step`."""
+    if isinstance(cmd, str) and len(cmd) > CMD_LIST_MAX:
+        return None, "The command list is too long."
+    steps, why = split_steps(cmd)
+    if steps is None:
+        return None, why
+    if len(steps) > MAX_STEPS:
+        return None, f"More than {MAX_STEPS} steps."
+    out = []
+    for n, st in enumerate(steps, 1):
+        if len(st) > 300:
+            return None, f"Step {n} is too long."
+        argv, why = _check_step(st, worktree)
+        if argv is None:
+            return None, why if len(steps) == 1 else f"Step {n}: {why}"
+        out.append(argv)
+    return out, ""
+
+
+def _check_step(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
+    if not cmd.strip():
+        return None, "There is no command."
     try:
         argv = shlex.split(cmd)
     except ValueError:
@@ -540,6 +616,10 @@ def validate_command(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
     if not argv:
         return None, "There is no command."
     head, rest = argv[0], argv[1:]
+    msg_at = {k + 1 for k, a in enumerate(rest) if a == "-m"} if head == "git" and rest[:1] == ["commit"] else set()
+    for k, a in enumerate(rest):
+        if any(ch in _META for ch in a) and k not in msg_at:
+            return None, "The command has a shell character (; | & > < $ ` or a bracket). Only plain commands run."
     if head == "git":
         if not rest or rest[0] not in _GIT_SUBS:
             return None, "Only git status, diff, log, add, commit and checkout -b are allowed."
@@ -555,7 +635,10 @@ def validate_command(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
         else:
             return None, "Only npm test and npm run <script> are allowed (no network, no install)."
     elif head in _PLAIN:
-        if head == "node" and any(a.startswith("-") for a in rest):
+        if head == "node" and rest[:1] == ["--check"]:
+            if len(rest) != 2:
+                return None, "node --check takes one script file."
+        elif head == "node" and any(a.startswith("-") for a in rest):
             return None, "node runs a script file with no options."
         if head in ("python", "python3"):
             if rest[:2] in (["-m", "pytest"], ["-m", "ruff"]):
@@ -565,7 +648,9 @@ def validate_command(cmd: str, worktree: Path) -> tuple[list[str] | None, str]:
     else:
         return None, f"{head!r} is not an allowed command."
     wt = worktree.resolve()
-    for a in rest:
+    for k, a in enumerate(rest):
+        if k in msg_at:  # a commit message is text, not a path
+            continue
         if a.startswith("-"):
             if "=" not in a:
                 continue
@@ -589,46 +674,60 @@ def _truncate(text: str) -> str:
 
 
 def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess.run) -> tuple[bool, str]:
-    """Run the approved command: only the string stored in the job, validated again, no shell, inside the
-    sandbox (writes to the worktree and temp only, no network), 120 s, output cut to 4 KB and saved."""
+    """Run the approved command list: only the string stored in the job, every step validated again before
+    the first runs, no shell, each step inside the sandbox (writes to the worktree and temp only, no
+    network), 120 s per step, in order, stop at the first non-zero exit. Output cut to 4 KB and saved."""
     if not job.pending_command or cmd != job.pending_command:
         return False, "That is not the approved command."
     wt = Path(job.worktree)
-    argv, why = validate_command(cmd, wt)
-    if argv is None:
+    argvs, why = validate_steps(cmd, wt)
+    if argvs is None:
         return False, why
     env = _job_env()
-    exe = shutil.which(argv[0], path=env["PATH"])
-    if not exe:
-        return False, f"{argv[0]} is not installed."
-    try:
-        sbx, sandbox_tmp = dispatch.confined_argv([exe, *argv[1:]], wt, network=dispatch.NETWORK_NONE)
-    except (RuntimeError, OSError) as e:
-        return False, _one_line(f"not confined: {e}")[:200]
-    env["TMPDIR"] = str(sandbox_tmp)
-    env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
-    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
-               GIT_CONFIG_VALUE_0="", GIT_TERMINAL_PROMPT="0")
-    try:
-        r = runner(sbx, cwd=str(wt), capture_output=True, text=True, env=env, timeout=CMD_TIMEOUT_S,
-                   shell=False, stdin=subprocess.DEVNULL)
-        rc = r.returncode
-        out = _truncate((r.stdout or "") + (r.stderr or ""))
-    except subprocess.TimeoutExpired as e:
-        rc, out = -1, _truncate(f"timed out after {CMD_TIMEOUT_S} s. " + str(e.stdout or ""))
-    except OSError as e:
-        rc, out = -1, f"could not run: {type(e).__name__}"
-    fresh = next((j for j in list_jobs(brain_root, job.project) if j.id == job.id), job)
-    fresh.last_output = _truncate(_one_line(out))
-    _log(fresh, f"ran {cmd!r} rc={rc}")
-    save_job(brain_root, fresh)
-    return rc == 0, out if rc == 0 else f"exit {rc}: {out}"
+    exes = []
+    for argv in argvs:
+        exe = shutil.which(argv[0], path=env["PATH"])
+        if not exe:
+            return False, f"{argv[0]} is not installed."
+        exes.append(exe)
+    names = split_steps(cmd)[0]
+    n = len(argvs)
+    parts, rc = [], 0
+    for i, (exe, argv) in enumerate(zip(exes, argvs), 1):
+        try:
+            sbx, sandbox_tmp = dispatch.confined_argv([exe, *argv[1:]], wt, network=dispatch.NETWORK_NONE)
+        except (RuntimeError, OSError) as e:
+            return False, _one_line(f"not confined: {e}")[:200]
+        env["TMPDIR"] = str(sandbox_tmp)
+        env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
+                   GIT_CONFIG_VALUE_0="", GIT_TERMINAL_PROMPT="0")
+        try:
+            r = runner(sbx, cwd=str(wt), capture_output=True, text=True, env=env, timeout=CMD_TIMEOUT_S,
+                       shell=False, stdin=subprocess.DEVNULL)
+            rc = r.returncode
+            out = _truncate((r.stdout or "") + (r.stderr or ""))
+        except subprocess.TimeoutExpired as e:
+            rc, out = -1, _truncate(f"timed out after {CMD_TIMEOUT_S} s. " + str(e.stdout or ""))
+        except OSError as e:
+            rc, out = -1, f"could not run: {type(e).__name__}"
+        parts.append(out if n == 1 else f"[{i}/{n}] {names[i - 1]}\n{out}")
+        fresh = next((j for j in list_jobs(brain_root, job.project) if j.id == job.id), job)
+        _log(fresh, f"ran {names[i - 1]!r} rc={rc}")
+        fresh.last_output = _truncate(_one_line("\n".join(parts)))
+        save_job(brain_root, fresh)
+        if rc != 0:
+            if n == 1:
+                return False, f"exit {rc}: {out}"
+            return False, _truncate(f"step {i} of {n} failed ({names[i - 1]}): exit {rc}: {out}")
+    return True, _truncate("\n".join(parts))
 
 
 def resume_brief(job: Job, output: str | None = None) -> str:
     out = _truncate(output if output is not None else job.last_output)
     return (f"{job.request}\n\nThe command `{job.pending_command}` was approved and ran. "
-            f"Its output (cut to 4 KB):\n{out}\n\nNow finish the work, run the tests and commit.\n\n{RULES}")
+            f"Its output (cut to 4 KB):\n{out}\n\nNow finish the work, run the tests and commit. "
+            f"If a step above was a git commit, it is already done: do not repeat it.\n\n{RULES}")
 
 
 def answer_brief(job: Job) -> str:
@@ -699,11 +798,13 @@ def answer_question(brain_root: Path, project: str, job_id: str, text: str, spaw
     return True, f"Sent your answer. The {project} build continues."
 
 
-def ask_approval(brain_root: Path, job_id: str, command: str, why: str) -> Job:
+def ask_approval(brain_root: Path, job_id: str, command: str | list[str], why: str) -> Job:
     """Put an existing job into `needs approval` (for `agentic build-ask`). A new round means a new card."""
     job = next((j for j in list_jobs(brain_root) if j.id == job_id), None)
     if job is None:
         raise ValueError(f"no job {job_id}")
+    if not isinstance(command, str):  # a list of steps is stored as one `a && b` string; the card sha binds it
+        command = " && ".join(_one_line(c) for c in command)
     job.status, job.pending_command, job.pending_why = NEEDS_APPROVAL, _one_line(command), _one_line(why)
     job.pending_question = ""
     job.round += 1
@@ -871,6 +972,10 @@ def card_text(job: Job, kind: str) -> str:
     if kind == "build_start":
         return f"{job.request.split(' | Plan:')[0][:200]}\n{CARD_PLAN}"
     if kind == "build_command":
+        steps = (split_steps(job.pending_command)[0] or [])
+        if len(steps) > 1:
+            lines = "\n".join(f"{n}. {st}" for n, st in enumerate(steps, 1))[:CMD_LIST_MAX]
+            return f"Run in order:\n{lines}\nWhy: {job.pending_why[:120] or 'not given'}\nNo network, this build folder only."
         return f"Run: {job.pending_command[:200]}\nWhy: {job.pending_why[:120] or 'not given'}\nNo network, this build folder only."
     if kind == "build_question":
         return f"{job.pending_question[:250]}\nType your answer below."
@@ -996,7 +1101,7 @@ def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: 
                 or _sha(job.pending_command) != c.get("cmd_sha")):
             return refuse("That command changed. Ask me again.")
         if answer == "yes":
-            argv, why = validate_command(job.pending_command, Path(job.worktree))
+            argv, why = validate_steps(job.pending_command, Path(job.worktree))
             if argv is None:  # refused: the card stays live so he can tap Deny
                 return refuse(f"Refused. {why}")
             job.status, job.pid = "running", os.getpid()

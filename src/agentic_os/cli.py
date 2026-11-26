@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import uuid
+from pathlib import Path
 from datetime import date
 
 from .brain import BrainStore
@@ -498,7 +499,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ba = sub.add_parser("build-ask", help="put a build job into 'needs approval' (sends the phone card)")
     p_ba.add_argument("job_id")
-    p_ba.add_argument("--command", required=True)
+    p_ba.add_argument("--command", required=True, action="append",
+                      help="repeat for several steps; they run in order, one Approve covers all")
     p_ba.add_argument("--why", default="")
 
     p_kai = sub.add_parser("kai", help="Kai speaks first: the evening card (JSON)")
@@ -603,6 +605,12 @@ def main(argv: list[str] | None = None) -> int:
         from . import builds
 
         try:
+            found = next((j for j in builds.list_jobs(brain_root()) if j.id == args.job_id), None)
+            if found is None:
+                raise ValueError(f"no job {args.job_id}")
+            bad = builds.validate_steps(" && ".join(args.command), Path(found.worktree))[1]
+            if bad:
+                raise ValueError(f"refused: {bad}")
             job = builds.ask_approval(brain_root(), args.job_id, args.command, args.why)
         except ValueError as e:
             print(e)
