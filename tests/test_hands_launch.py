@@ -207,7 +207,7 @@ def closed(monkeypatch):
     return r
 
 
-@pytest.mark.parametrize("action", ["pause", "resume", "next", "prev", "restart", "volume"])
+@pytest.mark.parametrize("action", ["pause", "resume", "next", "prev", "restart"])
 def test_closed_sonora_is_never_launched_by_transport(closed, action):
     out = ht.transport({"action": action})
     assert "Sonora is not running" in out
@@ -240,3 +240,11 @@ def test_play_is_the_only_one_that_launches_sonora(monkeypatch):
     monkeypatch.setattr(ht, "_sonora_do", lambda *a: "")
     ht.play({"query": "closer"})
     assert launched == [1]
+
+
+def test_closed_sonora_volume_sets_mac_volume_and_never_launches(closed, monkeypatch):
+    from agentic_os import hands_mac
+    monkeypatch.setattr(hands_mac, "mac_control", lambda a: "volume 40 (40 to 40)")
+    out = ht.transport({"action": "volume", "value": 40})
+    assert "Mac volume" in out
+    assert not [c for c in closed.calls if c[0] == "open"]

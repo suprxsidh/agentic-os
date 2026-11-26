@@ -31,9 +31,9 @@ def run(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("word,sign", [("up", "+"), ("down", "-")])
 def test_mac_volume_up_down_is_one_notch(run, word, sign):
-    assert hands_mac.mac_control({"action": "volume", "value": word}) == f"volume {word}"
+    assert hands_mac.mac_control({"action": "volume", "value": word}) == f"volume {word} 1"  # result now names the step count
     script = [c for c in run.calls if c[0] == "osascript"][0][2]
-    assert f"settings)) {sign} 10" in script and "set volume output volume v" in script
+    assert f"old + ({sign.replace('+', '')}10)" in script and "set volume output volume v" in script
 
 
 def test_mac_volume_number_still_works_and_junk_rejected(run):

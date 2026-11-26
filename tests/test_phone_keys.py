@@ -77,7 +77,9 @@ def test_read_only_pane_refused(pane):
     out = cs.handle_phone_message({"type": "key", "pane": -4242, "key": "esc"})
     assert out["ok"] is False and "read-only" in out["text"]
     out = cs.handle_phone_message({"type": "key", "session": "abc", "key": "esc"})
-    assert out["ok"] is False and "read-only" in out["text"]
+    # an unknown session is now told apart from a read-only one; both refuse
+    assert out["ok"] is False and ("read-only" in out["text"] or "session not found" in out["text"])
+    assert pane["sent"]() == []
     assert pane["sent"]() == []
 
 
