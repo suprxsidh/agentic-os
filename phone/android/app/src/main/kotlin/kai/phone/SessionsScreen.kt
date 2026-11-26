@@ -102,6 +102,7 @@ fun SessionsListScreen(m: SessionsModel, onRefresh: () -> Unit, onBack: () -> Un
 fun SessionDetailScreen(
     m: SessionsModel, listening: Boolean, partial: String, voiceNote: String,
     onPoll: () -> Unit, onSendText: () -> Unit, onKey: (String) -> Unit, onMic: () -> Unit, onBack: () -> Unit,
+    onShortcut: (String) -> Unit = {},
 ) {
     if (!m.isOpen) return
     val key = m.openPane?.toString() ?: m.openSession
@@ -121,6 +122,7 @@ fun SessionDetailScreen(
         if (m.tailNote.isNotEmpty()) Text(m.tailNote, color = MaterialTheme.colorScheme.error)
         TerminalLog(m.lines, Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp))
         if (!readOnly) {
+            KeyBar(onShortcut)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (k in SessionMessages.KEYS) {
                     OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),

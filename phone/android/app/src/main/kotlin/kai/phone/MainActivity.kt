@@ -220,7 +220,7 @@ class MainActivity : FragmentActivity() {
             while (isActive) {
                 try {
                     for (r in phone.poll(25)) {
-                        if (r.type == "sessions_reply" || r.type == "tail_reply" || r.type == "say_reply") {
+                        if (r.type == "sessions_reply" || r.type == "tail_reply" || r.type == "say_reply" || r.type == "key_reply") {
                             withContext(Dispatchers.Main) { onSessionReply(r) }
                             continue
                         }
@@ -527,7 +527,10 @@ class MainActivity : FragmentActivity() {
                 if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.screenHash = SessionMessages.screenHashOf(m); sessions.tailNote = "" }
                 else sessions.tailNote = "Mac refused: ${SessionMessages.text(m)}"
             }
-            else -> if (ok) setNote("say", SessionMessages.text(m).ifEmpty { "sent" }, false)
+            else -> if (ok) {
+                        setNote("say", SessionMessages.text(m).ifEmpty { "sent" }, false)
+                        if (kind == "key") sessionsPoll()   // show the screen after the key right away
+                    }
                     else {
                         // The screen changed: the Mac re-sends it, so show the new one and tap again.
                         val h = SessionMessages.screenHashOf(m)
@@ -567,6 +570,12 @@ class MainActivity : FragmentActivity() {
                     val pane = sessions.openPane
                     val msg = if (pane == null) null else SessionMessages.sayText(pane, sessions.replyText)
                     if (msg != null) { sessions.replyText = ""; sessionSay(msg) }
+                },
+                onShortcut = { name ->
+                    sessions.openPane?.let { p -> PhoneKeys.message(p, name) }?.let { msg ->
+                        sessions.sayNote = "Sending..."; sessions.sayFailed = false
+                        sendSession(msg, "key")
+                    }
                 },
                 onKey = { k -> sessions.openPane?.let { sessionSay(SessionMessages.sayKey(it, k, sessions.screenHash)) } },
                 onMic = { onMicTap(forReply = true) },
