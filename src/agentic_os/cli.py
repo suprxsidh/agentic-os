@@ -326,6 +326,28 @@ def _meeting_verb(args) -> dict:
     return {"message": f"{parts[0]}: deadline {due.isoformat()} added."}
 
 
+def _project_files_cmd(args) -> int:
+    from . import project_files as pf
+
+    try:
+        rows = pf.check_projects(brain_root(), args.slug)
+    except pf.ProjectFileError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    counts = pf.summarize(rows)
+    if args.json:
+        print(json.dumps({"counts": counts, "projects": [
+            {"slug": r.slug, "status": r.status, "folder": r.folder,
+             "problems": [{"file": p.file, "reason": p.reason, "detail": p.detail}
+                          for p in r.problems]} for r in rows]}, indent=2))
+    else:
+        for r in rows:
+            why = ", ".join(sorted({str(p) for p in r.problems}))
+            print(f"{r.status:10} {r.slug}" + (f"  {why}" if why else ""))
+        print("total: " + ", ".join(f"{n} {k}" for k, n in counts.items()))
+    return 0 if all(r.status == "valid" for r in rows) else 1
+
+
 def _managers_cmd(args) -> int:
     from . import managers
 
@@ -450,6 +472,11 @@ def main(argv: list[str] | None = None) -> int:
     p_act = sub.add_parser("activity", help="Kai activity recorder and volume rule")
     p_act.add_argument("action", choices=["status"])
 
+    p_pf = sub.add_parser("project-files", help="check Kai project files (kai.md, next.md)")
+    p_pf.add_argument("action", choices=["check"])
+    p_pf.add_argument("slug", nargs="?")
+    p_pf.add_argument("--json", action="store_true")
+
     p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
     p_mgr.add_argument("action", choices=["status", "seed", "reply", *_MEETING_VERBS])
     p_mgr.add_argument("project", nargs="?")
@@ -552,6 +579,8 @@ def main(argv: list[str] | None = None) -> int:
                 "active", "stale", "blocked", "done", "closed", "home"):
             ap.error(f"unknown reply word {args.word[0]!r}")
         return _managers_cmd(args)
+    if args.cmd == "project-files":
+        return _project_files_cmd(args)
     if args.cmd == "activity":
         return _activity_cmd(args)
     if args.cmd == "routines":
