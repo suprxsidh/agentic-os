@@ -224,6 +224,8 @@ def project_status(args: dict) -> str:
     from . import project_files as pf
     slug, folder = _project("project_status", args)
     brain, today = brain_root(), NOW().date()
+    if _work_refusal(brain, slug, folder):
+        return "work project: no project files"
     band = _band(brain, slug, today)
     kai, kai_problem = _read_file(pf.read_kai, brain, slug, "kai.md")
     nxt, nxt_problem = _read_file(pf.read_next, brain, slug, "next.md")
@@ -262,18 +264,30 @@ def project_status(args: dict) -> str:
 PLAN_TEXT = "New branch, run the project's tests, never pushed. Sonnet, $5 cap."
 
 
+def _work_refusal(brain: Path, slug: str, folder: str) -> str:
+    """The work-project guard: a plain reason when the project is work (EEN, eagle eye folder, kind work), else ''."""
+    from . import managers, project_files as pf
+    why = f"{slug} is a work project."
+    if managers.is_een(brain, slug) or "eagle eye" in folder.lower():
+        return why
+    try:
+        kai = pf.read_kai(brain, slug)
+    except (pf.ProjectFileError, OSError):
+        kai = None
+    head = pf._parse_kai(kai)[1] if kai else {}
+    return why if head.get("kind") == "work" else ""
+
+
 def _refusal(brain: Path, slug: str, folder: str) -> str:
     """A plain reason this project is never built, else ''."""
-    from . import managers, project_files as pf, release, room_router
-    if managers.is_een(brain, slug) or "eagle eye" in folder.lower():
+    from . import project_files as pf, release, room_router
+    if _work_refusal(brain, slug, folder):
         return f"{slug} is a work project. I do not build work projects."
     try:
         kai = pf.read_kai(brain, slug)
     except (pf.ProjectFileError, OSError):
         kai = None
     head = pf._parse_kai(kai)[1] if kai else {}
-    if head.get("kind") == "work":
-        return f"{slug} is a work project. I do not build work projects."
     if release._skip_path(slug, folder):
         return f"{slug} is on my never-push list. I do not build it."
     if head.get("visibility") == "local-only":

@@ -18,7 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import builds, managers, meeting, project_files as pf, record
-from . import task_model
+from . import room_index, task_model
 
 DAILY_LIMIT = 10          # refresh rows per day, all projects
 LOCK_WAIT_S = 10.0
@@ -184,14 +184,19 @@ def changed(facts: dict, updated: date | None, file_mtime: datetime | None) -> b
 
 
 # ---- draft ------------------------------------------------------------------------------------
-def _prompt(slug: str, kai: str | None, nxt: str | None, facts: dict) -> str:
+def _prompt(slug: str, kai: str | None, nxt: str | None, facts: dict, work: list[str] | None = None) -> str:
+    """The model prompt. Every fact goes through room_index.redact, so work words never leave."""
     parts = [f"Project: {slug}", f"Current kai.md:\n{kai or 'none yet'}",
              f"Current next.md:\n{nxt or 'none yet'}",
              "Recent commits:\n" + ("\n".join(f"{c[0]:%Y-%m-%d} {c[1]}" for c in facts["commits"]) or "none"),
              "Builds:\n" + ("\n".join(b[1] for b in facts["builds"]) or "none"),
              "Open tasks:\n" + ("\n".join(facts["tasks"]) or "none"),
              f"Brain note (session log):\n{facts['note'] or 'none'}"]
-    return "\n\n".join(parts)
+    return room_index.redact("\n\n".join(parts), work)
+
+
+def _work_names(brain_root: Path, today: date) -> list[str]:
+    return [m.project for m in managers.list_managers(brain_root, today) if managers.is_een(brain_root, m.project)]
 
 
 def _words(text, n: int) -> str:
@@ -267,7 +272,7 @@ def refresh_project(brain_root: Path, slug: str, today: date, chain, dry_run: bo
         return Result(slug, "skipped", "no new facts")
     if not dry_run and _today_count(brain_root, today) >= DAILY_LIMIT:
         return Result(slug, "skipped", f"{DAILY_LIMIT} refreshes today already")
-    user = _prompt(slug, kai, nxt, facts)
+    user = _prompt(slug, kai, nxt, facts, _work_names(brain_root, today))
     reply = meeting._complete(brain_root, chain, _SYSTEM, user, today, REPLY_RESERVE, TIER)
     if reply is None:
         return Result(slug, "failed", "out of live token budget")
