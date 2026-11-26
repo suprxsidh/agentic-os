@@ -94,6 +94,9 @@ class PhoneClient(
 
     fun isPaired() = store.loadPair() != null
 
+    /** Flush pooled connections that may have died while the app was in the background. */
+    fun dropIdleConnections() = relay.dropIdleConnections()
+
     /** Sends a ping. `forceSeq` > 0 overrides the counter (tests only). Returns the seq used. */
     fun ping(text: String = "ping", expiresIn: Long = 7 * 86400, forceSeq: Long = 0): Long =
         send(mapOf("type" to "ping", "text" to text), expiresIn, forceSeq)

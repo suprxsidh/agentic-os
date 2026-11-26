@@ -504,6 +504,21 @@ def _norm_title(t: str) -> str:
 
 
 def transport(args: dict) -> str:
+    """next and prev take value = how many songs to move (1 to 10, default 1)."""
+    action, value = args["action"], args.get("value")
+    if action in ("next", "prev") and value is not None:
+        if not 1 <= value <= 10:
+            raise ArgError("transport: next/prev count must be 1 to 10")
+        out = ""
+        for i in range(value):
+            out = _transport_once({"action": action})
+            if i < value - 1:
+                time.sleep(0.4)  # let the player settle between presses
+        return out if value == 1 else f"{action} x{value}: {out}"
+    return _transport_once(args)
+
+
+def _transport_once(args: dict) -> str:
     """Control Sonora. Never launches it: only `play` does. With Sonora closed, every action goes
     to the browser or media-key path first (hands_media), and a Mac volume number sets the Mac volume."""
     action, value = args["action"], args.get("value")

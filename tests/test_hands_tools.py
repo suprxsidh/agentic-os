@@ -783,3 +783,14 @@ def test_open_url_site_with_defaults_opens_in_its_space_on_profile(run, monkeypa
 def test_open_url_without_defaults_stays_incognito(run):
     ht.open_url({"url": "https://www.youtube.com/@mkbhd"})
     assert "incognito:true" in run.osa()[0]
+
+
+def test_transport_next_repeats_value_times(run, clock, monkeypatch):
+    monkeypatch.setattr(ht.time, "sleep", lambda s: None)
+    ht.transport({"action": "next", "value": 2})
+    assert run.calls.count(S + ["next"]) == 2
+
+
+def test_transport_next_count_range(run, clock):
+    with pytest.raises(hands.HandsError, match="1 to 10"):
+        ht.transport({"action": "next", "value": 50})

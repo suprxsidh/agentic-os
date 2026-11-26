@@ -435,10 +435,12 @@ def _log(job: Job, msg: str) -> None:
     job.log = _one_line(f"{job.log} ;; {datetime.now().isoformat(timespec='seconds')} {msg}".strip(" ;"))[-1500:]
 
 
-def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | None = None) -> int:
+def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | None = None,
+            _refused: bool = False) -> int:
     """Run (or, with `brief`, resume) the build. The $5/$10 cap is cumulative over every run."""
     job = _find(brain_root, project, job_id)
     marker = ("", "", "")
+    refused_why = ""
     cost, subtype, ran = 0.0, "", False
     budget = CAPS.get(job.model, 5) - job.spent_usd
     try:
@@ -466,6 +468,10 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
         except ValueError:
             text = out
         marker = parse_markers(text) if code == 0 else ("", "", "")
+        if marker[0]:  # a command that fails the check never becomes an Approve card
+            checked, why = validate_steps(marker[0], Path(job.worktree))
+            if checked is None:
+                refused_why, marker = why, ("", "", "")
         tests = _TESTS.findall(text)
         if tests:
             job.tests = tests[-1]
@@ -487,6 +493,19 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
     job.round += 1
     if ran:
         job.commits, job.dirty = _git_stats(job)
+    if refused_why and job.status == "finished":
+        if _refused:  # asked twice: stop, say why
+            job.status = "failed"
+            job.summary = _one_line(f"build asked for a command that is not allowed: {refused_why}")[:300]
+            save_job(brain_root, job)
+        else:  # tell the build why, once, and let it carry on without that command
+            job.status = "running"
+            _log(job, f"refused its command: {refused_why}")
+            save_job(brain_root, job)
+            return run_job(brain_root, project, job_id, notify, _refused=True, brief=(
+                f"{job.request}\n\nYour last NEEDS_COMMAND was refused: {refused_why} "
+                f"Do not ask for it again. Finish the work another way, or end with one allowed "
+                f"command, or a `DOUBT:` line.\n\n{RULES}"))
     save_job(brain_root, job)
     doubt = marker[2]
     if doubt:  # the job has a question: it comes back as the manager's ask, in the room

@@ -551,7 +551,7 @@ RULES = (
     "with the corrected name. If you do not recognise the name as a real person, channel, brand, show or site, "
     "do not search for the words you heard: reply with unsure. Use web_search only when the user asks to search the web. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
-    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song, restart replays the current song, volume sets Sonora's level with value 0 to 100 "
+    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song (value = how many songs to skip, 1 to 10, so \"skip 2\" is next with value 2), restart replays the current song, volume sets Sonora's level with value 0 to 100 "
     "(spoken numbers become digits), but transport volume is only Sonora's own volume: use it only when the "
     "user says Sonora, Spotify or music volume. Bare \"volume 100\" or \"set volume to 35\" means the Mac: "
     "mac_control volume with value \"100\".claude_in_wezterm starts Claude Code in a project folder "

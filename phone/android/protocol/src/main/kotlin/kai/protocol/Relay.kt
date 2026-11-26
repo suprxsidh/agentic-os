@@ -41,18 +41,32 @@ class PairPayload(val relay: String, val pairId: String, val token: String,
 /** Thin HTTP layer over the relay. Blocking; call off the main thread. */
 class RelayClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
-        .callTimeout(40, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build(),
+        .callTimeout(40, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS).build(),
 ) {
     private val json = "application/json".toMediaType()
 
-    private fun exec(req: Request): JsonObject = http.newCall(req).execute().use { r ->
+    private fun exec(req: Request, client: OkHttpClient = http): JsonObject = client.newCall(req).execute().use { r ->
         val body = r.body?.string() ?: ""
         if (!r.isSuccessful) throw RelayException(r.code, body)
         if (body.isBlank()) JsonObject() else JsonParser.parseString(body).asJsonObject
     }
 
-    fun post(relay: String, path: String, body: JsonObject): JsonObject =
-        exec(Request.Builder().url(relay + path).post(Protocol.gson.toJson(body).toRequestBody(json)).build())
+    /** A send waits 12 s at most. A dead pooled connection (radio slept, idle) fails here, the pool is
+     *  flushed, and the same envelope goes once more on a fresh connection. The Mac drops a repeat by seq. */
+    fun post(relay: String, path: String, body: JsonObject): JsonObject {
+        val req = Request.Builder().url(relay + path).post(Protocol.gson.toJson(body).toRequestBody(json)).build()
+        val quick = http.newBuilder().callTimeout(12, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        return try {
+            exec(req, quick)
+        } catch (e: java.io.IOException) {
+            http.connectionPool.evictAll()
+            exec(req, quick)
+        }
+    }
+
+    /** Call when the app returns to the screen: a pooled connection may have died while it slept. */
+    fun dropIdleConnections() = http.connectionPool.evictAll()
 
     fun get(relay: String, path: String, params: Map<String, String>): JsonObject {
         val b = (relay + path).toHttpUrl().newBuilder()

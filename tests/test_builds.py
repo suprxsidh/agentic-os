@@ -410,3 +410,33 @@ def test_failed_job_sends_the_failed_text_not_done(env, monkeypatch):
                         lambda *a, **k: subprocess.CompletedProcess(a, 1, '{"result": "it broke"}', ""))
     builds.run_job(root, "proj", "ab", lambda t, b: None)
     assert got == ["failed"]
+
+
+def _cmd_runs(monkeypatch, replies):
+    calls = []
+
+    def fake(argv, **k):
+        if "Rules:" in " ".join(map(str, argv)):  # claude runs only, not git stat calls
+            calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '{"result": "%s"}' % replies[min(len(calls) - 1, len(replies) - 1)], "")
+    monkeypatch.setattr(builds.subprocess, "run", fake)
+    return calls
+
+
+def test_bad_needs_command_makes_no_card_and_build_is_told(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    calls = _cmd_runs(monkeypatch, ["NEEDS_COMMAND: rm -rf /\\nWHY: x", "all done"])
+    builds.run_job(root, "proj", "ab", lambda t, b: None)
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "finished" and not j.pending_command
+    assert len(calls) == 2 and "refused" in " ".join(calls[1])
+
+
+def test_bad_needs_command_twice_fails_with_reason(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+    calls = _cmd_runs(monkeypatch, ["NEEDS_COMMAND: rm -rf /\\nWHY: x"])
+    builds.run_job(root, "proj", "ab", lambda t, b: None)
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "failed" and "not allowed" in j.summary and len(calls) == 2

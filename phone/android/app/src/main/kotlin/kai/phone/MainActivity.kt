@@ -141,6 +141,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Thread { try { phone.dropIdleConnections() } catch (e: Exception) { } }.start()
         lifecycleScope.launch {
             try {
                 unlock()
