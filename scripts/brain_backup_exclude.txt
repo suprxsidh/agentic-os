@@ -49,3 +49,15 @@ graphify-out/
 /kai/ledger.jsonl
 /daily/
 /memories/suprasidh-psych-eval.md
+
+# Blue Ocean mentions: left out until he has read them (decision 2026-11-26).
+/graphify/brain-vault/.graphify_uncached.txt
+/graphify/BUILD_PLAN.md
+/kai/loops.md
+/memories/suprasidh-profile.md
+/projects/brain.md
+/projects/claude-code-setup.md
+/projects/emergein-ainvcf-app.md
+/projects/masters-27.md
+/projects/opencode-portfolio.md
+/tasks/freelance.md
