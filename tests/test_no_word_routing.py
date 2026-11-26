@@ -18,6 +18,9 @@ ROUTING = ("hands*.py", "meeting.py", "room*.py", "record.py", "capture.py", "ch
 
 ALLOWED: dict[tuple[str, str], str] = {
     # meeting.py
+    # hands_create.py (2026-11-26)
+    ("hands_create.py", "make_slug"): "safety: reduces a project name to a safe folder name, picks no tool",
+    ("hands_create.py", "_sentences"): "trims the idea text to its first sentences for README and kai.md length, picks no tool",
     ("meeting.py", "scrub"): "filters model reply text for banned wording, not his text",
     ("meeting.py", "has_banned"): "filters model reply text, not his text",
     ("meeting.py", "honest"): "filters false claims in a model reply",
