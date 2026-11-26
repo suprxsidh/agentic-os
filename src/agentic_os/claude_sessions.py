@@ -1,4 +1,5 @@
-"""Live Claude Code sessions in WezTerm panes (phone block 4, step 1).
+"""Live Claude Code sessions in WezTerm panes (phone block 4, step 1), and in Antigravity
+terminals through the Kai Terminal Bridge extension (antigravity-ext/, antigravity_link.py).
 
 list_sessions() and tail() read. say() types, and holds all the guards:
 only panes running `claude`, only at a Claude prompt, and a stricter filter
@@ -18,6 +19,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import antigravity_link as ag
 from . import phone_link as pl
 
 KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "\r", "Esc": "\x1b",
@@ -192,22 +194,72 @@ def _terminal_app(pid: int, table: dict[int, dict]) -> str:
     return "unknown terminal"
 
 
+def _ancestors(pid: int, table: dict[int, dict]) -> list[int]:
+    out, seen = [], set()
+    while pid in table and pid not in seen:
+        seen.add(pid)
+        out.append(pid)
+        pid = table[pid]["ppid"]
+    return out
+
+
+def _ext_matches(claude: list[dict], table: dict[int, dict]) -> tuple[dict[int, dict], str]:
+    """Match Claude processes to Antigravity extension terminals by process ancestry.
+    Returns ({claude pid: {"ep", "pid"}}, reason when nothing can be matched). A process is matched only when
+    exactly one terminal shell is its ancestor and that terminal holds Claude on one tty. Never guessed."""
+    try:
+        terms = ag.terminals()
+    except ag.AntigravityError as e:
+        return {}, str(e)
+    by_shell = {(t["ep"], t["pid"]): t for t in terms}
+    hit: dict[int, list[tuple[str, int]]] = {}
+    ttys: dict[tuple[str, int], set[str]] = {}
+    for p in claude:
+        keys = [k for k in by_shell if k[1] in _ancestors(p["pid"], table)]
+        hit[p["pid"]] = keys
+        for k in keys:
+            ttys.setdefault(k, set()).add(p["tty"])
+    out: dict[int, dict] = {}
+    why = "no Antigravity terminal matches this Claude process"
+    for p in claude:
+        keys = hit[p["pid"]]
+        if len(keys) > 1:
+            why = "more than one Antigravity terminal matches this Claude process"
+        elif len(keys) == 1 and len(ttys[keys[0]]) > 1:
+            why = "one Antigravity terminal holds Claude on two ttys"
+        elif len(keys) == 1:
+            out[p["pid"]] = {"ep": keys[0][0], "pid": keys[0][1]}
+    return out, why
+
+
 def other_terminal_sessions(covered_ttys: set[str]) -> list[dict]:
     """Claude processes on a tty that WezTerm does not drive (Terminal, iTerm, Ghostty, an IDE
-    terminal). Listed read-only: they cannot be read or typed into. One entry per tty."""
+    terminal). One entry per tty. Read-only, except a Claude in an Antigravity terminal that the
+    Kai Terminal Bridge extension maps to exactly one shell: that one can be typed into."""
     procs = _process_table()
     table = {p["pid"]: p for p in procs}
+    claude = [p for p in sorted(procs, key=lambda x: x["pid"])
+              if Path(p["comm"]).name == "claude" and p["tty"] not in ("??", "?", "")
+              and p["tty"].removeprefix("/dev/") not in covered_ttys]
+    apps = {p["pid"]: _terminal_app(p["pid"], table) for p in claude}
+    ext: dict[int, dict] = {}
+    ext_why = ""
+    if any(a.startswith("Antigravity") for a in apps.values()):
+        ext, ext_why = _ext_matches([p for p in claude if apps[p["pid"]].startswith("Antigravity")], table)
     out, seen_tty = [], set()
-    for p in sorted(procs, key=lambda x: x["pid"]):
-        tty = p["tty"]
-        if Path(p["comm"]).name != "claude" or tty in ("??", "?", "") or tty in seen_tty:
+    for p in claude:
+        if p["tty"] in seen_tty:
             continue
-        if tty.removeprefix("/dev/") in covered_ttys:
-            continue
-        seen_tty.add(tty)
+        seen_tty.add(p["tty"])
         cwd = _proc_cwd(p["pid"])
-        out.append({"pane_id": -p["pid"], "title": "", "cwd": cwd, "is_work": is_work_cwd(cwd),
-                    "read_only": True, "terminal": _terminal_app(p["pid"], table)})
+        row = {"pane_id": -p["pid"], "title": "", "cwd": cwd, "is_work": is_work_cwd(cwd),
+               "read_only": True, "terminal": apps[p["pid"]]}
+        if p["pid"] in ext:
+            row["read_only"] = False
+            row["ext"] = ext[p["pid"]]
+        elif apps[p["pid"]].startswith("Antigravity"):
+            row["read_only_reason"] = ext_why
+        out.append(row)
     return out
 
 
@@ -450,9 +502,107 @@ def _shown(text: str) -> str:
     return "[redacted]" if _SECRET.search(text) else text[:LOG_LINE_CHARS]
 
 
+# ---------- Antigravity terminals (typing goes through the extension, guards read the transcript) ----------
+
+class ExtScreenChanged(ScreenChanged):
+    """Like ScreenChanged, for a session with no screen: the session state or transcript moved on."""
+
+    def __init__(self, info: dict):
+        SessionError.__init__(self, "the session changed: look at it again, then tap")
+        try:
+            from . import claude_transcripts as ct
+            raw = ct.tail(info["sid"], TAIL_MAX_LINES)
+        except Exception:
+            raw = []
+        self.lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in raw]
+        self.hash = _ext_hash(info)
+
+
+def _ext_hash(info: dict) -> str:
+    return hashlib.sha256(f"{info['sid']}|{info['state']}|{info['mtime']}".encode()).hexdigest()[:12]
+
+
+def _ext_session(pane_id: int) -> dict:
+    """The writable Antigravity session behind a negative pane id, with its transcript state.
+    Raises SessionError (a plain reason) when it is read-only or cannot be told apart."""
+    rows = list_sessions()
+    row = next((r for r in rows if r["pane_id"] == pane_id), None)
+    if row is None:
+        raise SessionError("session not found: it may have closed")
+    if row.get("read_only") or not row.get("ext"):
+        raise SessionError("read-only: " + (row.get("read_only_reason") or "this terminal app is not driven by Kai"))
+    if sum(1 for r in rows if r["cwd"] == row["cwd"]) > 1:
+        raise SessionError("read-only: two Claude sessions run in this folder, Kai cannot tell which is which")
+    t = next((t for t in _transcripts() if t["cwd"] and t["cwd"] == row["cwd"]), None)   # newest first
+    if t is None:
+        raise SessionError("no transcript for this session: Kai cannot tell whether it waits for approval")
+    return {"row": row, "state": t["state"], "sid": t["session_id"], "mtime": t["mtime"], "work": row["is_work"]}
+
+
+def _ext_send(info: dict, text_or_key: str, is_key: bool) -> None:
+    e = info["row"]["ext"]
+    try:
+        if is_key:
+            ag.key(e["ep"], e["pid"], text_or_key)
+        else:
+            ag.send(e["ep"], e["pid"], text_or_key, True)
+    except ag.AntigravityError as err:
+        raise SessionError(str(err)) from err
+
+
+def _say_ext(pane_id: int, text_or_key: str, expect_hash: str | None) -> str:
+    is_key = text_or_key in KEYS
+    work, snap = False, []
+    try:
+        info = _ext_session(pane_id)
+        work, snap = info["work"], [f"transcript state: {info['state']}"]
+        if expect_hash and _ext_hash(info) != expect_hash:
+            raise ExtScreenChanged(info)
+        if is_key:
+            if text_or_key in APPROVAL_KEYS and info["state"] != "waiting":
+                raise SessionError("no approval menu is open (by the transcript): Kai sends no menu key")
+        else:
+            if info["state"] != "idle":
+                raise SessionError(f"the session is {info['state']}: Kai types only when it is idle")
+            _check_text(text_or_key)
+            if work and (why := work_filter(text_or_key)):
+                raise SessionError(why)
+        if expect_hash:
+            again = _ext_session(pane_id)
+            if _ext_hash(again) != expect_hash:
+                raise ExtScreenChanged(again)
+        _ext_send(info, text_or_key, is_key)
+    except SessionError as e:
+        pl.log_event("claude_say", ok=False, pane=pane_id, work=work, text=_shown(text_or_key), why=str(e), screen=snap)
+        raise
+    pl.log_event("claude_say", ok=True, pane=pane_id, work=work, text=_shown(text_or_key), screen=snap)
+    return "sent"
+
+
+def _press_key_ext(pane_id: int, name: str) -> str:
+    work = False
+    try:
+        if name not in PHONE_KEYS:
+            raise SessionError("unknown key")
+        info = _ext_session(pane_id)
+        work = info["work"]
+        if work:
+            raise SessionError("work pane: Kai does not type there")
+        if name in SUBMIT_KEYS and info["state"] != "idle":
+            raise SessionError(f"the session is {info['state']}: Enter keys only when idle, use the approval buttons for a menu")
+        _ext_send(info, name, True)
+    except SessionError as e:
+        pl.log_event("claude_key", ok=False, pane=pane_id, work=work, key=str(name)[:30], why=str(e))
+        raise
+    pl.log_event("claude_key", ok=True, pane=pane_id, work=work, key=name)
+    return "sent"
+
+
 def say(pane_id: int, text_or_key: str, expect_hash: str | None = None) -> str:
     """Type text (then Enter) or one key into a Claude pane. Raises SessionError when refused.
     With expect_hash, acts only if the pane still shows the screen with that hash."""
+    if pane_id < 0:
+        return _say_ext(pane_id, text_or_key, expect_hash)
     is_key = text_or_key in KEYS
     work = False
     snap: list[str] = []
@@ -514,6 +664,8 @@ KEY_GAP_S = 0.12                                # between the two Esc of esc_esc
 def press_key(pane_id: int, name: str) -> str:
     """Send one named shortcut to a Claude pane. Raises SessionError when refused.
     Unlike say(), no Claude prompt is needed: the transcript view (ctrl+o) hides it, and Esc must leave it."""
+    if pane_id < 0:
+        return _press_key_ext(pane_id, name)
     work = False
     try:
         if name not in PHONE_KEYS:
@@ -655,8 +807,8 @@ def phone_sessions() -> list[dict]:
     panes = []
     for s in sorted(list_sessions(), key=lambda x: x["pane_id"]):
         try:
-            if s.get("read_only"):
-                raise SessionError("read-only")
+            if s.get("read_only") or s.get("ext"):
+                raise SessionError("no screen to read")
             state, last = _state_and_last(_get_text(s["pane_id"], 15))
         except SessionError:
             state, last = "unknown", ""
@@ -664,6 +816,10 @@ def phone_sessions() -> list[dict]:
                "state": state, "last": last, "is_work": s["is_work"], "kind": "pane"}
         if s.get("read_only"):
             row["read_only"] = True
+            row["terminal"] = s.get("terminal", "")
+            if s.get("read_only_reason"):
+                row["read_only_reason"] = s["read_only_reason"]
+        elif s.get("ext"):
             row["terminal"] = s.get("terminal", "")
         panes.append((s, row))
 
@@ -754,6 +910,12 @@ def handle_phone_message(msg: dict) -> dict | None:
                 while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                     lines.pop(0)
                 return {"type": reply_type, "ok": True, "session_id": sid, "lines": lines}
+            if pane < 0:
+                info = _ext_session(pane)
+                lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in _transcript_tail(info["sid"], min(n, TAIL_MAX_LINES))]
+                while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
+                    lines.pop(0)
+                return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines, "screen_hash": _ext_hash(info)}
             lines = tail_phone_lines(pane, min(n, TAIL_MAX_LINES))
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
@@ -785,8 +947,7 @@ def handle_phone_message(msg: dict) -> dict | None:
                 # No hash: the phone tapped before its first screen read arrived (live 2026-11-22),
                 # or an old app. Refuse, and send the screen and hash so the next tap can go through.
                 pl.log_event("claude_say", ok=False, pane=pane, text=value, why="tap without screen hash")
-                screen = _get_text(pane, TAIL_MAX_LINES)
-                fresh = ScreenChanged(screen)
+                fresh = ExtScreenChanged(_ext_session(pane)) if pane < 0 else ScreenChanged(_get_text(pane, TAIL_MAX_LINES))
                 return {"type": reply_type, "ok": False, "pane_id": pane, "lines": fresh.lines,
                         "screen_hash": fresh.hash,
                         "text": "the screen was not loaded yet: look at it, then tap"}

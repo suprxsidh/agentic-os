@@ -1,0 +1,16 @@
+{
+  "name": "kai-terminal-bridge",
+  "displayName": "Kai Terminal Bridge",
+  "description": "Localhost-only bridge: list terminals, send text, send a named key. Used by Kai (agentic-os).",
+  "version": "0.1.0",
+  "publisher": "agentic-os",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "categories": ["Other"]
+}
