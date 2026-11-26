@@ -563,6 +563,38 @@ def run_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | Non
     return run_command_spoken("[tap]", tap=f"{card_id}:{answer}")
 
 
+def run_build_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | None, str | None]:
+    """Answer a build card (Start/Drop, Ready/Not yet). Same shape as run_tap."""
+    from datetime import datetime
+    from . import builds
+    ok, line, say, spoken = builds.answer_card(brain_root(), card_id, answer,
+                                               datetime.now().isoformat(timespec="seconds"), time.time())
+    return ok, line, say, False, None, spoken
+
+
+def send_build_cards() -> int:
+    """Send a card for each waiting plan or finished build that has none. A card the phone never got
+    is forgotten, so the next drain tries again. Returns the number sent."""
+    from . import builds
+    n = 0
+    try:
+        root = brain_root()
+        cards = builds.issue_cards(root, time.time())
+    except Exception as e:  # cards are a courtesy; never break a drain
+        log_event("build_card_error", error=type(e).__name__)
+        return 0
+    for card in cards:
+        try:
+            line = builds.card_question(card)
+            send({"type": "reply", "ok": True, "text": f"{card['to']}: {card['text']}", "say": line,
+                  "quiet": False, "spoken": line, "ts": int(time.time()), "confirm": card}, ttl=builds.CARD_TTL_S)
+            n += 1
+        except Exception as e:
+            builds.forget_card(root, card["id"])
+            log_event("build_card_error", error=type(e).__name__)
+    return n
+
+
 def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
     retry_pending_revoke()
     pair = _paired()
@@ -670,7 +702,11 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             else:
                 try:
                     _CURRENT.seq = seq  # the message number is the run-once id: two taps never share one
-                    out = tapper(card_id, answer)
+                    from . import builds as _builds
+                    if _builds.has_card(brain_root(), card_id):  # a build card: no model, no hands
+                        out = run_build_tap(card_id, answer)
+                    else:
+                        out = tapper(card_id, answer)
                     ok, line, say = out[0], out[1], out[2] if len(out) > 2 else ""
                     spoken = out[5] if len(out) > 5 and isinstance(out[5], str) else None
                 except Exception as e:  # never lose the reply, never claim a send
@@ -695,6 +731,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
     _save_pair(pair)
     if top > 0 and envs:
         _ack(pair, top)
+    send_build_cards()
     return result
 
 

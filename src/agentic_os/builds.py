@@ -488,6 +488,118 @@ def mark_ready(brain_root: Path, project: str) -> str:
     return f"build {project}-{job.id} marked ready"
 
 
+# ---- phone cards (A5): Start or Drop a plan, Ready or Not yet for a finished build ------
+CARD_PLAN = "New branch, run tests, never pushed. Sonnet, $5 cap."  # fixed text on every plan card
+CARD_TTL_S = 3600  # a card nobody taps within an hour is dead; ask Kai again by voice
+_CARD_KEEP_S = 7 * 24 * 3600
+
+
+def _cards_file(brain_root: Path) -> Path:
+    return builds_dir(brain_root) / "cards.json"  # not *.md: list_jobs never reads it
+
+
+def _load_cards(brain_root: Path) -> dict:
+    try:
+        data = json.loads(_cards_file(brain_root).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_cards(brain_root: Path, cards: dict) -> None:
+    p = _cards_file(brain_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(cards))
+    os.replace(tmp, p)
+
+
+def card_text(job: Job, kind: str) -> str:
+    if kind == "build_start":
+        return f"{job.request.split(' | Plan:')[0][:200]}\n{CARD_PLAN}"
+    return f"Build finished: {job.summary[:200] or job.request[:100]}\nMark it ready for review?"
+
+
+def card_question(card: dict) -> str:
+    """The question Kai speaks with a card. Short, one sentence."""
+    from . import hands_spoken
+    q = (f"Start the build for {card['to']}?" if card["kind"] == "build_start"
+         else f"{card['to']} build is done. Mark it ready?")
+    return hands_spoken.for_question(q)
+
+
+def issue_cards(brain_root: Path, now: float) -> list[dict]:
+    """New cards to send: one per waiting plan and one per finished job that has none yet.
+    Each is saved as issued, so a plan or job never gets a second card. Caller sends them and
+    calls forget_card for any it could not send."""
+    cards = _load_cards(brain_root)
+    cards = {k: v for k, v in cards.items() if now - float(v.get("issued", 0)) < _CARD_KEEP_S}
+    have = {(v.get("kind"), v.get("job_id"), v.get("project")) for v in cards.values()}
+    out = []
+    for job in list_jobs(brain_root):
+        kind = {WAITING: "build_start", "finished": "build_ready"}.get(job.status)
+        if kind is None or (kind, job.id, job.project) in have:
+            continue
+        cid = uuid.uuid4().hex[:8]
+        cards[cid] = {"kind": kind, "project": job.project, "job_id": job.id,
+                      "issued": now, "expires": now + CARD_TTL_S, "used": False}
+        out.append({"kind": kind, "to": job.project, "text": card_text(job, kind), "id": cid})
+    _save_cards(brain_root, cards)
+    return out
+
+
+def forget_card(brain_root: Path, card_id: str) -> None:
+    cards = _load_cards(brain_root)
+    if cards.pop(card_id, None) is not None:
+        _save_cards(brain_root, cards)
+
+
+def has_card(brain_root: Path, card_id: str) -> bool:
+    return card_id in _load_cards(brain_root)
+
+
+def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: float,
+                spawn=None) -> tuple[bool, str, str, str]:
+    """A signed phone tap on a build card. Returns (ok, line, say, spoken).
+    Start or Ready = yes, Drop or Not yet = no. Unknown, used, expired or changed cards are refused."""
+    from . import hands_spoken
+    spk = lambda t: hands_spoken.cap(t, "")
+    refuse = lambda t: (False, t, t, hands_spoken.cap(t, "I could not do that."))
+    cards = _load_cards(brain_root)
+    c = cards.get(card_id)
+    if c is None or c.get("used") or now > float(c.get("expires", 0)):
+        return refuse("That build card is old.")
+    project, job_id, kind = c["project"], c["job_id"], c["kind"]
+    if kind == "build_start":
+        plans = waiting_jobs(brain_root, project)
+        if not plans or plans[-1].id != job_id:
+            return refuse("That plan changed. Ask me again.")
+        try:
+            if answer == "yes":
+                kw = {} if spawn is None else {"spawn": spawn}
+                start_waiting(brain_root, project, now_iso, **kw)
+                msg = f"Build started for {project}."
+            else:
+                drop_proposal(brain_root, project)
+                msg = f"Plan dropped for {project}."
+        except (PermissionError, RuntimeError, ValueError) as e:
+            return refuse(_one_line(str(e))[:200])  # the plan stays waiting, the card stays live
+    else:
+        job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
+        if job is None or job.status != "finished":
+            return refuse("That build changed. Ask me again.")
+        if answer == "yes":
+            msg = mark_ready(brain_root, project)
+            if "marked ready" not in msg:
+                return refuse(msg)
+            msg = f"{project} build is ready for review."
+        else:
+            msg = f"{project} build left as finished."
+    c["used"] = True  # spent after the action, so a refused start can be tapped again
+    _save_cards(brain_root, cards)
+    return True, msg, msg, spk(msg)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "run":
         from agentic_os.config import brain_root as _brain_root
