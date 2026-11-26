@@ -480,6 +480,10 @@ def main(argv: list[str] | None = None) -> int:
     p_bands = sub.add_parser("bands", help="project bands vs git dates (read-only with --check)")
     p_bands.add_argument("--check", action="store_true", required=True)
 
+    p_pr = sub.add_parser("project-refresh", help="refresh Kai project files from git, builds, tasks")
+    p_pr.add_argument("slug", nargs="?")
+    p_pr.add_argument("--dry-run", action="store_true")
+
     p_mgr = sub.add_parser("managers", help="Kai project managers (notify only)")
     p_mgr.add_argument("action", choices=["status", "seed", "reply", *_MEETING_VERBS])
     p_mgr.add_argument("project", nargs="?")
@@ -592,6 +596,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if rows else 0
     if args.cmd == "project-files":
         return _project_files_cmd(args)
+    if args.cmd == "project-refresh":
+        from . import project_refresh
+
+        return project_refresh.run(args, brain_root(), _build_chain)
     if args.cmd == "activity":
         return _activity_cmd(args)
     if args.cmd == "routines":

@@ -23,6 +23,7 @@ KINDS = ("state", "decision", "idea", "deadline", "preference", "alias", "fact")
 LOG_KINDS = ("answer", "loop", "push", "build", "new_project")  # ledger-only rows: no brain file changes
 STATE_BAND = {"active": "active", "stale": "stale", "blocked": "blocked",
               "done": "completed", "closed": "hard_completed"}  # done = completed; only closed is permanent
+REFRESH_KINDS = ("refresh",)  # project_refresh rows: file changes, but not drift evidence
 MAX_UPDATES = 6
 
 
@@ -295,9 +296,6 @@ def apply_state(ctx: Ctx, u: dict) -> None:
     if changed:
         ctx.backup(mp)
         managers.save_manager(ctx.root, m)
-    ap = ctx.root / "kai" / "about" / f"{proj}.md"
-    if ap.is_file():
-        set_line_field(ctx, ap, "State", _status_value(u, ctx.today), where="end")
     if band in ("completed", "hard_completed"):
         _loop_done(ctx, proj)
 
@@ -400,6 +398,9 @@ def _short(file: str) -> str:
     m = re.match(r"kai/about/(.+)\.md$", f)
     if m:
         return f"{m.group(1)} about"
+    m = re.match(r"kai/projects/(.+)/(kai|next)\.md$", f)
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
     if f.endswith("loops.md"):
         return "loops"
     if f.startswith("tasks/"):
@@ -462,6 +463,20 @@ def record(root: Path, updates: list[dict], quote: str, source: str, today: date
         _append_entries(root, entries)
     return {"entries": entries, "receipt": receipt(entries) if entries else "",
             "text": " ".join(clauses)}
+
+
+def log_changes(root: Path, ctx: Ctx, kind: str, project: str | None, quote: str,
+                source: str) -> dict | None:
+    """Log what ctx changed as one undoable row (exact old text saved). None if nothing changed."""
+    eid = uuid.uuid4().hex[:8]
+    snaps = _save_snaps(root, ctx, eid)
+    if not ctx.changes and not snaps:
+        return None
+    row = {"id": eid, "batch": eid, "t": datetime.now().isoformat(timespec="seconds"),
+           "project": project, "kind": kind, "quote": quote, "source": source,
+           "changes": ctx.changes, "snaps": snaps, "undone": False}
+    _append_entries(root, [row])
+    return row
 
 
 def log_event(root: Path, kind: str, project: str | None, quote: str, source: str, **extra) -> dict:
@@ -684,7 +699,7 @@ def check(root: Path, today: date) -> list[str]:
     newest ledger entry or git log date."""
     newest: dict[str, date] = {}
     for r in read_ledger(root):
-        if r.get("project") and not r.get("undone") and r.get("kind") not in LOG_KINDS:
+        if r.get("project") and not r.get("undone") and r.get("kind") not in LOG_KINDS + REFRESH_KINDS:
             try:
                 d = datetime.fromisoformat(r["t"]).date()
             except (KeyError, ValueError):
