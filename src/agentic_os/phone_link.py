@@ -615,6 +615,27 @@ def send_build_cards() -> int:
     return n
 
 
+def resend_open_cards() -> int:
+    """Send again every card still open on the Mac. Runs when the phone app starts (its `config` ask)."""
+    from . import builds
+    n = 0
+    try:
+        cards = builds.open_cards(brain_root(), time.time())
+    except Exception as e:  # a courtesy; never break a drain
+        log_event("build_card_error", error=type(e).__name__)
+        return 0
+    for card in cards:
+        try:
+            ttl = card.pop("ttl")
+            line = builds.card_question(card)
+            send({"type": "reply", "ok": True, "text": f"{card['to']}: {card['text']}", "say": line,
+                  "quiet": True, "spoken": "", "ts": int(time.time()), "confirm": card}, ttl=ttl)
+            n += 1
+        except Exception as e:
+            log_event("build_card_error", error=type(e).__name__)
+    return n
+
+
 def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
     retry_pending_revoke()
     pair = _paired()
@@ -667,6 +688,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             fresh["last_seen_seq"] = last
             _save_pair(fresh)
             send(config_message(seq), ttl=120)
+            resend_open_cards()  # app just started: bring back any card it dropped
         elif msg.get("type") == "listening":  # mic opened: read now playing once, no reply
             fresh = _paired()
             fresh["last_seen_seq"] = last

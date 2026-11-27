@@ -1389,6 +1389,28 @@ def has_card(brain_root: Path, card_id: str) -> bool:
     return card_id in _load_cards(brain_root)
 
 
+def open_cards(brain_root: Path, now: float) -> list[dict]:
+    """Cards the phone may still tap: not used, not expired, and the job still needs that answer.
+    Oldest first. The phone asks for them when the app starts, so a card it dropped comes back."""
+    out = []
+    with _cards_lock(brain_root):
+        cards = _load_cards(brain_root)
+    for cid, v in sorted(cards.items(), key=lambda kv: float(kv[1].get("issued", 0))):
+        if v.get("used") or float(v.get("expires", 0)) <= now:
+            continue
+        kind = v.get("kind")
+        try:
+            job = _find(brain_root, str(v.get("project", "")), str(v.get("job_id", "")))
+        except ValueError:  # no such job (a Gradle card, or a deleted job)
+            continue
+        live = job.status == "ready" if kind == "build_merge" else (
+            card_kind(job) == kind and job.round == v.get("round", 0))
+        if live:
+            out.append({"kind": kind, "to": job.project, "text": card_text(job, kind), "id": cid,
+                        "ttl": max(1, int(float(v["expires"]) - now))})
+    return out
+
+
 def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: float,
                 spawn=None) -> tuple[bool, str, str, str]:
     """A signed phone tap on a build card. Returns (ok, line, say, spoken).
