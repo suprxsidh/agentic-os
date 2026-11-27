@@ -1,0 +1,43 @@
+package kai.phone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class HomeLogicTest {
+    @Test fun awakeAfterPong() = assertEquals(MacDot.AWAKE, HomeLogic.dot(MacSeen(100, 105, 5), 110))
+
+    @Test fun queuedBeforeAnyPong() = assertEquals(MacDot.QUEUED, HomeLogic.dot(MacSeen(100, 0, null), 105))
+
+    @Test fun queuedNeverSeenUntilWaitEnds() = assertEquals(MacDot.ASLEEP, HomeLogic.dot(MacSeen(100, 0, null), 125))
+
+    @Test fun shortWaitKeepsAwake() = assertEquals(MacDot.AWAKE, HomeLogic.dot(MacSeen(200, 105, 5), 210))
+
+    @Test fun asleepAfterTwentySeconds() = assertEquals(MacDot.ASLEEP, HomeLogic.dot(MacSeen(200, 105, 5), 220))
+
+    @Test fun labelAwake() = assertEquals("Mac on", HomeLogic.dotLabel(MacSeen(100, 105, 5), 110))
+
+    @Test fun labelChecking() = assertEquals("Mac checking", HomeLogic.dotLabel(MacSeen(100, 0, null), 105))
+
+    @Test fun labelAsleepShowsTime() =
+        assertEquals("Mac asleep, seen 5 min ago", HomeLogic.dotLabel(MacSeen(400, 100, 5), 430))
+
+    @Test fun labelAsleepNeverSeen() =
+        assertEquals("Mac asleep, never seen", HomeLogic.dotLabel(MacSeen(100, 0, null), 130))
+
+    @Test fun agoUnits() {
+        assertEquals("30s", HomeLogic.ago(30))
+        assertEquals("2 min", HomeLogic.ago(125))
+        assertEquals("3 h", HomeLogic.ago(3 * 3600 + 5))
+        assertEquals("2 d", HomeLogic.ago(2 * 86400))
+        assertEquals("0s", HomeLogic.ago(-4))
+    }
+
+    @Test fun lastReplyPicksNewestKaiLine() =
+        assertEquals("Kai: done", HomeLogic.lastReply(listOf("#5 You: hi", "#4 Kai: done", "#3 Kai: old")))
+
+    @Test fun lastReplyKeepsFailedMark() =
+        assertEquals("Kai (failed): no net", HomeLogic.lastReply(listOf("#6 Kai (failed): no net")))
+
+    @Test fun lastReplyNullWhenNone() = assertNull(HomeLogic.lastReply(listOf("#2 You: hi", "#1 pong (signature ok)")))
+}
