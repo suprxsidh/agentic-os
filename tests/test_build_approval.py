@@ -194,17 +194,18 @@ def test_a_resumed_build_ending_again_gets_a_new_card(tmp_path):
 
 
 def test_stop_job_on_running_build_sends_a_stopped_card(tmp_path, monkeypatch):
-    p = subprocess.Popen(["sleep", "30"], start_new_session=True)
-    try:
-        builds.save_job(tmp_path, _job(status="running", pid=p.pid, pending_command="", round=0))
-        monkeypatch.setattr(builds, "_command_of", lambda pid: "python -m agentic_os.builds run")
-        builds.stop_job(tmp_path, "proj")
-        j = builds.list_jobs(tmp_path, "proj")[0]
-        assert j.status == "stopped" and j.round == 1
-        assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
-    finally:
-        p.kill()
-        p.wait()
+    fake = 424242  # never a real process: every os call is faked
+    killed = []
+    builds.save_job(tmp_path, _job(status="running", pid=fake, pending_command="", round=0))
+    monkeypatch.setattr(builds, "_alive", lambda pid: True)
+    monkeypatch.setattr(builds.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(builds.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(builds, "_command_of", lambda pid: "python -m agentic_os.builds run")
+    builds.stop_job(tmp_path, "proj")
+    assert [k[0] for k in killed] == [fake]
+    j = builds.list_jobs(tmp_path, "proj")[0]
+    assert j.status == "stopped" and j.round == 1
+    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
 
 
 def test_failed_send_is_retried(tmp_path, monkeypatch):
@@ -299,9 +300,11 @@ def test_deny_keeps_branch_and_runs_nothing(tmp_path, wt):
 
 
 def test_buttonless_cards_refuse_taps(tmp_path, wt):
-    c = _card(tmp_path, wt, status="failed", summary="x", pending_command="")
+    # a failed card now has Dismiss/Keep buttons (block B1); a stopped-by-user card has none
+    c = _card(tmp_path, wt, status="stopped", summary="stopped by user", pending_command="")
+    assert c["kind"] == "build_info"
     ok, line, *_ = builds.answer_card(tmp_path, c["id"], "yes", ISO, NOW + 1, spawn=Spawn())
-    assert not ok
+    assert not ok and "no buttons" in line
 
 
 # ---- running the command ------------------------------------------------------------
