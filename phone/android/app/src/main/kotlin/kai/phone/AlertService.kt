@@ -108,11 +108,39 @@ class AlertService : Service() {
         val now = java.time.LocalTime.now()
         val verdict = AlertLogic.decide(text, now.hour * 60 + now.minute, mediaOk, limiter, System.currentTimeMillis() / 1000)
         if (verdict == AlertLogic.Verdict.PLAY) player?.play(text)
+        if (verdict == AlertLogic.Verdict.RING) { ring(nm); return }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, CH_RECORD).setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Kai").setContentText(text).setContentIntent(open).setAutoCancel(true)
             .setOnlyAlertOnce(true).build()
+        nm.notify(RECORD_ID, n)
+    }
+
+    /** A signed "Kai is calling": a call-style notification with a full-screen intent (CallActivity), and the ring
+     *  on the alarm stream. A second ring while one is open is ignored. A ring left unanswered 30 s becomes the
+     *  quiet "Kai tried to call" record. The full-screen permission is a manual toggle on Android 14+: without it
+     *  the heads-up notification still shows and the ring still sounds. */
+    private fun ring(nm: NotificationManager) {
+        val started = CallRinger.start(this) { onMissed(nm) }
+        if (!started) return
+        val screen = PendingIntent.getActivity(this, 1,
+            Intent(this, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, CH_CALL).setSmallIcon(android.R.drawable.ic_menu_call)
+            .setContentTitle(CallLogic.RING_TITLE).setCategory(Notification.CATEGORY_CALL)
+            .setContentIntent(screen).setFullScreenIntent(screen, true)
+            .setOngoing(true).setTimeoutAfter(CallLogic.RING_MS).build()
+        nm.notify(CALL_ID, n)
+    }
+
+    private fun onMissed(nm: NotificationManager) {
+        nm.cancel(CALL_ID)
+        val text = CallLogic.recordText(CallLogic.Outcome.MISSED) ?: return
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, CH_RECORD).setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle("Kai").setContentText(text).setContentIntent(open).setAutoCancel(true).build()
         nm.notify(RECORD_ID, n)
     }
 
@@ -145,6 +173,8 @@ class AlertService : Service() {
         private const val CH_RECORD = "alerts_record"
         private const val STATUS_ID = 4101
         private const val RECORD_ID = 4102
+        private const val CH_CALL = "kai_call"
+        const val CALL_ID = 4103
         private const val PREFS = "kai_alerts"
 
         fun enabled(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
@@ -169,6 +199,9 @@ class AlertService : Service() {
                 .apply { setSound(null, null); enableVibration(false); setShowBadge(false) })
             nm.createNotificationChannel(NotificationChannel(CH_RECORD, "Alert record", NotificationManager.IMPORTANCE_LOW)
                 .apply { setSound(null, null); enableVibration(false) })
+            // The ring sound comes from CallRinger on the alarm stream, so the channel itself stays silent.
+            nm.createNotificationChannel(NotificationChannel(CH_CALL, "Kai calls", NotificationManager.IMPORTANCE_HIGH)
+                .apply { setSound(null, null); enableVibration(false); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
         }
     }
 }
