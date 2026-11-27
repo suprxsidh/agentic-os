@@ -389,8 +389,18 @@ def test_nonzero_exit_resumes_the_build_with_the_output(tmp_path, wt, monkeypatc
     assert builds.list_jobs(tmp_path, "proj")[0].status != "failed"
 
 
+def test_old_rounds_do_not_use_up_the_failure_budget(tmp_path, wt, monkeypatch):
+    builds.save_job(tmp_path, _job(worktree=str(wt), status="running", round=9))
+    monkeypatch.setattr(builds, "run_approved_command", lambda root, job, cmd, **k: (False, "exit 1: boom"))
+    got = {}
+    monkeypatch.setattr(builds, "run_job", lambda root, p, i, notify, brief=None: got.update(brief=brief) or 0)
+    builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
+    assert "boom" in got["brief"]
+    assert builds.list_jobs(tmp_path, "proj")[0].fail_resumes == 1
+
+
 def test_nonzero_exit_stops_after_too_many_rounds(tmp_path, wt, monkeypatch):
-    builds.save_job(tmp_path, _job(worktree=str(wt), status="running", round=builds.MAX_FAIL_RESUMES))
+    builds.save_job(tmp_path, _job(worktree=str(wt), status="running", fail_resumes=builds.MAX_FAIL_RESUMES))
     monkeypatch.setattr(builds, "run_approved_command", lambda root, job, cmd, **k: (False, "exit 1: boom"))
     monkeypatch.setattr(builds, "run_job", lambda *a, **k: pytest.fail("resumed"))
     builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)

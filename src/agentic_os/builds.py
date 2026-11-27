@@ -48,6 +48,7 @@ class Job:
     pending_question: str = ""
     spent_usd: float = 0.0      # cumulative over the first run and every resume
     round: int = 0              # how many runs have ended; a new round earns a new card
+    fail_resumes: int = 0       # times a failing approved command was handed back to the build
     commits: int = -1           # commits on the job branch at the last end; -1 = unknown
     dirty: int = 0              # 1 = uncommitted changes in the worktree
     tests: str = ""             # best-effort test line from the build's final message
@@ -102,6 +103,7 @@ def parse(text: str) -> Job | None:
                    pending_command=vals.get("pending_command", ""), pending_why=vals.get("pending_why", ""),
                    pending_question=vals.get("pending_question", ""),
                    spent_usd=_num(vals.get("spent_usd"), float, 0.0), round=_num(vals.get("round"), int, 0),
+                   fail_resumes=_num(vals.get("fail_resumes"), int, 0),
                    commits=_num(vals.get("commits"), int, -1), dirty=_num(vals.get("dirty"), int, 0),
                    tests=vals.get("tests", ""), last_output=vals.get("last_output", ""),
                    log=vals.get("log", ""))
@@ -806,8 +808,9 @@ def approve_and_resume(brain_root: Path, project: str, job_id: str, notify) -> i
     cmd = job.pending_command
     ok, out = run_approved_command(brain_root, job, cmd)
     job = _find(brain_root, project, job_id)
-    if not ok and _ran_and_failed(out) and job.round < MAX_FAIL_RESUMES:
+    if not ok and _ran_and_failed(out) and job.fail_resumes < MAX_FAIL_RESUMES:
         # A failing test is information, not the end: hand the output back and let the build fix it.
+        job.fail_resumes += 1
         job.round += 1
         brief = resume_brief(job, out) + "\nThe command failed (non-zero exit). Read the output, fix the cause, run it again."
         job.pending_command = job.pending_why = ""
