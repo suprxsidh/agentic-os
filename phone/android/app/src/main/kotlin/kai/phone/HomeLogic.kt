@@ -19,6 +19,17 @@ object HomeLogic {
         MacDot.ASLEEP -> if (s.pongAt == 0L) "Mac asleep, never seen" else "Mac asleep, seen ${ago(now - s.pongAt)} ago"
     }
 
+    /** The Mac sends the running line about once a minute. Older than this, the Mac may be asleep: hide it. */
+    const val RUNNING_STALE_S = 180L
+
+    /** Text for the running-work line, or null when no job runs or the last line is stale. */
+    fun runningText(line: kai.protocol.RunningLine?, receivedAt: Long, now: Long): String? {
+        if (line == null) return null
+        if (now - receivedAt > RUNNING_STALE_S) return null
+        val head = if (line.label.isNotBlank()) "${line.label}: " else ""
+        return head + line.text
+    }
+
     fun ago(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)
         return when {

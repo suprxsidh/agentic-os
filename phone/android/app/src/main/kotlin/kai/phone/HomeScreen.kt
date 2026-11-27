@@ -61,6 +61,8 @@ data class HomeState(
     val lastReply: String?,
     val status: String,
     val moreCount: Int = 0,
+    /** The Mac's running-work line (stage, step, minutes), or null when nothing runs. */
+    val runningLine: String? = null,
 )
 
 class HomeActions(
@@ -82,6 +84,10 @@ class HomeActions(
 fun HomeScreen(s: HomeState, a: HomeActions) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
         TopBar(s, a)
+        s.runningLine?.let {
+            Text("Running: $it", style = MaterialTheme.typography.bodyMedium, color = Night.Accent,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
         // The card sits outside the scroll area, so the keyboard never pushes its buttons away.
         Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) { UpdateArea(s, a) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {

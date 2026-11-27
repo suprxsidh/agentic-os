@@ -25,6 +25,18 @@ data class ConfirmCard(val to: String, val text: String, val id: String, val kin
     }
 }
 
+/** The running-work line from the Mac's shared stage file: what stage, which step, minutes so far, minutes left. */
+data class RunningLine(val label: String, val stage: String, val step: Int, val steps: Int, val mins: Int, val left: Int?) {
+    /** One line for the home screen, for example "Code, step 2 of 6, 4 min, about 3 min left". */
+    val text: String get() {
+        val sb = StringBuilder(stage)
+        if (step in 1..steps) sb.append(", step $step of $steps")
+        sb.append(", $mins min")
+        if (left != null) sb.append(", about $left min left")
+        return sb.toString()
+    }
+}
+
 data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {
     /** Reply text from the Mac, if this is a reply. */
     val text: String? get() = message["text"]?.takeIf { it.isJsonPrimitive }?.asString
@@ -40,6 +52,16 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
         fun f(k: String) = c[k]?.takeIf { it.isJsonPrimitive }?.asString ?: ""
         if (f("kind") !in CARD_KINDS || f("to").isEmpty() || f("text").isEmpty() || f("id").isEmpty()) return null
         return ConfirmCard(f("to"), f("text"), f("id"), f("kind"))
+    }
+    /** The running line on a "progress" message, or null when no job runs, the message is another type or a field is bad. */
+    val running: RunningLine? get() {
+        if (type != "progress") return null
+        fun p(k: String) = message[k]?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        if (p("running")?.takeIf { it.isBoolean }?.asBoolean != true) return null
+        val stage = p("stage")?.takeIf { it.isString }?.asString?.takeIf { it.isNotBlank() } ?: return null
+        fun n(k: String) = p(k)?.takeIf { it.isNumber }?.asInt
+        return RunningLine(p("label")?.takeIf { it.isString }?.asString ?: "", stage,
+            n("step") ?: 0, n("steps") ?: 0, (n("mins") ?: 0).coerceAtLeast(0), n("left")?.coerceAtLeast(0))
     }
     /** Seconds the Mac has been idle, on a pong. Null from an old Mac. */
     val idleSeconds: Long? get() = message["idle_s"]?.takeIf { it.isJsonPrimitive }?.asLong

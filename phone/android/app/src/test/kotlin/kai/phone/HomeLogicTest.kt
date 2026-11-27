@@ -5,6 +5,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeLogicTest {
+    private val running = kai.protocol.RunningLine("fix it", "Code", 2, 6, 4, 3)
+
+    @Test fun runningTextShowsLabelAndStage() =
+        assertEquals("fix it: Code, step 2 of 6, 4 min, about 3 min left", HomeLogic.runningText(running, 1000, 1060))
+
+    @Test fun runningTextWithoutLabelHasNoColon() =
+        assertEquals("Plan, 0 min", HomeLogic.runningText(kai.protocol.RunningLine("", "Plan", 0, 0, 0, null), 1000, 1000))
+
+    @Test fun runningTextHiddenWhenStale() =
+        assertNull(HomeLogic.runningText(running, 1000, 1000 + HomeLogic.RUNNING_STALE_S + 1))
+
+    @Test fun runningTextHiddenWhenNoJob() = assertNull(HomeLogic.runningText(null, 1000, 1001))
+
     @Test fun awakeAfterPong() = assertEquals(MacDot.AWAKE, HomeLogic.dot(MacSeen(100, 105, 5), 110))
 
     @Test fun queuedBeforeAnyPong() = assertEquals(MacDot.QUEUED, HomeLogic.dot(MacSeen(100, 0, null), 105))

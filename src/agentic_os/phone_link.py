@@ -373,6 +373,38 @@ def config_message(ack: int) -> dict:
     return msg
 
 
+PROGRESS_TTL_S = 300
+
+
+def progress_message(now: float | None = None) -> dict:
+    """The running line for the phone: {"type": "progress", "running": bool, ...}. Fields come from the
+    shared stage file (stage, step, steps, mins, left). `running` False means no job runs."""
+    from . import builds, progress
+    now = time.time() if now is None else now
+    summary = progress.running_summary(builds.status_root(), now)
+    if summary is None:
+        return {"type": "progress", "running": False, "ts": int(now)}
+    return {"type": "progress", "running": True, "ts": int(now), **summary}
+
+
+def send_progress(force: bool = False) -> bool:
+    """Send the running line when it changed (it changes about once a minute). `force` sends it even if
+    unchanged (the app just started). An idle Mac that never sent a line stays silent. Never raises."""
+    try:
+        msg = progress_message()
+        sig = json.dumps({k: v for k, v in msg.items() if k != "ts"}, sort_keys=True)
+        marker = phone_dir() / "progress_last.json"
+        last = marker.read_text() if marker.exists() else None
+        if not force and (last == sig or (last is None and not msg["running"])):
+            return False
+        send(msg, ttl=PROGRESS_TTL_S)
+        _write_private(marker, sig)
+        return True
+    except Exception as e:  # a courtesy line; never break a drain
+        log_event("progress_error", error=type(e).__name__)
+        return False
+
+
 def tick() -> dict | None:
     """agentd's drain. None when unpaired or another drain is running.
     Network and relay failures come back as {"error": ...}; nothing raises."""
@@ -381,7 +413,9 @@ def tick() -> dict | None:
         retry_pending_revoke()
         return None
     try:
-        return drain(wait=0, block=False)
+        out = drain(wait=0, block=False)
+        send_progress()
+        return out
     except DrainBusy:
         return None
     except (PhoneError, httpx.HTTPError, OSError, ValueError) as e:
@@ -689,6 +723,7 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _save_pair(fresh)
             send(config_message(seq), ttl=120)
             resend_open_cards()  # app just started: bring back any card it dropped
+            send_progress(force=True)  # and the running line
         elif msg.get("type") == "listening":  # mic opened: read now playing once, no reply
             fresh = _paired()
             fresh["last_seen_seq"] = last
