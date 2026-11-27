@@ -184,20 +184,21 @@ def test_dark_mode_rejects_bad_value(run, value):
     assert run.calls == []
 
 
-@pytest.mark.parametrize("value,n,code", [("up 3", 3, 144), ("down 8", 8, 145), ("up", 1, 144),
-                                          ("down", 1, 145), ("up 1", 1, 144)])
-def test_brightness_argv(run, value, n, code):
-    hm.mac_control({"action": "brightness", "value": value})
+@pytest.mark.parametrize("value,steps,n,code", [("up", 3, 3, 144), ("down", 8, 8, 145), ("up", None, 1, 144),
+                                                ("down", None, 1, 145), ("up", 1, 1, 144)])
+def test_brightness_argv(run, value, steps, n, code):
+    hm.mac_control({"action": "brightness", "value": value, "steps": steps})
     assert run.calls == [["osascript", "-e",
                           f'tell application "System Events"\nrepeat {n} times\nkey code {code}\n'
                           "end repeat\nend tell"]]
 
 
-@pytest.mark.parametrize("value", ["up 0", "up 9", "down 100", "up -1", "sideways 2", "up x",
-                                   "", "3", "up 2 3"])
-def test_brightness_rejects(run, value):
+@pytest.mark.parametrize("value,steps", [("up", 0), ("up", 9), ("down", 100), ("up", -1), ("up", "x"),
+                                         ("up", True), ("sideways", 2), ("", None), ("3", None),
+                                         ("up 2", None)])
+def test_brightness_rejects(run, value, steps):
     with pytest.raises(HandsError):
-        hm.mac_control({"action": "brightness", "value": value})
+        hm.mac_control({"action": "brightness", "value": value, "steps": steps})
     assert run.calls == []
 
 

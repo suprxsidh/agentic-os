@@ -513,7 +513,7 @@ def check_transport_args(args: dict) -> None:
             raise ArgError("transport: volume needs a value: 0 to 100, or up or down then 1 to "
                            f"{hands_mac.VOLUME_MAX_STEPS} steps")
         if isinstance(value, str) and not hands_mac.parse_relative(
-                "transport", "volume", value, hands_mac.VOLUME_MAX_STEPS):
+                "transport", "volume", value, hands_mac.VOLUME_MAX_STEPS, args.get("steps")):
             raise ArgError("transport: volume value must be 0 to 100, or up or down then 1 to "
                            f"{hands_mac.VOLUME_MAX_STEPS} steps")
     elif isinstance(value, str):
@@ -523,7 +523,7 @@ def check_transport_args(args: dict) -> None:
 def transport(args: dict) -> str:
     """next and prev take value = how many songs to move (1 to 10, default 1). prev goes that many songs
     back, never a restart (restart is its own action).
-    volume takes value = 0 to 100, or "up" / "down" then 1 to 10 steps ("up 2"). A missing value is an error."""
+    volume takes value = 0 to 100, or "up" / "down" with steps = 1 to 10 (default 1). A missing value is an error."""
     check_transport_args(args)
     action, value = args["action"], args.get("value")
     if action in ("next", "prev") and value is not None:
@@ -622,7 +622,7 @@ def _transport_once(args: dict) -> str:
                 raise ArgError("transport: volume must be 0 to 100")
             from . import hands_mac
 
-            return hands_mac.mac_control({"action": "volume", "value": str(value)}) + \
+            return hands_mac.mac_control({"action": "volume", "value": str(value), "steps": args.get("steps")}) + \
                 " (Mac volume; Sonora is closed)"
         from . import hands_media
 
@@ -651,7 +651,7 @@ def _transport_once(args: dict) -> str:
         if isinstance(value, str):  # relative: Sonora takes +N / -N, then read the level back
             from . import hands_mac
 
-            direction, steps = hands_mac.parse_relative("transport", "volume", value, hands_mac.VOLUME_MAX_STEPS)
+            direction, steps = hands_mac.parse_relative("transport", "volume", value, hands_mac.VOLUME_MAX_STEPS, args.get("steps"))
             delta = hands_mac.VOLUME_NOTCH * steps
             before = _sonora_do("volume")
             _sonora_do("volume", f"{'+' if direction == 'up' else '-'}{delta}")

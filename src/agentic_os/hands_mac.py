@@ -71,10 +71,10 @@ def _osa_out(script: str) -> str:
 
 def _before_after(out: str, names: dict[str, str]) -> tuple[str, str] | None:
     """Parse "old,new" from a state script. names maps the raw word to a plain one. None when unreadable."""
-    m = re.fullmatch(r"\s*([A-Za-z0-9]+),([A-Za-z0-9]+)\s*", out)
-    if not m:
+    parts = [p.strip() for p in out.split(",")]
+    if len(parts) != 2 or not all(p.isascii() and p.isalnum() for p in parts):
         return None
-    return names.get(m.group(1).lower(), m.group(1)), names.get(m.group(2).lower(), m.group(2))
+    return names.get(parts[0].lower(), parts[0]), names.get(parts[1].lower(), parts[1])
 
 
 def _with_states(label: str, got: tuple[str, str] | None) -> str:
@@ -86,19 +86,19 @@ VOLUME_NOTCH = 10  # points of volume per step
 VOLUME_MAX_STEPS = 10
 
 
-def parse_relative(tool: str, what: str, value, max_steps: int) -> tuple[str, int] | None:
-    """"up", "down", or either then 1..max_steps ("up 3"). None when value is not that form."""
-    m = re.fullmatch(r"(up|down)(?: ([0-9]{1,2}))?", value) if isinstance(value, str) else None
-    if not m:
+def parse_relative(tool: str, what: str, value, max_steps: int, steps=None) -> tuple[str, int] | None:
+    """value is "up" or "down"; the model gives the count in the separate steps field (1..max_steps,
+    default 1). None when value is not up or down."""
+    if value not in ("up", "down"):
         return None
-    steps = int(m.group(2) or 1)
-    if not 1 <= steps <= max_steps:
+    count = 1 if steps is None else steps
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= max_steps:
         raise ArgError(f"{tool}: {what} steps must be 1 to {max_steps}")
-    return m.group(1), steps
+    return value, count
 
 
-def _volume(value: str) -> str:
-    rel = parse_relative("mac_control", "volume", value, VOLUME_MAX_STEPS)
+def _volume(value: str, steps=None) -> str:
+    rel = parse_relative("mac_control", "volume", value, VOLUME_MAX_STEPS, steps)
     if rel:  # "louder", "up twice": direction plus steps, each step one notch. Never a jump to 0 or 100.
         direction, steps = rel
         delta = VOLUME_NOTCH * steps * (1 if direction == "up" else -1)
@@ -132,8 +132,8 @@ def _dark_mode(value: str) -> str:
     return _with_states(f"dark mode {value}", _before_after(out, _ON_OFF))
 
 
-def _brightness(value: str) -> str:
-    rel = parse_relative("mac_control", "brightness", value, 8)
+def _brightness(value: str, steps=None) -> str:
+    rel = parse_relative("mac_control", "brightness", value, 8, steps)
     if not rel:
         raise ArgError("mac_control: brightness needs up or down, then 1 to 8 steps")
     direction, steps = rel
@@ -190,7 +190,10 @@ def mac_control(args: dict) -> str:
     if action not in ACTIONS:
         raise ArgError("mac_control: action is not allowed")
     value = args.get("value")
-    return _HANDLERS[action](value if isinstance(value, str) else "")
+    value = value if isinstance(value, str) else ""
+    if action in ("volume", "brightness"):
+        return _HANDLERS[action](value, args.get("steps"))
+    return _HANDLERS[action](value)
 
 
 # ---- timer and reminder ----

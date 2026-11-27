@@ -53,23 +53,23 @@ def osa_scripts(f):
 
 
 # ---- 1: mac_control volume ----
-@pytest.mark.parametrize("value,delta", [("up", "+ (10)"), ("up 2", "+ (20)"), ("down 3", "+ (-30)"),
-                                         ("up 10", "+ (100)")])
-def test_mac_volume_relative_steps(fake, value, delta):
-    out = hm.mac_control({"action": "volume", "value": value})
+@pytest.mark.parametrize("value,steps,delta", [("up", None, "+ (10)"), ("up", 2, "+ (20)"),
+                                               ("down", 3, "+ (-30)"), ("up", 10, "+ (100)")])
+def test_mac_volume_relative_steps(fake, value, steps, delta):
+    out = hm.mac_control({"action": "volume", "value": value, "steps": steps})
     (script,) = osa_scripts(fake)
     assert delta in script
-    assert value.split()[0] in out
+    assert value in out
 
 
 def test_mac_volume_steps_count_matters(fake):
-    hm.mac_control({"action": "volume", "value": "up 2"})
+    hm.mac_control({"action": "volume", "value": "up", "steps": 2})
     hm.mac_control({"action": "volume", "value": "up"})
     a, b = osa_scripts(fake)
     assert a != b
 
 
-@pytest.mark.parametrize("bad", ["up 0", "up 11", "down 99", "up two", "louder", "up 2 3"])
+@pytest.mark.parametrize("bad", ["up 0", "up 11", "down 99", "up two", "louder", "up 2 3", "up 2"])
 def test_mac_volume_bad_relative_rejected_before_any_command(fake, bad):
     with pytest.raises(HandsError):
         hm.mac_control({"action": "volume", "value": bad})
@@ -78,12 +78,12 @@ def test_mac_volume_bad_relative_rejected_before_any_command(fake, bad):
 
 def test_mac_volume_reports_before_after_and_limit(fake):
     fake.osa_out = "50,70"
-    assert "50 to 70" in hm.mac_control({"action": "volume", "value": "up 2"})
+    assert "50 to 70" in hm.mac_control({"action": "volume", "value": "up", "steps": 2})
     fake.osa_out = "90,100"
-    out = hm.mac_control({"action": "volume", "value": "up 3"})
+    out = hm.mac_control({"action": "volume", "value": "up", "steps": 3})
     assert "100" in out and "stopped" in out  # the clamp is said, not silent
     fake.osa_out = "10,0"
-    assert "stopped" in hm.mac_control({"action": "volume", "value": "down 5"})
+    assert "stopped" in hm.mac_control({"action": "volume", "value": "down", "steps": 5})
 
 
 def test_mac_volume_absolute_still_works(fake):
@@ -101,7 +101,7 @@ def test_rules_and_schema_describe_volume_steps():
 # ---- 5: transport volume ----
 def test_transport_volume_up_sonora_running(fake):
     fake.volume_reads = ["40", "60"]
-    out = ht.transport({"action": "volume", "value": "up 2"})
+    out = ht.transport({"action": "volume", "value": "up", "steps": 2})
     assert S + ["volume", "+20"] in fake.calls
     assert "40 to 60" in out
 

@@ -48,7 +48,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("room_router.py", "validate"): "checks the model's output: slug shape and inbox id shape",
     # hands
     ("hands_mac.py", "_volume"): "checks the model's volume argument is a number",
-    ("hands_mac.py", "_brightness"): "checks the model's brightness argument",
     ("hands_media.py", "audio_playing"): "parses a system probe, not his text",
     ("hands_tools.py", "home_url"): "URL check: reads the account number from a site path",
     ("hands_tools.py", "_norm_title"): "normalizes a window title for matching",

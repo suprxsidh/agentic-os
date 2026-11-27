@@ -45,7 +45,8 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "open_url": ({"url": (str, True), "normal": (bool, False), "profile": (str, False)},
                  hands_tools.open_url),
     "play": ({"query": (str, True), "type": (str, False)}, hands_tools.play),
-    "transport": ({"action": (str, True), "value": ((int, str), False)}, hands_tools.transport),
+    "transport": ({"action": (str, True), "value": ((int, str), False), "steps": (int, False)},
+                  hands_tools.transport),
     "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
                           hands_tools.claude_in_wezterm),
     "antigravity_open": ({"project": (str, True)}, hands_tools.antigravity_open),
@@ -57,7 +58,8 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "next_event": ({"days": (int, True)}, hands_brain.next_event),
     "add_event": ({"title": (str, True), "start": (str, True), "minutes": (int, True)},
                   hands_brain.add_event),
-    "mac_control": ({"action": (str, True), "value": (str, False)}, hands_mac.mac_control),
+    "mac_control": ({"action": (str, True), "value": (str, False), "steps": (int, False)},
+                    hands_mac.mac_control),
     "run_shortcut": ({"name": (str, True)}, hands_mac.run_shortcut),
     "timer": ({"minutes": (int, False), "seconds": (int, False), "label": (str, False)}, hands_mac.timer),
     "reminder": ({"text": (str, True), "when": (str, True)}, hands_mac.reminder),
@@ -561,7 +563,7 @@ RULES = (
     "with the corrected name. If you do not recognise the name as a real person, channel, brand, show or site, "
     "do not search for the words you heard: reply with unsure. Use web_search only when the user asks to search the web. "
     "play plays music in Sonora: type playlist when the user says playlist (query is the playlist name), "
-    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song (value = how many songs to move, 1 to 10, so \"skip 2\" is next with value 2 and \"back 2 songs\" is prev with value 2; plain prev goes to the previous song, never a restart), restart replays the current song, volume sets Sonora's level: value 0 to 100, or for louder or quieter value up or down then 1 to 10 steps, each step 10 points (\"up 2\" is two notches; no steps means 1; a volume call with no value is an error) "
+    "else song, album or artist. transport controls music: pause stops it, resume starts it again, next and prev change song (value = how many songs to move, 1 to 10, so \"skip 2\" is next with value 2 and \"back 2 songs\" is prev with value 2; plain prev goes to the previous song, never a restart), restart replays the current song, volume sets Sonora's level: value 0 to 100, or for louder or quieter value up or down plus the steps field, 1 to 10, each step 10 points (value \"up\" with steps 2 is two notches; no steps means 1; a volume call with no value is an error) "
     "(spoken numbers become digits), but transport volume is only Sonora's own volume: use it only when the "
     "user says Sonora, Spotify or music volume. Bare \"volume 100\" or \"set volume to 35\" means the Mac: "
     "mac_control volume with value \"100\".claude_in_wezterm starts Claude Code in a project folder "
@@ -581,7 +583,7 @@ RULES = (
     "If the words to send are themselves about Kai or her behaviour, ask: message to the person, or a note to Kai? "
     "Speech often hears dictated commas as Kamma, coma or comma-like names: in a message these are commas; "
     "full stop and period are the mark. "
-    "A request for a louder or quieter sound is mac_control volume with value up or down, never 0 or 100, then the number of steps if more than one (\"up 2\"; each step is 10 points; 1 to 10) (an absolute number only if the user "
+    "A request for a louder or quieter sound is mac_control volume with value up or down, never 0 or 100, and the steps field if more than one (value \"up\", steps 2; each step is 10 points; 1 to 10) (an absolute number only if the user "
     "says one). "
     "For small undoable actions guess and say the guess; ask only for outward or hard to undo ones. "
     "A claude_in_wezterm prompt that pushes, deploys, deletes, sends or pays is held by code until the user says yes. "
@@ -589,8 +591,8 @@ RULES = (
     "plate shows today's tasks and events. add_task adds one task: category personal, work or freelance, "
     "due is an ISO date (YYYY-MM-DD) or left out. next_event shows the next events within days (1 to 7); it lists 3 and says how many more. "
     "add_event books a calendar event: start is an ISO date-time in the future, minutes is the length. "
-    "mac_control actions: volume (value 0 to 100, or up or down then 1 to 10 steps, each step 10 points), mute, unmute, dark_mode (value on, off, toggle), "
-    "brightness (value up or down, then 1 to 8), sleep_display, wifi (on, off), screenshot. "
+    "mac_control actions: volume (value 0 to 100, or up or down with a steps field 1 to 10, each step 10 points), mute, unmute, dark_mode (value on, off, toggle), "
+    "brightness (value up or down, steps field 1 to 8), sleep_display, wifi (on, off), screenshot. "
     "run_shortcut runs a named Shortcut. timer starts a countdown: minutes 1 to 600 and/or seconds 1 to 36000, added together (for \"30 seconds\" use seconds 30, never minutes). "
     "reminder: when is an ISO date-time in the future (use now from Data). "
     "find_file finds and opens a file; days limits it to recent files. "

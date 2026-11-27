@@ -165,7 +165,7 @@ def test_unreadable_state_says_so(mac):
 
 def test_brightness_says_it_cannot_read_and_gives_undo(mac):
     mac()
-    out = hm.mac_control({"action": "brightness", "value": "up 3"})
+    out = hm.mac_control({"action": "brightness", "value": "up", "steps": 3})
     assert "brightness up 3" in out and "not readable" in out and "down 3" in out
 
 
