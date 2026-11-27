@@ -226,3 +226,11 @@ def test_no_worktree_job_raises(env):
 def test_tree_pids_walks_children():
     table = {1: (0, 10), 2: (1, 20), 3: (2, 30), 9: (0, 5)}
     assert sorted(mg._tree_pids(1, table)) == [1, 2, 3]
+
+
+def test_adb_is_found_even_when_path_is_short(monkeypatch):
+    monkeypatch.setattr(mg.shutil, "which", lambda name: None)
+    monkeypatch.setattr(mg.os, "access", lambda p, m: p == "/opt/homebrew/bin/adb")
+    monkeypatch.delenv("ANDROID_HOME", raising=False)
+    monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+    assert mg._adb() == "/opt/homebrew/bin/adb"

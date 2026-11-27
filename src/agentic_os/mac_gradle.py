@@ -119,9 +119,22 @@ def _run_process(argv: list[str], cwd: Path, env: dict, timeout: float = GRADLE_
     return proc.returncode, tail, reason
 
 
+def _adb() -> str:
+    """adb under launchd: its PATH is short, so look in the usual places too."""
+    found = shutil.which("adb")
+    if found:
+        return found
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    for c in (f"{home}/platform-tools/adb" if home else "", "/opt/homebrew/bin/adb", "/usr/local/bin/adb",
+              str(Path.home() / "Library/Android/sdk/platform-tools/adb")):
+        if c and os.access(c, os.X_OK):
+            return c
+    return "adb"
+
+
 def _adb_devices() -> list[str]:
     """Serials of devices in the `device` state."""
-    out = subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=30).stdout
+    out = subprocess.run([_adb(), "devices"], capture_output=True, text=True, timeout=30).stdout
     serials = []
     for line in out.splitlines()[1:]:
         parts = line.split()
@@ -131,7 +144,7 @@ def _adb_devices() -> list[str]:
 
 
 def _adb_install(serial: str, apk: Path) -> tuple[bool, str]:
-    r = subprocess.run(["adb", "-s", serial, "install", "-r", str(apk)], capture_output=True, text=True,
+    r = subprocess.run([_adb(), "-s", serial, "install", "-r", str(apk)], capture_output=True, text=True,
                        timeout=180)
     return r.returncode == 0, (r.stdout + r.stderr).strip()[-300:]
 
