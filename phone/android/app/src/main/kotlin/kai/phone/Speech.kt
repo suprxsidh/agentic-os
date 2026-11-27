@@ -13,6 +13,8 @@ interface SpeechInput {
         fun onFinal(text: String)
         /** Other hearings of the same audio, top guess first. Called just before onFinal; may not be called. */
         fun onAlternatives(alts: List<String>) {}
+        /** Live mic level in dB while listening (about -2 quiet to 10 loud). May not be called. */
+        fun onLevel(rmsdB: Float) {}
         fun onError(message: String)
     }
 }
