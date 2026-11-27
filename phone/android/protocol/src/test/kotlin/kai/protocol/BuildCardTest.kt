@@ -30,7 +30,7 @@ class BuildCardTest {
     }
 
     @Test fun unknownKindOrEmptyFieldsGiveNoCard() {
-        assertNull(reply("build_merge").card)
+        assertNull(reply("nonsense_kind").card)
         assertNull(reply("build_start", id = "").card)
         assertNull(reply("build_start", text = "").card)
     }
@@ -52,5 +52,18 @@ class BuildCardTest {
         assertEquals(true, reply("build_start").card!!.hasButtons)
         assertEquals(true, reply("build_ready").card!!.hasButtons)
         assertEquals(true, reply("whatsapp").card!!.hasButtons)
+    }
+
+    @Test fun newKindsParseWithTableLabels() {
+        val rows = listOf(
+            listOf("build_failed", "Dismiss", "Keep", "Build failed: anime"),
+            listOf("build_merge", "Merge", "Not now", "Merge into main: anime"),
+            listOf("apk_build", "Build", "Skip", "Build app on Mac: anime"),
+            listOf("apk_install", "Install", "Skip", "Install on phone: anime"),
+        )
+        for ((k, y, n, t) in rows) {
+            val c = reply(k).card!!
+            assertEquals(y, c.yesLabel); assertEquals(n, c.noLabel); assertEquals(t, c.title); assertEquals(true, c.hasButtons)
+        }
     }
 }
