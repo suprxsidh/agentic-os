@@ -119,8 +119,20 @@ object AlertLogic {
         else -> null
     }
 
-    /** What the phone shows when a button was pressed but no card is on screen. */
-    const val NO_CARD_NOTE = "No card to answer yet. Open the card, then tap."
+    /** Cold start: the Mac re-sends the card. The pressed answer waits this long for it. */
+    const val ANSWER_WAIT_MS = 10_000L
+
+    /** Shown when no card arrived in time. */
+    const val NO_CARD_NOTE = "Open Kai to answer."
+
+    /** A pressed Approve or Deny that waits for its card. */
+    class PendingAnswer(val yes: Boolean, val startMs: Long) {
+        fun expired(nowMs: Long): Boolean = nowMs - startMs >= ANSWER_WAIT_MS
+    }
+
+    /** The answer to apply now: only when a card has arrived and the wait is not over. Else null. */
+    fun answerToApply(p: PendingAnswer?, nowMs: Long, cardArrived: Boolean): Boolean? =
+        if (p == null || !cardArrived || p.expired(nowMs)) null else p.yes
 
     enum class Haptic { SEND, APPROVE, DENY, ERROR }
 

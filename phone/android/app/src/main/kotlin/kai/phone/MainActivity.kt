@@ -189,6 +189,7 @@ class MainActivity : FragmentActivity() {
         speechOut?.shutdown()
         mainHandler.removeCallbacks(stillWorking)
         mainHandler.removeCallbacks(micSafety)
+        mainHandler.removeCallbacks(pendingTimeout)
         feedback?.release()
         super.onDestroy()
     }
@@ -277,7 +278,7 @@ class MainActivity : FragmentActivity() {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
                                 val c = r.card
-                                if (c != null) { tapGuard.release(c.id); cards = CardQueue.add(cards, c, dismissed.toSet()); cardSeq = 0L }  // the Mac shows it live again
+                                if (c != null) { tapGuard.release(c.id); cards = CardQueue.add(cards, c, dismissed.toSet()); cardSeq = 0L; applyPendingAnswer(c) }  // the Mac shows it live again
                                 else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) {
                                     val tapped = card
                                     if (tapped != null) {
@@ -401,8 +402,29 @@ class MainActivity : FragmentActivity() {
     private fun handleAnswerIntent(intent: android.content.Intent?) {
         val answer = AlertLogic.answerFromExtra(intent?.getStringExtra(AlertLogic.EXTRA_ANSWER)) ?: return
         intent?.removeExtra(AlertLogic.EXTRA_ANSWER)  // a rotation or re-create must not answer twice
-        if (card == null) { status = AlertLogic.NO_CARD_NOTE; feel(AlertLogic.Haptic.ERROR); return }
-        tapCard(answer)
+        if (card != null) { tapCard(answer); return }
+        // Cold start: wait for the Mac to re-send the card. Never answer a card id the app has not received.
+        pendingAnswer = AlertLogic.PendingAnswer(answer, android.os.SystemClock.elapsedRealtime())
+        status = "Waiting for the card..."
+        mainHandler.removeCallbacks(pendingTimeout)
+        mainHandler.postDelayed(pendingTimeout, AlertLogic.ANSWER_WAIT_MS)
+    }
+
+    private var pendingAnswer: AlertLogic.PendingAnswer? = null
+    private val pendingTimeout = Runnable {
+        if (pendingAnswer != null) {
+            pendingAnswer = null
+            status = AlertLogic.NO_CARD_NOTE
+            feel(AlertLogic.Haptic.ERROR)
+        }
+    }
+
+    /** A card just arrived from the Mac: apply a waiting button press to it, once. */
+    private fun applyPendingAnswer(arrived: kai.protocol.ConfirmCard) {
+        val yes = AlertLogic.answerToApply(pendingAnswer, android.os.SystemClock.elapsedRealtime(), card?.id == arrived.id) ?: return
+        pendingAnswer = null
+        mainHandler.removeCallbacks(pendingTimeout)
+        tapCard(yes)
     }
 
     private var pressStartMs = 0L

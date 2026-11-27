@@ -184,6 +184,16 @@ class AlertLogicTest {
         assertNull(AlertLogic.answerFromExtra(""))
     }
 
+    @Test fun pendingAnswerWaitsForCardAndExpiresAfterTenSeconds() {
+        val p = AlertLogic.PendingAnswer(true, 1_000L)
+        assertEquals(true, AlertLogic.answerToApply(p, 5_000L, true))
+        assertNull(AlertLogic.answerToApply(p, 5_000L, false))                       // no card yet
+        assertNull(AlertLogic.answerToApply(p, 1_000L + AlertLogic.ANSWER_WAIT_MS, true))  // too late
+        assertNull(AlertLogic.answerToApply(null, 5_000L, true))
+        assertEquals(false, AlertLogic.answerToApply(AlertLogic.PendingAnswer(false, 0L), 9_999L, true))
+        assertEquals("Open Kai to answer.", AlertLogic.NO_CARD_NOTE)
+    }
+
     @Test fun hapticsSoftForSendAndApproveRejectForDenyAndError() {
         assertTrue(AlertLogic.isSoftHaptic(AlertLogic.Haptic.SEND))
         assertTrue(AlertLogic.isSoftHaptic(AlertLogic.Haptic.APPROVE))
