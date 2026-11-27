@@ -1,0 +1,75 @@
+<style>
+.ph{width:250px;height:520px;background:#0b0d0f;border-radius:26px;border:2px solid #2a2f33;padding:12px 11px;color:#e6e8ea;font-size:11px;display:flex;flex-direction:column;gap:7px;position:relative;margin:0 auto;overflow:hidden}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.ping{display:flex;align-items:center;gap:5px;border:1px solid #3a4046;border-radius:14px;padding:3px 9px;font-size:10px;color:#bfc5ca}
+.dot{width:8px;height:8px;border-radius:50%;background:#4ade80}
+.upd{background:#15191c;border:1px solid #2a3a33;border-left:3px solid #f5b942;border-radius:10px;padding:8px}
+.upd b{font-size:11px}.upd .row{display:flex;gap:6px;margin-top:6px}
+.btn{background:#7fb8a0;color:#06100c;border-radius:12px;padding:4px 11px;font-weight:600;font-size:10px}
+.btn.o{background:none;border:1px solid #3a4046;color:#bfc5ca}
+.more{font-size:9px;color:#8a949b;margin-top:5px}
+.strip{background:#101417;border-radius:8px;padding:6px 8px;font-size:10px;color:#9fb3ff;border-left:3px solid #6aa7ff}
+.bar{height:3px;background:#222a30;border-radius:2px;margin-top:4px}.bar i{display:block;height:3px;width:60%;background:#6aa7ff;border-radius:2px}
+.talk{margin:6px auto 0;width:128px;height:128px;border-radius:50%;background:#15191c;border:2px solid #2f6d57;display:flex;align-items:center;justify-content:center;color:#7fb8a0;font-size:13px}
+.talk.ring{box-shadow:0 0 0 6px #14211c,0 0 0 12px #101a16}
+.tb{border:1px solid #3a4046;border-radius:10px;padding:8px;color:#6c767d;font-size:10px}
+.last{font-size:10px;color:#aab2b8;padding:0 2px}
+.nav{display:flex;gap:6px;margin-top:auto}.nav div{flex:1;text-align:center;border:1px solid #2f353a;border-radius:10px;padding:7px 0;font-size:10px;color:#bfc5ca}
+.log{font-size:9px;font-family:monospace;line-height:1.5}
+.g{color:#8a949b}.gr{color:#4ade80}.rd{color:#f87171}.am{color:#f5b942}.bl{color:#6aa7ff}
+.cap{text-align:center;margin-top:8px;font-size:12px}
+.cols{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+</style>
+
+<h2>Home screen: which layout feels right?</h2>
+<p class="subtitle">Same content in all 3: updates first, big talk button, textbox, buttons, always-on Ping. The amber bar marks something waiting for you.</p>
+
+<div class="cols">
+<div class="card" data-choice="calm" onclick="toggleSelect(this)" style="width:280px">
+<div class="ph">
+  <div class="top"><b>Kai</b><span class="ping"><span class="dot"></span>Mac on · Ping</span></div>
+  <div class="upd"><b>Build done: agentic-os</b><div style="color:#aab2b8;margin-top:2px">102 tests passed, 4 commits</div><div class="row"><span class="btn">Ready</span><span class="btn o">Not yet</span></div><div class="more">+2 more updates</div></div>
+  <div class="talk">Hold to talk</div>
+  <div class="tb">Type to Kai…</div>
+  <div class="last">Kai: Installed on your phone.</div>
+  <div class="nav"><div>Logs</div><div>Sessions</div><div>More</div></div>
+</div>
+<div class="cap"><b>A. Calm</b><br>Only what needs you. Running work hides until it needs you.</div>
+</div>
+
+<div class="card" data-choice="glance" onclick="toggleSelect(this)" style="width:280px">
+<div class="ph">
+  <div class="top"><b>Kai</b><span class="ping"><span class="dot"></span>Mac on · Ping</span></div>
+  <div class="strip">agentic-os · coding · step 3 of 5 · ~8 min<div class="bar"><i></i></div></div>
+  <div class="upd"><b>Build done: agentic-os</b><div class="row"><span class="btn">Ready</span><span class="btn o">Not yet</span></div><div class="more">+2 more updates</div></div>
+  <div class="talk">Hold to talk</div>
+  <div class="tb">Type to Kai…</div>
+  <div class="last">Kai: Installed on your phone.</div>
+  <div class="nav"><div>Logs</div><div>Sessions</div><div>More</div></div>
+</div>
+<div class="cap"><b>B. Glance</b><br>Running-work strip always on top. My pick.</div>
+</div>
+
+<div class="card" data-choice="live" onclick="toggleSelect(this)" style="width:280px">
+<div class="ph">
+  <div class="top"><b>Kai</b><span class="ping"><span class="dot"></span>Mac on · Ping</span></div>
+  <div class="strip">agentic-os · coding · step 3 of 5<div class="bar"><i></i></div></div>
+  <div class="talk ring">Listening…</div>
+  <div style="text-align:center;font-size:9px;color:#4ade80;letter-spacing:2px">▁▂▅▇▅▃▂▁ voice level</div>
+  <div class="tb">Type to Kai…</div>
+  <div class="upd" style="padding:6px"><b>Build done</b> · <span class="btn" style="padding:2px 8px">Ready</span> <span class="more">+2</span></div>
+  <div class="nav"><div>Logs</div><div>Sessions</div><div>More</div></div>
+</div>
+<div class="cap"><b>C. Voice-first</b><br>Talk button biggest, voice level bar, updates shrink to one line below.</div>
+</div>
+</div>
+
+<h3 style="margin-top:28px">Log colours (Logs screen)</h3>
+<div class="mockup"><div class="mockup-body log" style="background:#0b0d0f;padding:12px;font-size:12px">
+<div class="g">20:31 ○ Pong received. Mac is awake.</div>
+<div class="bl">20:33 ◔ Gradle started for agentic-os.</div>
+<div class="am">20:35 ⚠ Install on phone? Waiting for you.</div>
+<div class="gr">20:38 ✓ Installed on your phone.</div>
+<div class="rd">20:36 ✕ adb failed: FileNotFoundError</div>
+<div style="color:#fff;font-weight:700">20:38 › Install</div>
+</div></div>
