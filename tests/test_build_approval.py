@@ -353,8 +353,9 @@ def test_network_none_profile_has_no_network():
     assert any("network" in r for r in dispatch._network_rules(dispatch.NETWORK_WEB))
 
 
-@pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec") or not shutil.which("git"),
-                    reason="needs macOS sandbox-exec and git")
+@pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec") or not shutil.which("git")
+                    or os.environ.get("AGENTIC_BUILD_SANDBOX"),
+                    reason="needs macOS sandbox-exec and git, and cannot nest inside a confined build run")
 def test_real_sandbox_runs_script_and_blocks_network(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
