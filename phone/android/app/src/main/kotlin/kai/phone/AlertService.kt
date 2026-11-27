@@ -136,6 +136,7 @@ class AlertService : Service() {
 
     private fun onMissed(nm: NotificationManager) {
         nm.cancel(CALL_ID)
+        CallLink.sendOutcome(this, "", CallTalk.RESULT_MISSED)
         val text = CallLogic.recordText(CallLogic.Outcome.MISSED) ?: return
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

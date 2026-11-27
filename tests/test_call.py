@@ -217,6 +217,15 @@ def test_two_options_in_one_answer_asks_again(brain):
     assert inbox.get(brain, i)["status"] == "pending"
 
 
+def test_first_turn_without_id_adopts_open_session_and_returns_id(brain):
+    i = big(brain, q="Keep the name?")
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, "", first=True, now=NOON)
+    assert out == {"say": "Keep the name?", "end": False, "call": cid}
+    # only the first turn may omit the id
+    assert call.turn(brain, "", "yes", now=NOON)["say"] == call.LOST
+
+
 def test_second_question_follows_the_first(brain):
     a = big(brain, q="First?")
     b = big(brain, q="Second?")

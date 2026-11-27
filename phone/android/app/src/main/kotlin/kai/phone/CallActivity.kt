@@ -39,6 +39,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * Process-wide call-ring state and the ring sound. One ring at a time. The ring plays on the ALARM stream,
@@ -112,19 +120,116 @@ class CallActivity : ComponentActivity() {
         setContent {
             KaiTheme {
                 Surface(Modifier.fillMaxSize(), color = Night.Background) {
+                    if (talking) TalkScreen(talkStatus, talkLine, onRed = { redButton() }) else
                     RingScreen(
-                        onAnswer = { end(CallLogic.Outcome.ANSWERED) },
+                        onAnswer = { answer() },
                         onDecline = { end(CallLogic.Outcome.DECLINED) },
                         open = { CallRinger.current()?.open(System.currentTimeMillis()) == true },
-                        onClosed = { finishAndRemoveTask() },
+                        onClosed = { if (!talking) finishAndRemoveTask() },
                     )
                 }
             }
         }
     }
 
+    // ---- talk loop (block B5). The Mac decides every line; CallTalk.Machine only maps words to messages. ----
+    private var talking by mutableStateOf(false)
+    private var talkStatus by mutableStateOf("Connecting")
+    private var talkLine by mutableStateOf("")
+    private val machine = CallTalk.Machine { System.currentTimeMillis() }
+    private var talkJob: Job? = null
+    private var speechIn: SpeechInput? = null
+    private var speechOut: SpeechOutput? = null
+    private var hungUp = false
+
+    private fun answer() {
+        talking = true
+        CallRinger.finish(this, CallLogic.Outcome.ANSWERED)
+        getSystemService(NotificationManager::class.java).cancel(AlertService.CALL_ID)
+        speechIn = Voice.input(this)
+        speechOut = Voice.output(this)
+        Voice.warmUp(this)
+        talkJob = lifecycleScope.launch { talkLoop(machine.start()) }
+    }
+
+    /** Runs acts until the call ends. Each Send waits for its own call_reply (matched by ack). */
+    private suspend fun talkLoop(first: CallTalk.Act) {
+        var act = first
+        while (true) {
+            act = when (val a = act) {
+                is CallTalk.Act.Send -> {
+                    talkStatus = "Kai is thinking"
+                    val r = withContext(Dispatchers.IO) { CallLink.exchange(this@CallActivity, a.msg) }
+                    if (r == null) machine.onNoReply()
+                    else machine.onReply(r.say, r.end, r.call)
+                }
+                is CallTalk.Act.Say -> {
+                    talkStatus = "Kai is speaking"
+                    if (a.text.isNotEmpty()) { talkLine = a.text; speak(a.text) }
+                    talkStatus = "Listening"
+                    machine.onHeard(if (a.listenAfter) listen() else null)
+                }
+                is CallTalk.Act.HangUp -> { hangUp(a); return }
+            }
+        }
+    }
+
+    private suspend fun speak(text: String) {
+        val out = speechOut ?: return
+        withTimeoutOrNull(30_000L) {
+            suspendCancellableCoroutine<Unit> { c -> out.speak(text) { if (c.isActive) c.resume(Unit) } }
+        }
+    }
+
+    /** Opens the mic. Stops on the engine's own end of speech (about 1.5 s of silence). 20 s of nothing gives null. */
+    private suspend fun listen(): String? {
+        val input = speechIn ?: return null
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) { delay(2_000L); return null }
+        val heard = withTimeoutOrNull(CallTalk.SILENCE_MS) {
+            suspendCancellableCoroutine<String?> { c ->
+                input.start(object : SpeechInput.Listener {
+                    override fun onPartial(text: String) {}
+                    override fun onFinal(text: String) { if (c.isActive) c.resume(text) }
+                    override fun onError(message: String) { if (c.isActive) c.resume(null) }
+                })
+                c.invokeOnCancellation { try { input.cancel() } catch (e: Exception) { } }
+            }
+        }
+        try { input.cancel() } catch (e: Exception) { }
+        return heard
+    }
+
+    private suspend fun hangUp(a: CallTalk.Act.HangUp) {
+        if (hungUp) return
+        hungUp = true
+        talkStatus = "Ending"
+        a.say?.let { talkLine = it; speak(it) }
+        a.result?.let { CallLink.sendOutcome(this, machine.callId, it) }
+        finishAndRemoveTask()
+    }
+
+    private fun redButton() {
+        talkJob?.cancel()
+        speechOut?.stop()
+        try { speechIn?.cancel() } catch (e: Exception) { }
+        talkJob = lifecycleScope.launch { talkLoop(machine.onRedButton()) }
+    }
+
+    override fun onDestroy() {
+        // The app closed mid-call: tell the Mac once so it can drop the session and let the Mac sleep.
+        if (talking && !hungUp && !machine.done) {
+            hungUp = true
+            CallLink.sendOutcome(this, machine.callId, CallTalk.RESULT_ENDED)
+        }
+        try { speechIn?.cancel() } catch (e: Exception) { }
+        speechOut?.stop()
+        super.onDestroy()
+    }
+
     private fun end(o: CallLogic.Outcome) {
         CallRinger.finish(this, o)
+        if (o == CallLogic.Outcome.DECLINED) CallLink.sendOutcome(this, "", CallTalk.RESULT_DECLINED)
         getSystemService(NotificationManager::class.java).cancel(AlertService.CALL_ID)
         finishAndRemoveTask()
     }

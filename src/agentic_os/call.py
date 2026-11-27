@@ -294,6 +294,8 @@ def turn(root: Path, call_id: str, text: str | None = None, first: bool = False,
     """One call turn from the phone. Returns {"say", "end", "call"}."""
     t = _now(now)
     s = _load_session(root)
+    if first and not call_id and s is not None:  # the ring text carries no id: the phone learns it from this reply
+        call_id = str(s.get("id"))
     if s is None or s.get("id") != call_id:
         awake_stop()
         return {"say": LOST, "end": True, "call": call_id}
