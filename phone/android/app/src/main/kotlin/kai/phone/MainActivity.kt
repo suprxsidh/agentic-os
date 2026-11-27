@@ -95,6 +95,7 @@ class MainActivity : FragmentActivity() {
     private var clockNow by mutableStateOf(System.currentTimeMillis() / 1000)
     private val sessions = SessionsModel()
     private var onSessionsTab by mutableStateOf(false)
+    private var homeScreen by mutableStateOf(HomeTab.HOME)
     /** True while the mic fills the session reply box instead of sending a command. */
     private var micForReply = false
 
@@ -609,75 +610,22 @@ class MainActivity : FragmentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun Home() {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-            Text("Kai", style = MaterialTheme.typography.headlineSmall)
-            Text("Phone fingerprint: $phoneFp")
-            if (macFp.isNotEmpty()) Text("Mac fingerprint: $macFp")
-            Text(MacStatus.line(macSeen, clockNow))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (alertsOn) "Alerts on" else "Alerts off")
-                    if (!hasTopic) Text("No alert topic yet", color = Night.TextDim,
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                androidx.compose.material3.Switch(checked = alertsOn, onCheckedChange = {
-                    alertsOn = it
-                    AlertService.setEnabled(this@MainActivity, it)
-                    AlertService.sync(this@MainActivity)
-                })
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val bg = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                val fg = if (listening) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
-                Box(Modifier.size(144.dp).clip(CircleShape).background(bg)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown()
-                            onMicDown()
-                            val up = waitForUpOrCancellation()
-                            if (up != null) onMicUp() else onMicCancel()
-                        }
-                    }, contentAlignment = Alignment.Center) {
-                    Text(if (listening) "Listening... release to send" else "Hold to talk", color = fg,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
-                }
-            }
-            if (listening) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { level },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 4.dp))
-            }
-            Text(if (listening && partial.isEmpty()) "Listening..." else partial,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-            card?.let { c ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Text(c.title, style = MaterialTheme.typography.titleMedium)
-                    Text(c.text, modifier = Modifier.padding(vertical = 4.dp))
-                    if (c.hasButtons) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { tapCard(true) }, enabled = cardSeq == 0L) { Text(c.yesLabel) }
-                            OutlinedButton(onClick = { tapCard(false) }, enabled = cardSeq == 0L) { Text(c.noLabel) }
-                        }
-                        if (cardSeq != 0L) Text("Waiting for the Mac...")
-                    } else {
-                        OutlinedButton(onClick = { card = null }) { Text("Dismiss") }
-                    }
-                }
-            }
-            if (onIt) Text("On it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
-            if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
-            OutlinedTextField(commandText, { commandText = it.take(PhoneClient.MAX_COMMAND_CHARS) },
-                label = { Text("Or type (for example: volume 30)") }, modifier = Modifier.fillMaxWidth(),
-                singleLine = true)
-            Button(onClick = { doCommand() }, enabled = commandText.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()) { Text("Send to Kai") }
-            OutlinedButton(onClick = { doPing() }, modifier = Modifier.fillMaxWidth()) { Text("Ping") }
-            OutlinedButton(onClick = { onSessionsTab = true }, modifier = Modifier.fillMaxWidth()) { Text("Sessions") }
-            Text(status, modifier = Modifier.padding(vertical = 8.dp))
-            Text("Received", style = MaterialTheme.typography.titleMedium)
-            LazyColumn { items(inbox) { Text(it, modifier = Modifier.padding(vertical = 4.dp)) } }
+        when (homeScreen) {
+            HomeTab.MORE -> MoreScreen(phoneFp, macFp, alertsOn, hasTopic, onAlerts = {
+                alertsOn = it
+                AlertService.setEnabled(this@MainActivity, it)
+                AlertService.sync(this@MainActivity)
+            }, onBack = { homeScreen = HomeTab.HOME })
+            HomeTab.LOGS -> LogsScreen(inbox, onBack = { homeScreen = HomeTab.HOME })
+            HomeTab.HOME -> HomeScreen(
+                HomeState(macSeen, clockNow, card, cardSeq != 0L, listening, partial, level, onIt, voiceNote,
+                    commandText, HomeLogic.lastReply(inbox), status),
+                HomeActions(
+                    onMicDown = { onMicDown() }, onMicUp = { onMicUp() }, onMicCancel = { onMicCancel() },
+                    onCommandText = { commandText = it }, onSend = { doCommand() }, onPing = { doPing() },
+                    onTapCard = { tapCard(it) }, onDismissCard = { card = null },
+                    onLogs = { homeScreen = HomeTab.LOGS }, onSessions = { onSessionsTab = true },
+                    onMore = { homeScreen = HomeTab.MORE }))
         }
     }
 }
