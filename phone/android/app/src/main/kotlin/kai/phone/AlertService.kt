@@ -111,10 +111,23 @@ class AlertService : Service() {
         if (verdict == AlertLogic.Verdict.RING) { ring(nm); return }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, CH_RECORD).setSmallIcon(android.R.drawable.ic_popup_reminder)
+        val b = Notification.Builder(this, CH_RECORD).setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Kai").setContentText(text).setContentIntent(open).setAutoCancel(true)
-            .setOnlyAlertOnce(true).build()
-        nm.notify(RECORD_ID, n)
+            .setOnlyAlertOnce(true)
+        if (AlertLogic.showsAnswerButtons(text)) {
+            b.addAction(answerAction(2, "Approve", AlertLogic.ANSWER_APPROVE))
+            b.addAction(answerAction(3, "Deny", AlertLogic.ANSWER_DENY))
+        }
+        nm.notify(RECORD_ID, b.build())
+    }
+
+    /** A button that opens the app with the answer. The app taps the card on screen with its normal signed tap. */
+    private fun answerAction(code: Int, label: String, answer: String): Notification.Action {
+        val i = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(AlertLogic.EXTRA_ANSWER, answer)
+        val pi = PendingIntent.getActivity(this, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(null, label, pi).build()
     }
 
     /** A signed "Kai is calling": a call-style notification with a full-screen intent (CallActivity), and the ring

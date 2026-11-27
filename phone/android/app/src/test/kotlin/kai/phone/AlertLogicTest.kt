@@ -166,4 +166,40 @@ class AlertLogicTest {
         assertEquals(AlertLogic.DONE_TEXT, AlertLogic.acceptSigned(line("a", body()), seen, at, macPub))
         assertNull(AlertLogic.acceptSigned(line("b", body()), seen, at, macPub))  // new ntfy id, same signature
     }
+
+    // ---- block U6: notification buttons and haptics ----
+
+    @Test fun onlyAskAlertGetsAnswerButtons() {
+        assertTrue(AlertLogic.showsAnswerButtons(AlertLogic.ASK_TEXT))
+        assertFalse(AlertLogic.showsAnswerButtons(AlertLogic.DONE_TEXT))
+        assertFalse(AlertLogic.showsAnswerButtons(AlertLogic.FAIL_TEXT))
+        assertFalse(AlertLogic.showsAnswerButtons(AlertLogic.CALL_TEXT))
+    }
+
+    @Test fun answerExtraMapsToYesNoOrNothing() {
+        assertEquals(true, AlertLogic.answerFromExtra(AlertLogic.ANSWER_APPROVE))
+        assertEquals(false, AlertLogic.answerFromExtra(AlertLogic.ANSWER_DENY))
+        assertNull(AlertLogic.answerFromExtra(null))
+        assertNull(AlertLogic.answerFromExtra("yes"))
+        assertNull(AlertLogic.answerFromExtra(""))
+    }
+
+    @Test fun pendingAnswerWaitsForCardAndExpiresAfterTenSeconds() {
+        val p = AlertLogic.PendingAnswer(true, 1_000L)
+        assertEquals(true, AlertLogic.answerToApply(p, 5_000L, true))
+        assertNull(AlertLogic.answerToApply(p, 5_000L, false))                       // no card yet
+        assertNull(AlertLogic.answerToApply(p, 1_000L + AlertLogic.ANSWER_WAIT_MS, true))  // too late
+        assertNull(AlertLogic.answerToApply(null, 5_000L, true))
+        assertEquals(false, AlertLogic.answerToApply(AlertLogic.PendingAnswer(false, 0L), 9_999L, true))
+        assertEquals("Open Kai to answer.", AlertLogic.NO_CARD_NOTE)
+    }
+
+    @Test fun hapticsSoftForSendAndApproveRejectForDenyAndError() {
+        assertTrue(AlertLogic.isSoftHaptic(AlertLogic.Haptic.SEND))
+        assertTrue(AlertLogic.isSoftHaptic(AlertLogic.Haptic.APPROVE))
+        assertFalse(AlertLogic.isSoftHaptic(AlertLogic.Haptic.DENY))
+        assertFalse(AlertLogic.isSoftHaptic(AlertLogic.Haptic.ERROR))
+        assertEquals(AlertLogic.Haptic.APPROVE, AlertLogic.hapticForCard(true))
+        assertEquals(AlertLogic.Haptic.DENY, AlertLogic.hapticForCard(false))
+    }
 }

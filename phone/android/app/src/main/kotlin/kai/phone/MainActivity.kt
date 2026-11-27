@@ -151,6 +151,7 @@ class MainActivity : FragmentActivity() {
         speechIn = Voice.input(this)
         speechOut = Voice.output(this)
         feedback = Feedback(this)
+        handleAnswerIntent(intent)
         setContent { KaiTheme { Surface(Modifier.fillMaxSize()) { if (!paired) PairScreen() else if (!onSessionsTab) Home() else SessionsTab() } } }
     }
 
@@ -188,6 +189,7 @@ class MainActivity : FragmentActivity() {
         speechOut?.shutdown()
         mainHandler.removeCallbacks(stillWorking)
         mainHandler.removeCallbacks(micSafety)
+        mainHandler.removeCallbacks(pendingTimeout)
         feedback?.release()
         super.onDestroy()
     }
@@ -276,7 +278,7 @@ class MainActivity : FragmentActivity() {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
                                 val c = r.card
-                                if (c != null) { tapGuard.release(c.id); cards = CardQueue.add(cards, c, dismissed.toSet()); cardSeq = 0L }  // the Mac shows it live again
+                                if (c != null) { tapGuard.release(c.id); cards = CardQueue.add(cards, c, dismissed.toSet()); cardSeq = 0L; applyPendingAnswer(c) }  // the Mac shows it live again
                                 else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) {
                                     val tapped = card
                                     if (tapped != null) {
@@ -386,6 +388,45 @@ class MainActivity : FragmentActivity() {
 
     private fun haptic(kind: Int) { window.decorView.performHapticFeedback(kind) }
 
+    /** Block U6: a confirm click on send and approve, a reject buzz on deny and error. */
+    private fun feel(h: AlertLogic.Haptic) =
+        haptic(if (AlertLogic.isSoftHaptic(h)) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAnswerIntent(intent)
+    }
+
+    /** Approve or Deny pressed in the notification. Answers only a card already on screen, never an unseen one. */
+    private fun handleAnswerIntent(intent: android.content.Intent?) {
+        val answer = AlertLogic.answerFromExtra(intent?.getStringExtra(AlertLogic.EXTRA_ANSWER)) ?: return
+        intent?.removeExtra(AlertLogic.EXTRA_ANSWER)  // a rotation or re-create must not answer twice
+        if (card != null) { tapCard(answer); return }
+        // Cold start: wait for the Mac to re-send the card. Never answer a card id the app has not received.
+        pendingAnswer = AlertLogic.PendingAnswer(answer, android.os.SystemClock.elapsedRealtime())
+        status = "Waiting for the card..."
+        mainHandler.removeCallbacks(pendingTimeout)
+        mainHandler.postDelayed(pendingTimeout, AlertLogic.ANSWER_WAIT_MS)
+    }
+
+    private var pendingAnswer: AlertLogic.PendingAnswer? = null
+    private val pendingTimeout = Runnable {
+        if (pendingAnswer != null) {
+            pendingAnswer = null
+            status = AlertLogic.NO_CARD_NOTE
+            feel(AlertLogic.Haptic.ERROR)
+        }
+    }
+
+    /** A card just arrived from the Mac: apply a waiting button press to it, once. */
+    private fun applyPendingAnswer(arrived: kai.protocol.ConfirmCard) {
+        val yes = AlertLogic.answerToApply(pendingAnswer, android.os.SystemClock.elapsedRealtime(), card?.id == arrived.id) ?: return
+        pendingAnswer = null
+        mainHandler.removeCallbacks(pendingTimeout)
+        tapCard(yes)
+    }
+
     private var pressStartMs = 0L
     private var pressActive = false
 
@@ -471,6 +512,7 @@ class MainActivity : FragmentActivity() {
             TapGuard.Verdict.SEND -> {}
         }
         cardSeq = -1L  // buttons off until the Mac answers
+        feel(AlertLogic.hapticForCard(yes))
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val seq = phone.confirm(c.id, yes)
@@ -481,6 +523,7 @@ class MainActivity : FragmentActivity() {
                 withContext(NonCancellable + Dispatchers.Main) { cardSeq = 0L }
                 if (Errors.isCancel(e)) throw e
                 status = "Send failed: ${e.message}"
+                withContext(NonCancellable + Dispatchers.Main) { feel(AlertLogic.Haptic.ERROR) }
             }
         }
     }
@@ -489,6 +532,7 @@ class MainActivity : FragmentActivity() {
         val text = commandText.trim()
         if (text.isEmpty()) return
         commandText = ""
+        feel(AlertLogic.Haptic.SEND)
         sendCommand(text)
     }
 
@@ -507,7 +551,7 @@ class MainActivity : FragmentActivity() {
                 withContext(Dispatchers.Main) { inbox.add(0, "#$seq You: $text") }
                 status = "Sent. The reply arrives when the Mac is awake."
             } catch (e: Exception) {
-                Errors.text("Send failed", e)?.let { status = it }
+                Errors.text("Send failed", e)?.let { status = it; withContext(NonCancellable + Dispatchers.Main) { feel(AlertLogic.Haptic.ERROR) } }
                 withContext(NonCancellable) { withContext(Dispatchers.Main) { onIt = false; mainHandler.removeCallbacks(stillWorking) } }
             }
         }
