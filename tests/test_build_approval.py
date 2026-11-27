@@ -156,8 +156,8 @@ def test_resume_brief_has_command_and_output():
     (dict(status="finished", commits=0, pending_command=""), "build_info"),
     (dict(status="needs approval"), "build_command"),
     (dict(status="needs answer", pending_question="Wood or steel?", pending_command=""), "build_question"),
-    (dict(status="failed", summary="claude exited with code 1", pending_command=""), "build_info"),
-    (dict(status="failed", summary="hit the $5 cap", pending_command=""), "build_info"),
+    (dict(status="failed", summary="claude exited with code 1", pending_command=""), "build_failed"),
+    (dict(status="failed", summary="hit the $5 cap", pending_command=""), "build_failed"),
     (dict(status="stopped", summary="stopped by user", pending_command=""), "build_info"),
 ])
 def test_every_end_state_gets_exactly_one_card(tmp_path, job, kind):
@@ -194,17 +194,18 @@ def test_a_resumed_build_ending_again_gets_a_new_card(tmp_path):
 
 
 def test_stop_job_on_running_build_sends_a_stopped_card(tmp_path, monkeypatch):
-    p = subprocess.Popen(["sleep", "30"], start_new_session=True)
-    try:
-        builds.save_job(tmp_path, _job(status="running", pid=p.pid, pending_command="", round=0))
-        monkeypatch.setattr(builds, "_command_of", lambda pid: "python -m agentic_os.builds run")
-        builds.stop_job(tmp_path, "proj")
-        j = builds.list_jobs(tmp_path, "proj")[0]
-        assert j.status == "stopped" and j.round == 1
-        assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
-    finally:
-        p.kill()
-        p.wait()
+    fake = 424242  # never a real process: every os call is faked
+    killed = []
+    builds.save_job(tmp_path, _job(status="running", pid=fake, pending_command="", round=0))
+    monkeypatch.setattr(builds, "_alive", lambda pid: True)
+    monkeypatch.setattr(builds.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(builds.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(builds, "_command_of", lambda pid: "python -m agentic_os.builds run")
+    builds.stop_job(tmp_path, "proj")
+    assert [k[0] for k in killed] == [fake]
+    j = builds.list_jobs(tmp_path, "proj")[0]
+    assert j.status == "stopped" and j.round == 1
+    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
 
 
 def test_failed_send_is_retried(tmp_path, monkeypatch):
@@ -220,7 +221,7 @@ def test_failed_send_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_link, "send", flaky)
     assert phone_link.send_build_cards() == 0
     assert phone_link.send_build_cards() == 1
-    assert sent[1]["confirm"]["kind"] == "build_info"
+    assert sent[1]["confirm"]["kind"] == "build_failed"
     assert phone_link.send_build_cards() == 0  # sent once, never again
 
 
@@ -299,9 +300,11 @@ def test_deny_keeps_branch_and_runs_nothing(tmp_path, wt):
 
 
 def test_buttonless_cards_refuse_taps(tmp_path, wt):
-    c = _card(tmp_path, wt, status="failed", summary="x", pending_command="")
+    # a failed card now has Dismiss/Keep buttons (block B1); a stopped-by-user card has none
+    c = _card(tmp_path, wt, status="stopped", summary="stopped by user", pending_command="")
+    assert c["kind"] == "build_info"
     ok, line, *_ = builds.answer_card(tmp_path, c["id"], "yes", ISO, NOW + 1, spawn=Spawn())
-    assert not ok
+    assert not ok and "no buttons" in line
 
 
 # ---- running the command ------------------------------------------------------------
@@ -350,8 +353,9 @@ def test_network_none_profile_has_no_network():
     assert any("network" in r for r in dispatch._network_rules(dispatch.NETWORK_WEB))
 
 
-@pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec") or not shutil.which("git"),
-                    reason="needs macOS sandbox-exec and git")
+@pytest.mark.skipif(not os.path.exists("/usr/bin/sandbox-exec") or not shutil.which("git")
+                    or os.environ.get("AGENTIC_BUILD_SANDBOX"),
+                    reason="needs macOS sandbox-exec and git, and cannot nest inside a confined build run")
 def test_real_sandbox_runs_script_and_blocks_network(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -414,7 +418,7 @@ def test_failed_command_ends_failed_not_silent(tmp_path, wt, monkeypatch):
     builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
     j = builds.list_jobs(tmp_path, "proj")[0]
     assert j.status == "failed" and "not installed" in j.summary and j.round == 2
-    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
+    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_failed"]
 
 
 def test_typed_answer_continues_the_build(tmp_path, wt):
