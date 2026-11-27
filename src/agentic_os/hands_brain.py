@@ -334,19 +334,36 @@ def build_start(args: dict) -> str:
     return text
 
 
+def _pick_build(tool: str, args: dict, statuses: tuple, what: str, many: str):
+    """G3: the job a build_* tool acts on. With a project, that project's jobs. Without one, the only
+    project with a matching job. Returns (slug, job, None), or (None, None, reply) for none or several."""
+    from . import builds
+    brain = brain_root()
+    slug = _project(tool, args)[0] if args.get("project") else None
+    for p in {j.project for j in builds.list_jobs(brain, slug) if j.status == "running"}:
+        builds.open_jobs(brain, p)  # a running job with a dead process becomes failed
+    hits = [j for j in builds.list_jobs(brain, slug) if j.status in statuses]
+    names = sorted({j.project for j in hits})
+    if not hits:
+        return None, None, (f"{slug} has no {what}." if slug else f"No {what}.")
+    if len(names) > 1:
+        return None, None, f"{len(names)} builds {many}: {', '.join(names)}. Which project?"
+    return names[0], max(hits, key=lambda j: j.started), None
+
+
 def build_approve(args: dict) -> str:
     """His yes or no to the command a build asked to run. Uses the same card the phone shows, so the
-    command is bound by its sha: if it changed, nothing runs."""
+    command is bound by its sha: if it changed, nothing runs. project is optional (G3)."""
     import time
     from . import builds
-    slug, _folder = _project("build_approve", args)
     answer = str(args.get("answer", "")).strip().lower()
     if answer not in ("yes", "no"):
         raise ArgError("build_approve: answer must be yes or no")
-    brain = brain_root()
-    job = next((j for j in builds.list_jobs(brain, slug) if j.status == builds.NEEDS_APPROVAL), None)
+    slug, job, reply = _pick_build("build_approve", args, (builds.NEEDS_APPROVAL,),
+                                  "command waiting for approval", "wait for approval")
     if job is None:
-        return f"{slug} has no command waiting for approval."
+        return reply
+    brain = brain_root()
     now = time.time()
     builds.issue_cards(brain, now)  # makes the card if the phone never got one
     cards = builds._load_cards(brain)
@@ -356,6 +373,67 @@ def build_approve(args: dict) -> str:
         return "The command changed. Ask me again."
     ok, line, _say, _spoken = builds.answer_card(brain, cid, answer, NOW().isoformat(timespec="seconds"), now)
     return line
+
+
+def build_stop(args: dict) -> str:
+    """Stop a running build, or close a failed or waiting one. The branch is kept. project is optional."""
+    from . import builds
+    slug, job, reply = _pick_build("build_stop", args, ("running", "failed", builds.NEEDS_APPROVAL,
+                                                        builds.NEEDS_ANSWER),
+                                  "build to stop", "can be stopped")
+    return reply if job is None else builds.stop_job(brain_root(), slug)
+
+
+def build_ready(args: dict) -> str:
+    """Mark a finished build ready for review. project is optional."""
+    from . import builds
+    slug, job, reply = _pick_build("build_ready", args, ("finished",), "finished build to mark ready", "are finished")
+    return reply if job is None else builds.mark_ready(brain_root(), slug)
+
+
+def build_merge(args: dict) -> str:
+    """Put a Merge card on the phone for a finished or ready build. Never merges: only a tap does."""
+    import time
+    from . import builds
+    slug, job, reply = _pick_build("build_merge", args, ("finished", "ready"), "build to merge", "can be merged")
+    if job is None:
+        return reply
+    brain = brain_root()
+    if job.status == "finished":
+        msg = builds.mark_ready(brain, slug)
+        if "marked ready" not in msg:
+            return msg
+        job = next((j for j in builds.list_jobs(brain, slug) if j.id == job.id), job)
+    card = builds.issue_merge_card(brain, slug, job.id, time.time())
+    if card is None:
+        return f"{slug} build is not ready to merge."
+    return f"I put a Merge card for {slug} on your phone. Nothing merges until you tap."
+
+
+def build_answer(args: dict) -> str:
+    """His typed answer to the question a build asked. project is optional."""
+    from . import builds
+    text = _arg_text("build_answer", "answer", args.get("answer"))  # blank is an error, never a guess
+    slug, job, reply = _pick_build("build_answer", args, (builds.NEEDS_ANSWER,),
+                                  "build waiting for an answer", "wait for an answer")
+    if job is None:
+        return reply
+    _ok, line = builds.answer_question(brain_root(), slug, job.id, text)
+    return line
+
+
+def apk_build(args: dict) -> str:
+    """Ask for a Gradle build on the Mac: a card on the phone. task is test or apk. Nothing runs before a tap."""
+    import time
+    task = args.get("task")
+    if task not in ("test", "apk"):
+        raise ArgError("apk_build: arg 'task' must be test or apk")
+    slug, _folder = _project("apk_build", args)
+    from . import mac_gradle
+    try:
+        return mac_gradle.propose(brain_root(), slug, task, time.time())
+    except ValueError as exc:
+        return str(exc)
 
 
 _BUILD_WORDS = {"running": "is running", "finished": "finished, not marked ready", "failed": "failed",
@@ -387,6 +465,12 @@ def build_status(args: dict) -> str:
     lines = [first, f"Request: {job.request.split(' | Plan:')[0][:160]}"]
     if job.branch:
         lines.append(f"Branch: {job.branch}")
+    from . import progress
+    root = getattr(builds, "status_root", lambda: progress.DEFAULT_ROOT)()
+    state = progress.load(root, f"kai-{job.project}-{job.id}")
+    if state:
+        import time
+        lines.append(f"Stage: {progress.display(state, time.time())}")
     if job.summary:
         lines.append(f"Summary: {job.summary[:240]}")
     return "\n".join(lines)
