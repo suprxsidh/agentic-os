@@ -14,6 +14,16 @@ ISO = "2026-11-26T10:00:00"
 CMD = "node tools/gen-icons.js webapp/icons"
 
 
+def _claude(monkeypatch, fn):
+    """Fake the claude run: fn(argv, cwd=, env=) returns a CompletedProcess (stdout = the stream)."""
+    def stream(argv, cwd, env, on_line):
+        r = fn(argv, cwd=cwd, env=env)
+        for line in (r.stdout or "").splitlines(keepends=True):
+            on_line(line)
+        return r.returncode, r.stdout or ""
+    monkeypatch.setattr(builds, "_run_stream", stream)
+
+
 def _job(**kw):
     base = dict(id="a1", project="proj", request="add icons", status="needs approval",
                 model="sonnet", cap_usd=5.0, branch="kai/a1", worktree="/tmp/wt",
@@ -103,7 +113,7 @@ def _run(tmp_path, monkeypatch, result, code=0, cost=1.25, subtype=None, job=Non
     def fake(argv, *a, **k):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, code, json.dumps(data), "")
-    monkeypatch.setattr(builds.subprocess, "run", fake)
+    _claude(monkeypatch, fake)
     monkeypatch.setattr(builds.dispatch, "confined_argv", lambda argv, wt, **k: (list(argv), tmp_path))
     builds.run_job(tmp_path, "proj", "a1", lambda *a: None)
     return builds.list_jobs(tmp_path, "proj")[0], calls

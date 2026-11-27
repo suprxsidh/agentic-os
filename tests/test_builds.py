@@ -7,6 +7,16 @@ import pytest
 from agentic_os import builds
 
 
+def _claude(monkeypatch, fn):
+    """Fake the claude run: fn(argv, cwd=, env=) returns a CompletedProcess (stdout = the stream)."""
+    def stream(argv, cwd, env, on_line):
+        r = fn(argv, cwd=cwd, env=env)
+        for line in (r.stdout or "").splitlines(keepends=True):
+            on_line(line)
+        return r.returncode, r.stdout or ""
+    monkeypatch.setattr(builds, "_run_stream", stream)
+
+
 def _job(**kw):
     base = dict(id="a1", project="proj", request="add dark mode", status="running",
                 model="sonnet", cap_usd=2.0, branch="kai/a1", worktree="/tmp/wt",
@@ -124,7 +134,7 @@ def test_build_command_flags():
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
     assert argv[argv.index("--allowedTools") + 1] == "Read"
     assert "Bash(git *)" in argv
-    assert argv[-2:] == ["--output-format", "json"]
+    assert argv[-3:] == ["--output-format", "stream-json", "--verbose"]
     assert not any("skip-permissions" in a for a in argv)
     assert builds.build_command(_job(), "x")[builds.build_command(_job(), "x").index("--max-budget-usd") + 1] == "5"
 
@@ -174,7 +184,7 @@ def test_run_job_missing_claude(env, monkeypatch):
 
     def boom(*a, **k):
         raise FileNotFoundError("claude")
-    monkeypatch.setattr(builds.subprocess, "run", boom)
+    _claude(monkeypatch, boom)
     sent = []
     rc = builds.run_job(root, "proj", "ab", lambda t, b: sent.append((t, b)))
     assert rc != 0
@@ -187,7 +197,7 @@ def test_run_job_success_and_notify_error(env, monkeypatch):
     root, _ = env
     builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
     out = '{"result": "' + "x" * 400 + 'done"}'
-    monkeypatch.setattr(builds.subprocess, "run",
+    _claude(monkeypatch,
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
 
     def bad(t, b):
@@ -200,7 +210,7 @@ def test_run_job_success_and_notify_error(env, monkeypatch):
 def test_run_job_nonzero_and_plain_stdout(env, monkeypatch):
     root, _ = env
     builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
-    monkeypatch.setattr(builds.subprocess, "run",
+    _claude(monkeypatch,
                         lambda *a, **k: subprocess.CompletedProcess(a, 3, "not json", "err"))
     assert builds.run_job(root, "proj", "ab", lambda t, b: None) == 3
     j = builds.list_jobs(root, "proj")[0]
@@ -328,7 +338,7 @@ def test_run_job_env_has_local_bin_first(env, monkeypatch, tmp_path):
     def fake(*a, **k):
         seen.update(k)
         return subprocess.CompletedProcess(a, 0, "{}", "")
-    monkeypatch.setattr(builds.subprocess, "run", fake)
+    _claude(monkeypatch, fake)
     builds.run_job(root, "proj", "ab", lambda t, b: None)
     parts = seen["env"]["PATH"].split(os.pathsep)
     assert parts[0] == str(tmp_path / ".local" / "bin") and parts[1] == "/opt/homebrew/bin"
@@ -374,7 +384,7 @@ def test_run_job_env_is_allowlist(env, monkeypatch, tmp_path):
     def fake(*a, **k):
         seen.update(k)
         return subprocess.CompletedProcess(a, 0, "{}", "")
-    monkeypatch.setattr(builds.subprocess, "run", fake)
+    _claude(monkeypatch, fake)
     builds.run_job(root, "proj", "ab", lambda t, b: None)
     e = seen["env"]
     for bad in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_COMPAT_API_KEY", "SUPABASE_KEY"):
@@ -392,7 +402,7 @@ def test_run_job_sends_ntfy_alert(env, monkeypatch):
     for text, want in (("all good", "done"), ("DOUBT: which db?", "ask")):
         builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
         out = '{"result": "' + text + '"}'
-        monkeypatch.setattr(builds.subprocess, "run",
+        _claude(monkeypatch,
                             lambda *a, _o=out, **k: subprocess.CompletedProcess(a, 0, _o, ""))
         builds.run_job(root, "proj", "ab", lambda t, b: None)
         assert got[-1] == want
@@ -406,7 +416,7 @@ def test_failed_job_sends_the_failed_text_not_done(env, monkeypatch):
     monkeypatch.setattr(ntfy, "alert_ask", lambda: got.append("ask"))
     monkeypatch.setattr(ntfy, "alert_failed", lambda: got.append("failed"))
     builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
-    monkeypatch.setattr(builds.subprocess, "run",
+    _claude(monkeypatch,
                         lambda *a, **k: subprocess.CompletedProcess(a, 1, '{"result": "it broke"}', ""))
     builds.run_job(root, "proj", "ab", lambda t, b: None)
     assert got == ["failed"]
@@ -419,7 +429,7 @@ def _cmd_runs(monkeypatch, replies):
         if "Rules:" in " ".join(map(str, argv)):  # claude runs only, not git stat calls
             calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, '{"result": "%s"}' % replies[min(len(calls) - 1, len(replies) - 1)], "")
-    monkeypatch.setattr(builds.subprocess, "run", fake)
+    _claude(monkeypatch, fake)
     return calls
 
 

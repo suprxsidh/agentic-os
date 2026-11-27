@@ -7,6 +7,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import shlex
@@ -14,12 +15,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from agentic_os import dispatch, managers
+from agentic_os import dispatch, managers, progress
 from agentic_os.managers import _check_name
 
 WAITING = "waiting for you"  # a plan he has not said yes to; no branch, no process
@@ -358,7 +360,118 @@ def build_command(job: Job, brief: str, budget: float | None = None) -> list[str
             "--permission-mode", "acceptEdits",
             "--allowedTools", *ALLOWED_TOOLS,
             "--disallowedTools", *DENIED_TOOLS,
-            "--output-format", "json"]
+            "--output-format", "stream-json", "--verbose"]
+
+
+# ---- stage file (shared progress tracker) ---------------------------------------------
+STAGE_KIND = "kai-build"
+STAGES = ["Plan", "Code", "Test", "Waiting for you", "Commit", "Done"]
+_CODE_TOOLS = ("Edit", "Write", "NotebookEdit")
+_log_stage = logging.getLogger(__name__)
+
+
+def status_root() -> Path:
+    env = os.environ.get("KAI_RUN_STATUS_DIR")
+    return Path(env) if env else progress.DEFAULT_ROOT
+
+
+def _stage_key(job: Job) -> str:
+    return f"kai-{job.project}-{job.id}"
+
+
+def _classify(tool_name: str, command: str = "") -> str | None:
+    """Stage a tool call moves the build to, or None for no change."""
+    if tool_name in _CODE_TOOLS:
+        return "Code"
+    if tool_name != "Bash":
+        return None
+    try:
+        toks = shlex.split(command)
+    except ValueError:
+        toks = command.split()
+    for i, t in enumerate(toks[:-1]):
+        if t == "git" and toks[i + 1] == "commit":
+            return "Commit"
+    for i, t in enumerate(toks):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t == "pytest" or (t == "-m" and nxt == "pytest") or (t == "npm" and nxt == "test"):
+            return "Test"
+        if t == "node" and "test" in nxt.lower():
+            return "Test"
+    return None
+
+
+def _stage(job: Job, stage: str) -> None:
+    """Move the job to a stage (start the file if missing). A stage write never breaks a build."""
+    try:
+        root, key, now = status_root(), _stage_key(job), time.time()
+        if progress.load(root, key) is None:
+            progress.start(root, key, STAGE_KIND, job.request[:60], STAGES, stage, now)
+        else:
+            progress.move(root, key, stage, now)
+    except (OSError, ValueError) as e:
+        _log_stage.warning("stage write failed: %s", e)
+
+
+def _stage_end(job: Job, result: str) -> None:
+    _stage(job, "Done")
+    try:
+        progress.finish(status_root(), _stage_key(job), result, time.time())
+    except (OSError, ValueError) as e:
+        _log_stage.warning("stage write failed: %s", e)
+
+
+def _stage_line(job: Job) -> str:
+    """One timeline line for a card, or "" when the job has no stage file."""
+    try:
+        state = progress.load(status_root(), _stage_key(job))
+        if state is None or not state["events"]:
+            return ""
+        now = time.time()
+        if state["events"][-1]["stage"] == "Done":
+            now = state["events"][-1]["at"]
+            state = {**state, "events": state["events"][:-1]}
+        return progress.timeline(state, now) if state["events"] else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def _stage_of_line(job: Job, line: str) -> None:
+    try:
+        msg = json.loads(line)
+        blocks = msg["message"]["content"] if msg.get("type") == "assistant" else []
+        for b in blocks:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                inp = b.get("input") or {}
+                stage = _classify(str(b.get("name")), str(inp.get("command", "")) if isinstance(inp, dict) else "")
+                if stage:
+                    _stage(job, stage)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+
+
+def _run_stream(argv: list[str], cwd: str, env: dict, on_line) -> tuple[int, str]:
+    """Run argv, hand each stdout line to on_line as it arrives, return (exit code, all stdout)."""
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    lines = []
+    for line in p.stdout:
+        lines.append(line)
+        on_line(line)
+    p.wait()
+    return p.returncode, "".join(lines)
+
+
+def _result_of(out: str):
+    """The last result record of a stream (or a plain one-record JSON output), else None."""
+    found = None
+    for line in out.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and (d.get("type") == "result" or ("result" in d and "type" not in d)):
+            found = d
+    return found
 
 
 def _brief(request: str) -> str:
@@ -400,6 +513,7 @@ def start_job(brain_root: Path, project: str, request: str, model: str, now: str
               model=model, cap_usd=float(CAPS[model]), branch=branch, worktree=str(worktree),
               pid=os.getpid(), started=now)
     save_job(brain_root, job)
+    _stage(job, "Plan")
     try:
         proc = spawn([sys.executable, "-m", "agentic_os.builds", "run", project, job_id],
                      start_new_session=True, stdin=subprocess.DEVNULL,
@@ -503,7 +617,11 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
         if brief is not None and budget < 0.25:
             raise _CapHit(f"hit the ${CAPS[job.model]} cap")
         argv, env = sandboxed_build_command(job, brief if brief is not None else _brief(job.request), budget)
-        r = subprocess.run(argv, cwd=job.worktree, capture_output=True, text=True, env=env)
+        if brief is not None:  # resumed after a yes or an answer: the build plans again
+            st = progress.load(status_root(), _stage_key(job))
+            if st and st["events"] and st["events"][-1]["stage"] == "Waiting for you":
+                _stage(job, "Plan")
+        returncode, stdout = _run_stream(argv, job.worktree, env, lambda ln: _stage_of_line(job, ln))
     except _CapHit as e:
         job.status, job.summary, code = "failed", str(e), 1
     except RuntimeError as e:  # no sandbox-exec: fail closed, never run unconfined
@@ -513,16 +631,13 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
     except OSError as e:
         job.status, job.summary, code = "failed", f"could not run claude: {type(e).__name__}", 126
     else:
-        code, ran = r.returncode, True
-        out = r.stdout or ""
-        try:
-            data = json.loads(out)
-            text = str(data.get("result", out)) if isinstance(data, dict) else out
-            if isinstance(data, dict):
-                cost = _num(data.get("total_cost_usd"), float, 0.0)
-                subtype = str(data.get("subtype") or "")
-        except ValueError:
-            text = out
+        code, ran = returncode, True
+        out = stdout or ""
+        data = _result_of(out)
+        text = str(data.get("result", out)) if data else out
+        if data:
+            cost = _num(data.get("total_cost_usd"), float, 0.0)
+            subtype = str(data.get("subtype") or "")
         marker = parse_markers(text) if code == 0 else ("", "", "")
         if marker[0]:  # a command that fails the check never becomes an Approve card
             checked, why = validate_steps(marker[0], Path(job.worktree))
@@ -583,6 +698,10 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
                 f"(cut to 4 KB):\n{_truncate(job.passed_output)}\n"
                 f"Do not ask for it again. Finish the work, or change the code first."))
     save_job(brain_root, job)
+    if job.status in (NEEDS_APPROVAL, NEEDS_ANSWER):
+        _stage(job, "Waiting for you")
+    elif job.status in ("finished", "failed", "stopped"):
+        _stage_end(job, "done" if job.status == "finished" else job.status)
     doubt = marker[2]
     if doubt:  # the job has a question: it comes back as the manager's ask, in the room
         try:
@@ -794,6 +913,9 @@ def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess
                                                       network=dispatch.NETWORK_NONE)
         except (RuntimeError, OSError) as e:
             return False, _one_line(f"not confined: {e}")[:200]
+        step_stage = _classify("Bash", names[i - 1])
+        if step_stage:
+            _stage(job, step_stage)
         env["TMPDIR"] = str(sandbox_tmp)
         env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
         env["AGENTIC_BUILD_SANDBOX"] = "1"  # tests can tell they run confined (see tests/conftest.py)
@@ -860,6 +982,7 @@ def approve_and_resume(brain_root: Path, project: str, job_id: str, notify) -> i
         job.round += 1
         job.commits, job.dirty = _git_stats(job)
         save_job(brain_root, job)
+        _stage_end(job, "failed")
         try:
             notify(f"Kai: {project}", f"Build stopped: the approved command failed.")
         except Exception:
@@ -940,10 +1063,12 @@ def propose_job(brain_root: Path, project: str, change: str, plan: str, now: str
     for old in waiting_jobs(brain_root, project):
         old.status, old.summary = "stopped", "replaced by a newer plan"
         save_job(brain_root, old)
+        _stage_end(old, "stopped")
     job = Job(id=uuid.uuid4().hex[:8], project=project,
               request=_one_line(f"{change} | Plan: {plan}")[:1500], status=WAITING,
               model="sonnet", cap_usd=float(CAPS["sonnet"]), started=now)
     save_job(brain_root, job)
+    _stage(job, "Plan")
     return job
 
 
@@ -952,6 +1077,7 @@ def drop_proposal(brain_root: Path, project: str) -> bool:
     for j in jobs:
         j.status, j.summary = "stopped", "he said no"
         save_job(brain_root, j)
+        _stage_end(j, "stopped")
     return bool(jobs)
 
 
@@ -995,6 +1121,7 @@ def stop_job(brain_root: Path, project: str) -> str:
                 waiting.status, waiting.summary = "stopped", "closed by user, branch kept"
                 waiting.pending_command = waiting.pending_why = waiting.pending_question = ""
                 save_job(brain_root, waiting)
+                _stage_end(waiting, "stopped")
                 return f"{project}: waiting build closed. The branch is kept."
         return f"no running build for {project}"
     pid = job.pid
@@ -1020,6 +1147,7 @@ def stop_job(brain_root: Path, project: str) -> str:
     job.round += 1
     job.commits, job.dirty = _git_stats(job)
     save_job(brain_root, job)
+    _stage_end(job, "stopped")
     return f"stopped build {project}-{job.id}"
 
 
@@ -1145,7 +1273,7 @@ def card_text(job: Job, kind: str) -> str:
     stats = stats_line(job)
     if kind == "build_ready":
         what = clean_line(job.summary) or job.request[:100]
-        return f"Build finished: {what}\n{stats}\nMark it ready for review?".replace("\n\n", "\n")
+        return f"Build finished: {what}\n{stats}\n{_stage_line(job)}\nMark it ready for review?".replace("\n\n", "\n")
     if kind == "build_failed":
         why = clean_line(job.summary, 140) or "no reason given"
         if "cap" in job.summary.lower()[:40]:
@@ -1164,7 +1292,8 @@ def card_text(job: Job, kind: str) -> str:
         line = job.summary.split(".")[0][:100].capitalize() + (f" ({stats})" if stats else "") + "."
     else:
         line = "Build failed: " + (clean_line(job.summary, 140) or "no reason given") + (f" ({stats})" if stats else "")
-    return line
+    stage_line = _stage_line(job)
+    return f"{line}\n{stage_line}" if stage_line else line
 
 
 def card_question(card: dict) -> str:
