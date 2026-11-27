@@ -19,7 +19,7 @@ from . import hands_brain, hands_create, hands_files, hands_mac, hands_spoken, h
 from . import private_io
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
-                          attach_to_pending, peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full)
+                          attach_to_pending, peek_payload, peek_pending_meta, peek_sendable_question, set_pending, take_pending, take_pending_full, take_pending_payload)
 from .providers import ChatMessage, ProviderError
 from .task_model import CATEGORIES
 
@@ -34,6 +34,7 @@ _TOOL_ENUM = {  # per tool: the generic _ENUM key would clash with transport's "
     ("mac_control", "action"): list(hands_mac.ACTIONS),
     ("add_task", "category"): list(CATEGORIES),
 }
+_FREE_TEXT = {("build_answer", "answer")}  # his own words, not the yes or no list of the generic answer key
 
 
 REGISTRY: dict[str, tuple[dict, object]] = {
@@ -68,7 +69,12 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "build_propose": ({"project": (str, True), "change": (str, False)}, hands_brain.build_propose),
     "build_status": ({"project": (str, False)}, hands_brain.build_status),
     "build_start": ({"project": (str, True)}, hands_brain.build_start),
-    "build_approve": ({"project": (str, True), "answer": (str, True)}, hands_brain.build_approve),
+    "build_approve": ({"project": (str, False), "answer": (str, True)}, hands_brain.build_approve),
+    "build_stop": ({"project": (str, False)}, hands_brain.build_stop),
+    "build_ready": ({"project": (str, False)}, hands_brain.build_ready),
+    "build_merge": ({"project": (str, False)}, hands_brain.build_merge),
+    "build_answer": ({"project": (str, False), "answer": (str, True)}, hands_brain.build_answer),
+    "apk_build": ({"project": (str, True), "task": (str, True)}, hands_brain.apk_build),
     "project_create": ({"name": (str, True), "idea": (str, True)}, hands_create.project_create),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
     "end_call": ({}, hands_tools.end_call),
@@ -92,6 +98,7 @@ MAY_LAUNCH: dict[str, object] = {
     "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
     "find_file": "*",
     "project_status": (), "build_propose": (), "build_status": (), "build_start": (), "build_approve": (), "project_create": (),
+    "build_stop": (), "build_ready": (), "build_merge": (), "build_answer": (), "apk_build": (),
     "end_call": (),
     "none": (),
 }
@@ -161,7 +168,7 @@ def _check_args(tool: str, args) -> None:
         v = args[k]
         if not isinstance(v, typ) or isinstance(v, bool):
             raise ArgError(f"{tool}: arg {k!r} must be {_type_name(typ)}")
-        allowed = _TOOL_ENUM.get((tool, k)) or _ENUM.get(k)
+        allowed = None if (tool, k) in _FREE_TEXT else (_TOOL_ENUM.get((tool, k)) or _ENUM.get(k))
         if allowed and v not in allowed:
             raise ArgError(f"{tool}: arg {k!r} must be one of {', '.join(allowed)}")
         if isinstance(v, str):
@@ -229,7 +236,7 @@ def _check_unsure(raw) -> dict | None:
 # the pending question like Mac voice does. whatsapp_send is NOT held: from the phone it only prepares the
 # message and returns a card; the send itself needs a signed `confirm` message with tap=true (see _run_tap).
 # confirm with answer yes stays held: a spoken or typed yes from the phone is never enough.
-PHONE_HELD_TOOLS = ("confirm", "claude_in_wezterm", "build_start", "build_approve")
+PHONE_HELD_TOOLS = ("confirm", "claude_in_wezterm", "build_start", "build_approve", "build_merge", "apk_build")
 CARD_PREFIX = "PHONE_CONFIRM: "  # printed just before PHONE_SAY: the card for the phone's Send and Cancel buttons
 
 
@@ -601,7 +608,12 @@ RULES = (
     "change is what to build in his words, or left out when he means the next step on the project's list. "
     "build_status says how the current or last build is going; project is optional. "
     "build_start starts the plan that build_propose saved for a project, only when he says yes to that plan (for example \"yes, start it\"). With a plan waiting, that yes is build_start, not confirm: confirm is only for WhatsApp messages. "
-    "build_approve answers a build's request to run one command (shown in build_status as needing approval): answer is yes or no, only when he says so about that command. "
+    "build_approve answers a build's request to run one command (shown in build_status as needing approval): answer is yes or no, only when he says so about that command; project is optional. "
+    "build_stop stops a running or waiting build; project is optional. "
+    "build_ready marks a finished build ready for his review; project is optional. "
+    "build_merge issues a Merge card on the phone for a finished build; it never merges by itself; project is optional. "
+    "build_answer gives a build the answer to the question it asked (build_status shows it needs an answer): answer is his words, any text, not only yes or no; project is optional. "
+    "apk_build asks for a Gradle build on the Mac, with a card on the phone: project is a name from Data projects, task is test or apk. "
     "project_create makes a brand new personal project from an idea: name is a short plain name, idea is his idea in one or two sentences in his words; "
     "code makes the folder, git repo and notes, nothing is built yet. Use it only when he asks for a new project, never for an existing one. "
     "For a chain, give the steps in order. Use tool none for nonsense, filler or anything unsafe. "
@@ -776,6 +788,9 @@ def pending_block(question: str, meta: dict | None) -> str:
                                   "and an empty string in any other required text arg. Never write a placeholder word")
     if meta.get("options"):
         block["options"] = meta["options"]
+    if meta.get("build_question"):
+        block["build_question"] = ("a running build asked this question. If his words answer it, call build_answer with his words. "
+                                   "If they are a different request, pick the tool for that request; the question stays open")
     return json.dumps(block)
 
 
@@ -1071,17 +1086,6 @@ def _build_waits_for_answer(target: dict) -> bool:
     return job is not None and job.status == builds.NEEDS_ANSWER
 
 
-def _answer_build(text: str, target: dict) -> int:
-    """His reply to a build question: hand it to the build, say what happened."""
-    from . import builds
-    from .hands_store import take_pending_payload
-    take_pending_payload()
-    ok, line = builds.answer_question(brain_root(), str(target.get("project", "")), str(target.get("job_id", "")), text)
-    print(line)
-    phone_say(line)
-    return 0 if ok else 1
-
-
 NOT_UNDERSTOOD = "I can't do that, or I did not understand."
 
 
@@ -1124,13 +1128,16 @@ def _run(text: str) -> int:
         taken = take_pending_full()
         unsure_yes = bool(taken and isinstance(peek_payload(), dict) and "unsure" in peek_payload())
         hands_trace.note(answered_pending=bool(taken), **({"source": "phone"} if from_phone() else {}))
+        build_target = None  # the build question this run may answer (G4): the model decides, never code
         if taken and isinstance(saved_payload, dict) and isinstance(saved_payload.get("build_answer"), dict):
             if _build_waits_for_answer(saved_payload["build_answer"]):
-                return _answer_build(text, saved_payload["build_answer"])  # no model: the text IS the answer
-            taken, unsure_yes = None, False  # the build is gone or no longer asking: this is a new command
+                build_target = saved_payload["build_answer"]
+            else:
+                taken, unsure_yes = None, False  # the build is gone or no longer asking: this is a new command
+        decide_meta = {**saved_meta, "build_question": True} if build_target else saved_meta
         try:
             t_model = _time.monotonic()
-            reply = (decide(text, taken[0], saved_meta) if taken and saved_meta
+            reply = (decide(text, taken[0], decide_meta) if taken and decide_meta
                      else decide(text, taken[0] if taken else None))
             hands_trace.note(tier=reply.get("tier"), model_ms=int((_time.monotonic() - t_model) * 1000),
                              actions_heard=reply.get("actions_heard"))
@@ -1152,6 +1159,8 @@ def _run(text: str) -> int:
                 print(f"Needs a tap on the phone: {', '.join(sorted(set(held)))}. Nothing done.")
                 phone_say("That needs a tap on the phone. Nothing done.")
             return 0
+        if build_target:  # another tool may run: the question stays armed with its old deadline
+            set_pending(taken[0], now=taken[1], payload=saved_payload, **saved_meta)
         partial = False
         extra = ""  # code-built note naming an app a step opened without being asked
         rest = _saved_rest(saved_payload) if taken else []  # steps that waited behind the question he just answered
@@ -1227,6 +1236,8 @@ def _run(text: str) -> int:
                                          if allowed is not None and a.lower() not in allowed)
                 if after is not None:
                     before = after
+                if build_target and s["tool"] == "build_answer" and not _build_waits_for_answer(build_target):
+                    take_pending_payload()  # the build took the answer: the question is spent
                 done.append(f"{s['tool']} {out}")
                 ran.append((s["tool"], s["args"], str(out)))
                 last_target.record_command(ran)
