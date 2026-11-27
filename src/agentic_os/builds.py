@@ -816,7 +816,7 @@ def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess
         if rc != 0:
             if n == 1:
                 return False, f"exit {rc}: {out}"
-            return False, _truncate(f"step {i} of {n} failed ({names[i - 1]}): exit {rc}: {out}")
+            return False, f"step {i} of {n} failed ({names[i - 1]}): exit {rc}: " + _truncate(out)[-3500:]
     return True, _truncate("\n".join(parts))
 
 
