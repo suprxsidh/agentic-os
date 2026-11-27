@@ -777,3 +777,12 @@ def antigravity_open(args: dict) -> str:
 
 def none(args: dict) -> str:
     return "nothing to do"
+
+
+CALL_END_MARK = "call_end"
+
+
+def end_call(args: dict) -> str:
+    """The model judged that he wants the Kai call to stop. Does nothing itself: the call loop
+    (call.py) reads this mark in the result and hangs up."""
+    return CALL_END_MARK

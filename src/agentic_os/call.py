@@ -188,3 +188,191 @@ def default_env() -> Env:
     return Env(room_open=room_is_open,
                mac_in_use=lambda: not ntfy.mac_is_idle(),
                calendar_busy=busy)
+
+
+# ---- live call (block B5) ----------------------------------------------------------
+# One call at a time. State: <dir>/call_session.json. The log keeps timings and counts, never words.
+SILENCE_ENDS = 2           # 20 s of silence, twice
+BYE = "That's all. Bye."
+LOST = "I lost the thread. Bye."
+LATER = "Kai will ask later. Bye."
+OUTCOMES = ("answered", "declined", "missed", "ended")
+_AWAKE: dict = {"proc": None}
+
+
+def _session_path(root: Path) -> Path:
+    return _dir(root) / "call_session.json"
+
+
+def _load_session(root: Path) -> dict | None:
+    try:
+        s = json.loads(_session_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return s if isinstance(s, dict) and isinstance(s.get("items"), list) else None
+
+
+def _save_session(root: Path, s: dict) -> None:
+    d = _dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / "call_session.json.tmp"
+    tmp.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, _session_path(root))
+
+
+def _drop_session(root: Path) -> None:
+    try:
+        _session_path(root).unlink()
+    except OSError:
+        pass
+
+
+def awake_start(spawner=None) -> bool:
+    """Keep the Mac awake for the longest call (`caffeinate -i`, ends by itself). True when running."""
+    awake_stop()
+    try:
+        import subprocess
+        spawn = spawner or (lambda argv: subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        _AWAKE["proc"] = spawn(["/usr/bin/caffeinate", "-i", "-t", str(MAX_MINUTES * 60 + 30)])
+    except Exception:
+        _AWAKE["proc"] = None
+    return _AWAKE["proc"] is not None
+
+
+def awake_stop() -> None:
+    p, _AWAKE["proc"] = _AWAKE["proc"], None
+    if p is not None:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
+def _question(root: Path, item_id: str) -> str:
+    it = inbox.get(root, item_id) or {}
+    q = " ".join(str(it.get("question", "")).split())
+    return q or "I have a question."
+
+
+def start_session(root: Path, item_ids: list[str], now: datetime | None = None,
+                  spawner=None) -> dict:
+    """Open a call: remember the items, keep the Mac awake. Returns {"call": id, "items": n}."""
+    t = _now(now)
+    cid = t.strftime("%H%M%S") + format(int(t.timestamp()) % 4096, "03x")
+    _save_session(root, {"id": cid, "items": list(item_ids), "idx": 0, "answered": 0, "silent": 0,
+                         "started": t.strftime(_FMT)})
+    awake_start(spawner)
+    return {"call": cid, "items": len(item_ids)}
+
+
+def _finish(root: Path, s: dict, say: str, now: datetime) -> dict:
+    """Hang up: log one outcome, stop the awake guard, drop the session."""
+    record_call(root, "answered" if s.get("answered") else "ended", now)
+    awake_stop()
+    _drop_session(root)
+    return {"say": say, "end": True, "call": s.get("id")}
+
+
+def _match_option(item: dict, text: str) -> str | None:
+    """Option key when exactly one option label appears as whole words in what he said."""
+    low = " " + " ".join("".join(c if c.isalnum() else " " for c in text.lower()).split()) + " "
+    hits = [k for k, v in (item.get("options") or {}).items()
+            if v.strip() and " " + v.strip().lower() + " " in low]
+    return hits[0] if len(hits) == 1 else None
+
+
+def default_judge(text: str) -> bool:
+    """True when hands ran end_call for this text: the model judges the meaning, no word list."""
+    from . import hands_tools, phone_link
+    out = phone_link.run_command_spoken(text)
+    return bool(out[0]) and hands_tools.CALL_END_MARK in str(out[1])
+
+
+def turn(root: Path, call_id: str, text: str | None = None, first: bool = False,
+         now: datetime | None = None, judge: Callable[[str], bool] | None = None) -> dict:
+    """One call turn from the phone. Returns {"say", "end", "call"}."""
+    t = _now(now)
+    s = _load_session(root)
+    if s is None or s.get("id") != call_id:
+        awake_stop()
+        return {"say": LOST, "end": True, "call": call_id}
+    started = _parse(s.get("started")) or t
+    if t - started > timedelta(minutes=MAX_MINUTES):
+        return _finish(root, s, "Time is up. " + BYE, t)
+    items = s["items"]
+    idx = int(s.get("idx", 0))
+    if idx >= len(items):
+        return _finish(root, s, BYE, t)
+    if first:
+        return {"say": _question(root, items[idx]), "end": False, "call": call_id}
+    words = (text or "").strip()
+    if not words:
+        s["silent"] = int(s.get("silent", 0)) + 1
+        if s["silent"] >= SILENCE_ENDS:
+            return _finish(root, s, LATER, t)
+        _save_session(root, s)
+        return {"say": _question(root, items[idx]), "end": False, "call": call_id}
+    s["silent"] = 0
+    item = inbox.get(root, items[idx]) or {}
+    choice = _match_option(item, words) if item.get("options") else None
+    res = None
+    if choice:
+        res = inbox.answer(root, items[idx], choice, "call", t)
+    else:  # free words: first ask whether he means to hang up, so "I am done" is never saved as an answer
+        try:
+            ends = (judge or default_judge)(words)
+        except Exception:
+            ends = False
+        if ends:
+            return _finish(root, s, BYE, t)
+        if not item.get("options"):
+            res = inbox.answer(root, items[idx], words, "call", t)
+    if res is not None and res["ok"]:
+        s["answered"] = int(s.get("answered", 0)) + 1
+        s["idx"] = idx + 1
+        if s["idx"] >= len(items):
+            return _finish(root, s, "Got it. " + BYE, t)
+        _save_session(root, s)
+        return {"say": "Got it. " + _question(root, items[s["idx"]]), "end": False, "call": call_id}
+    _save_session(root, s)
+    return {"say": "Sorry, which one? " + _question(root, items[idx]), "end": False, "call": call_id}
+
+
+def ring(root: Path, now: datetime | None = None, env: Env | None = None, sender=None,
+         spawner=None) -> dict:
+    """Decide, open the session, keep the Mac awake, send the signed ring. Not wired to any timer yet:
+    the caller (a later block) chooses when. If the ring cannot be sent the session is dropped."""
+    d = decide(root, now, env)
+    if not d["call"]:
+        return d
+    if sender is None:
+        from . import ntfy
+        sender = ntfy.alert_call
+    info = start_session(root, d["items"], now, spawner)
+    try:
+        sent = bool(sender())
+    except Exception:
+        sent = False
+    if not sent:
+        awake_stop()
+        _drop_session(root)
+        return _no("ring not sent")
+    return {**d, "call_id": info["call"]}
+
+
+def outcome(root: Path, call_id: str | None, result: str, now: datetime | None = None) -> bool:
+    """The phone reports how a ring or call ended. declined/missed are logged (the rules then
+    hold calls for 3 h; two declines end the day). A live call's own end is logged by turn()."""
+    if result not in OUTCOMES:
+        return False
+    s = _load_session(root)
+    if result in ("declined", "missed"):
+        record_call(root, result, now)
+        awake_stop()
+        _drop_session(root)
+        return True
+    if s is not None and s.get("id") == call_id:  # the red button, or the app closed mid-call
+        _finish(root, s, "", _now(now))
+        return True
+    return False

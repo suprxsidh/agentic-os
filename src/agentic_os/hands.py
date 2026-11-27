@@ -69,6 +69,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "build_approve": ({"project": (str, True), "answer": (str, True)}, hands_brain.build_approve),
     "project_create": ({"name": (str, True), "idea": (str, True)}, hands_create.project_create),
     "confirm": ({"answer": (str, True)}, hands_whatsapp.confirm),
+    "end_call": ({}, hands_tools.end_call),
     "none": ({}, hands_tools.none),
 }
 
@@ -89,6 +90,7 @@ MAY_LAUNCH: dict[str, object] = {
     "mac_control": (), "run_shortcut": "*", "timer": (), "reminder": ("Reminders",),
     "find_file": "*",
     "project_status": (), "build_propose": (), "build_status": (), "build_start": (), "build_approve": (), "project_create": (),
+    "end_call": (),
     "none": (),
 }
 RUNNING_APPS = hands_tools.running_apps  # tests replace this
@@ -571,6 +573,7 @@ RULES = (
     "that part is not part of the message: send the message part with whatsapp_send and save the rest with "
     "note_to_kai (two steps, actions_heard 2). If you cannot tell where the message ends, ask which words to send. "
     "note_to_kai saves a note, feedback or a wish for Kai herself; text is the user's words. "
+    "end_call: only during a Kai phone call; use it when the user means they are finished and want the call to stop, in any words. "
     "remember_name teaches a nickname for a contact: \"remember that bro is Rahul Sharma\", \"Bunty is Amit Gupta\" "
     "(when it answers a \"Who is X?\" question, call whatsapp_send with the contact name instead). "
     "whatsapp_send contact is the name or nickname exactly as the user said it, even if it is not in Data: "

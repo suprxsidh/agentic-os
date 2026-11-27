@@ -66,6 +66,7 @@ PHRASES = {
     "plate": lambda a, o: "",
     "add_task": lambda a, o: "task added",
     "note_to_kai": lambda a, o: "noted",
+    "end_call": lambda a, o: "",
     "remember_name": _out,
     "next_event": _next_event,
     "add_event": _out,

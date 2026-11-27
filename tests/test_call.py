@@ -156,3 +156,174 @@ def test_cli_call_test_prints_json_and_writes_nothing(brain, tmp_path, monkeypat
     out = json.loads(capsys.readouterr().out)
     assert out["call"] is False and out["quiet_hours"] is True
     assert not (tmp_path / "call" / "calls.json").exists()
+
+
+# ---- live call (block B5) ---------------------------------------------------------
+class FakeProc:
+    def __init__(self):
+        self.stopped = False
+
+    def terminate(self):
+        self.stopped = True
+
+
+def open_call(brain, ids, now=NOON):
+    procs = []
+
+    def spawn(argv):
+        procs.append((argv, FakeProc()))
+        return procs[-1][1]
+
+    info = call.start_session(brain, ids, now, spawner=spawn)
+    return info["call"], procs
+
+
+def calls_rows(brain, tmp_path):
+    return json.loads((tmp_path / "call" / "calls.json").read_text())["calls"]
+
+
+def test_start_keeps_mac_awake_and_end_releases_it(brain):
+    i = big(brain)
+    cid, procs = open_call(brain, [i])
+    assert procs[0][0][:2] == ["/usr/bin/caffeinate", "-i"]
+    assert call.turn(brain, cid, "keep", now=NOON)["end"] is True
+    assert procs[0][1].stopped is True
+
+
+def test_first_turn_asks_first_question_and_writes_nothing(brain, tmp_path):
+    i = big(brain, q="Should the anime app keep its name?")
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, cid, first=True, now=NOON)
+    assert out == {"say": "Should the anime app keep its name?", "end": False, "call": cid}
+    assert inbox.get(brain, i)["status"] == "pending"
+
+
+def test_option_label_answers_item_and_says_bye(brain, tmp_path):
+    i = big(brain)
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, cid, "yes, keep it please", now=NOON, judge=lambda t: False)
+    assert out["end"] is True and out["say"] == "Got it. That's all. Bye."
+    it = inbox.get(brain, i)
+    assert it["status"] == "answered" and it["answer"] == "A" and it["answered_via"] == "call"
+    assert calls_rows(brain, tmp_path)[-1]["outcome"] == "answered"
+    assert not (tmp_path / "call" / "call_session.json").exists()
+
+
+def test_two_options_in_one_answer_asks_again(brain):
+    i = big(brain)
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, cid, "keep or rename, not sure", now=NOON, judge=lambda t: False)
+    assert out["end"] is False and out["say"].startswith("Sorry, which one?")
+    assert inbox.get(brain, i)["status"] == "pending"
+
+
+def test_second_question_follows_the_first(brain):
+    a = big(brain, q="First?")
+    b = big(brain, q="Second?")
+    cid, _ = open_call(brain, [a, b])
+    out = call.turn(brain, cid, "rename", now=NOON, judge=lambda t: False)
+    assert out == {"say": "Got it. Second?", "end": False, "call": cid}
+
+
+def test_end_call_judge_hangs_up_and_item_stays_open(brain, tmp_path):
+    i = big(brain)
+    cid, procs = open_call(brain, [i])
+    out = call.turn(brain, cid, "I have to go now", now=NOON, judge=lambda t: True)
+    assert out["end"] is True and out["say"] == call.BYE
+    assert inbox.get(brain, i)["status"] == "pending"
+    assert calls_rows(brain, tmp_path)[-1]["outcome"] == "ended"
+    assert procs[0][1].stopped is True
+
+
+def test_end_words_never_saved_as_a_doubt_answer(brain):
+    i = small(brain, "Name for the app?")
+    cid, _ = open_call(brain, [i])
+    call.turn(brain, cid, "that is all thanks", now=NOON, judge=lambda t: True)
+    assert inbox.get(brain, i)["status"] == "pending"
+
+
+def test_free_text_answers_a_doubt(brain):
+    i = small(brain, "Name for the app?")
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, cid, "call it Otaku", now=NOON, judge=lambda t: False)
+    assert out["end"] is True
+    assert inbox.get(brain, i)["answer"] == "call it Otaku"
+
+
+def test_silence_twice_ends(brain):
+    i = big(brain)
+    cid, _ = open_call(brain, [i])
+    assert call.turn(brain, cid, "", now=NOON)["end"] is False
+    out = call.turn(brain, cid, None, now=NOON)
+    assert out["end"] is True and out["say"] == call.LATER
+
+
+def test_five_minutes_end(brain):
+    i = big(brain)
+    cid, _ = open_call(brain, [i])
+    out = call.turn(brain, cid, "keep", now=NOON + timedelta(minutes=6))
+    assert out["end"] is True and out["say"].startswith("Time is up")
+    assert inbox.get(brain, i)["status"] == "pending"
+
+
+def test_unknown_call_id_says_lost(brain):
+    out = call.turn(brain, "nope", "hello", now=NOON)
+    assert out["end"] is True and out["say"] == call.LOST
+
+
+def test_judge_crash_does_not_end_the_call(brain):
+    i = big(brain)
+    cid, _ = open_call(brain, [i])
+
+    def boom(t):
+        raise RuntimeError("model down")
+
+    assert call.turn(brain, cid, "hmm", now=NOON, judge=boom)["end"] is False
+
+
+def test_declined_outcome_blocks_three_hours_and_frees_awake(brain, tmp_path):
+    i = big(brain)
+    cid, procs = open_call(brain, [i])
+    assert call.outcome(brain, cid, "declined", NOON) is True
+    assert procs[0][1].stopped is True
+    assert not (tmp_path / "call" / "call_session.json").exists()
+    assert "gap" in call.decide(brain, NOON + timedelta(hours=1), free_env())["reason"]
+
+
+def test_bad_outcome_word_refused(brain):
+    assert call.outcome(brain, "x", "exploded", NOON) is False
+
+
+def test_ring_sends_and_opens_session(brain):
+    big(brain, now=datetime(2026, 11, 26, 8, 0))
+    sent = []
+    out = call.ring(brain, NOON, free_env(), sender=lambda: sent.append(1) or True, spawner=lambda a: FakeProc())
+    assert out["call"] is True and out["call_id"] and sent == [1]
+    assert call._load_session(brain)["id"] == out["call_id"]
+
+
+def test_ring_failure_drops_session_and_awake(brain):
+    big(brain, now=datetime(2026, 11, 26, 8, 0))
+    proc = FakeProc()
+    out = call.ring(brain, NOON, free_env(), sender=lambda: False, spawner=lambda a: proc)
+    assert out["call"] is False and proc.stopped is True
+    assert call._load_session(brain) is None
+
+
+def test_ring_refused_by_rules_starts_nothing(brain):
+    out = call.ring(brain, NOON, free_env(), sender=lambda: pytest.fail("rang"))
+    assert out["call"] is False
+
+
+def test_end_call_tool_in_hands_registry():
+    from agentic_os import hands, hands_tools
+    assert "end_call" in hands.REGISTRY
+    assert hands.REGISTRY["end_call"][1]({}) == hands_tools.CALL_END_MARK
+
+
+def test_call_log_text_has_no_words():
+    from agentic_os import phone_link
+    out = phone_link._loggable({"type": "call_reply", "say": "Should the anime app keep its name?", "end": False})
+    assert "anime" not in json.dumps(out)
+    out = phone_link._loggable({"type": "call_turn", "text": "secret name"})
+    assert "secret" not in json.dumps(out)

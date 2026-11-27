@@ -279,6 +279,11 @@ def _loggable(message: dict, private: bool = False) -> dict:
         if "alts" in out:
             out["alts"] = "[hidden]"
         return out
+    if out.get("type") in ("call_turn", "call_reply"):  # a call holds his answers and Kai's questions: no words in the log
+        for k in ("text", "say"):
+            if isinstance(out.get(k), str):
+                out[k] = f"[{len(out[k])} chars]"
+        return out
     if private and out.get("type") in ("reply", "command"):
         for k in ("text", "say", "spoken", "alts"):
             if k in out:
@@ -732,6 +737,24 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
                   "quiet": False, "spoken": _spoken_for(spoken, False, say, line), "ts": int(time.time())},
                  private=bool(getattr(_CURRENT, "private", False)))
             result["commands"] += 1
+        elif msg.get("type") in ("call_turn", "call_outcome"):
+            fresh = _paired()
+            fresh["last_seen_seq"] = last  # saved first: a crash mid-turn never answers an item twice
+            _save_pair(fresh)
+            from . import call
+            cid = msg.get("call") if isinstance(msg.get("call"), str) else ""
+            t0 = time.time()
+            if msg.get("type") == "call_outcome":
+                res = msg.get("result") if isinstance(msg.get("result"), str) else ""
+                log_event("call_outcome", seq=seq, ok=call.outcome(brain_root(), cid, res), result=res[:12])
+            else:
+                text = msg.get("text") if isinstance(msg.get("text"), str) else None
+                out = call.turn(brain_root(), cid, text[:MAX_COMMAND_CHARS] if text else None,
+                                first=msg.get("first") is True)
+                send({"type": "call_reply", "ack": seq, "call": cid, "say": out["say"], "end": bool(out["end"]),
+                      "ts": int(time.time())}, ttl=120)
+                log_event("call_stage", seq=seq, ms=int((time.time() - t0) * 1000), end=bool(out["end"]))
+                result["calls"] = result.get("calls", 0) + 1
         elif msg.get("type") in ("sessions", "tail", "say", "key"):
             fresh = _paired()
             fresh["last_seen_seq"] = last  # saved first: a crash mid-say never types twice
