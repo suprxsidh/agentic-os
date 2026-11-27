@@ -223,3 +223,11 @@ def _no_real_now_playing(monkeypatch):
     from agentic_os import now_playing
     monkeypatch.setattr(now_playing, "READER", lambda: {"sonora": "unknown", "browser": "unknown", "other_audio": False})
     monkeypatch.setenv("NOW_PLAYING", "0")
+
+
+@pytest.fixture(autouse=True)
+def _run_status_dir(tmp_path, monkeypatch):
+    """Stage files go to a tmp dir, never the real ~/.claude/run-status."""
+    d = tmp_path / "run-status"
+    monkeypatch.setenv("KAI_RUN_STATUS_DIR", str(d))
+    return d
