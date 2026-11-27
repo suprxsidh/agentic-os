@@ -103,6 +103,33 @@ object AlertLogic {
 
     enum class Verdict { PLAY, QUIET_HOURS, DND, RATE, RING }
 
+    /** Notification buttons (block U6). Each opens the app with [EXTRA_ANSWER]; the app answers only a card that is
+     *  already on screen, through the normal signed tap. The notification itself never sends anything. */
+    const val EXTRA_ANSWER = "kai_answer"
+    const val ANSWER_APPROVE = "approve"
+    const val ANSWER_DENY = "deny"
+
+    /** Only "A session needs your answer" gets Approve and Deny. Done, failed and call alerts do not. */
+    fun showsAnswerButtons(text: String): Boolean = text == ASK_TEXT
+
+    /** true = Approve, false = Deny, null = no answer (missing or unknown value). */
+    fun answerFromExtra(value: String?): Boolean? = when (value) {
+        ANSWER_APPROVE -> true
+        ANSWER_DENY -> false
+        else -> null
+    }
+
+    /** What the phone shows when a button was pressed but no card is on screen. */
+    const val NO_CARD_NOTE = "No card to answer yet. Open the card, then tap."
+
+    enum class Haptic { SEND, APPROVE, DENY, ERROR }
+
+    /** A confirm click for send and approve, a reject buzz for deny and error. */
+    fun isSoftHaptic(h: Haptic): Boolean = h == Haptic.SEND || h == Haptic.APPROVE
+
+    /** The haptic for a card tap: Approve confirms, Deny rejects. */
+    fun hapticForCard(yes: Boolean): Haptic = if (yes) Haptic.APPROVE else Haptic.DENY
+
     /** Sliding window of played alerts. Pure: times in seconds. */
     class RateLimiter(private val times: ArrayDeque<Long> = ArrayDeque()) {
         fun allows(nowS: Long): Boolean {
