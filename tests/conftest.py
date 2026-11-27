@@ -126,7 +126,8 @@ def pytest_sessionfinish(session, exitstatus):
         rc = subprocess.run(["pgrep", "-f", "bin/agentd"], capture_output=True).returncode
     except OSError:
         rc = -1
-    breach = rc == 1
+    # Confined build runs cannot see agentd and cannot write real files; a changed file there came from agentd.
+    breach = rc == 1 and not os.environ.get("AGENTIC_BUILD_SANDBOX")
     head = "ISOLATION BREACH" if breach else "ISOLATION WARNING (agentd running or not checkable, not failing)"
     print(f"\n{head}: real files changed while pytest ran:\n  " + "\n  ".join(changed))
     if breach:

@@ -505,3 +505,17 @@ def test_build_pending_lives_an_hour_but_others_120s(tmp_path, monkeypatch):
     assert hands_store.take_pending_full(now=1000.0 + 1800)
     hands_store.set_pending("q", payload={"x": 1}, now=1000.0)
     assert hands_store.take_pending_full(now=1000.0 + 1800) is None
+
+
+def test_sandboxed_run_sets_the_marker_env(tmp_path, wt, monkeypatch):
+    builds.save_job(tmp_path, _job(worktree=str(wt), pending_command="git status"))
+    job = builds.list_jobs(tmp_path, "proj")[0]
+    seen = {}
+
+    def runner(argv, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "ok", "")
+
+    monkeypatch.setattr(builds.dispatch, "confined_argv", lambda argv, *a, **k: (argv, tmp_path))
+    ok, _ = builds.run_approved_command(tmp_path, job, "git status", runner=runner)
+    assert ok and seen.get("AGENTIC_BUILD_SANDBOX") == "1"
