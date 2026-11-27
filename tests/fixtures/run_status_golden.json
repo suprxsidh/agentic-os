@@ -1,0 +1,5 @@
+{"v": 1, "kind": "kai-build", "label": "fix login bug",
+ "stages": ["Plan", "Code", "Test", "Waiting for you", "Commit", "Done"],
+ "events": [{"stage": "Plan", "at": 1795000000, "usual": null},
+            {"stage": "Code", "at": 1795000090, "usual": [240, 600]}],
+ "result": null}
