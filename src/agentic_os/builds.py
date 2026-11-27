@@ -759,6 +759,7 @@ def run_approved_command(brain_root: Path, job: Job, cmd: str, runner=subprocess
             return False, _one_line(f"not confined: {e}")[:200]
         env["TMPDIR"] = str(sandbox_tmp)
         env["npm_config_cache"] = str(sandbox_tmp / "npm-cache")
+        env["AGENTIC_BUILD_SANDBOX"] = "1"  # tests can tell they run confined (see tests/conftest.py)
         env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
                    GIT_CONFIG_VALUE_0="", GIT_TERMINAL_PROMPT="0")
         try:
