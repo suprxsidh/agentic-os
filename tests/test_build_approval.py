@@ -156,8 +156,8 @@ def test_resume_brief_has_command_and_output():
     (dict(status="finished", commits=0, pending_command=""), "build_info"),
     (dict(status="needs approval"), "build_command"),
     (dict(status="needs answer", pending_question="Wood or steel?", pending_command=""), "build_question"),
-    (dict(status="failed", summary="claude exited with code 1", pending_command=""), "build_info"),
-    (dict(status="failed", summary="hit the $5 cap", pending_command=""), "build_info"),
+    (dict(status="failed", summary="claude exited with code 1", pending_command=""), "build_failed"),
+    (dict(status="failed", summary="hit the $5 cap", pending_command=""), "build_failed"),
     (dict(status="stopped", summary="stopped by user", pending_command=""), "build_info"),
 ])
 def test_every_end_state_gets_exactly_one_card(tmp_path, job, kind):
@@ -220,7 +220,7 @@ def test_failed_send_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_link, "send", flaky)
     assert phone_link.send_build_cards() == 0
     assert phone_link.send_build_cards() == 1
-    assert sent[1]["confirm"]["kind"] == "build_info"
+    assert sent[1]["confirm"]["kind"] == "build_failed"
     assert phone_link.send_build_cards() == 0  # sent once, never again
 
 
@@ -414,7 +414,7 @@ def test_failed_command_ends_failed_not_silent(tmp_path, wt, monkeypatch):
     builds.approve_and_resume(tmp_path, "proj", "a1", lambda *a: None)
     j = builds.list_jobs(tmp_path, "proj")[0]
     assert j.status == "failed" and "not installed" in j.summary and j.round == 2
-    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_info"]
+    assert [c["kind"] for c in builds.issue_cards(tmp_path, NOW)] == ["build_failed"]
 
 
 def test_typed_answer_continues_the_build(tmp_path, wt):

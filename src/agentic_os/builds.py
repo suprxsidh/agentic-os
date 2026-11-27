@@ -25,7 +25,7 @@ from agentic_os.managers import _check_name
 WAITING = "waiting for you"  # a plan he has not said yes to; no branch, no process
 NEEDS_APPROVAL = "needs approval"  # the build asked for one exact command; a tap on the phone answers
 NEEDS_ANSWER = "needs answer"      # the build asked a question; a typed answer continues it
-STATUSES = ("running", "finished", "failed", "ready", "stopped", WAITING, NEEDS_APPROVAL, NEEDS_ANSWER)
+STATUSES = ("running", "finished", "failed", "ready", "stopped", "merged", WAITING, NEEDS_APPROVAL, NEEDS_ANSWER)
 OPEN_STATUSES = ("running", "finished", "failed", NEEDS_APPROVAL, NEEDS_ANSWER)
 _BUILD = re.compile(r"^\s*BUILD(?:\s+(sonnet|opus))?\s*:\s*(\S.*?)\s*$", re.I | re.S)
 
@@ -54,6 +54,10 @@ class Job:
     tests: str = ""             # best-effort test line from the build's final message
     last_output: str = ""       # last approved command output (max 4 KB) or his typed answer
     log: str = ""               # time-stamped approvals and results
+    passed_sha: str = ""        # hash of the last command that passed (G5 guard)
+    passed_tree: str = ""       # tree id (HEAD plus diff) when it passed
+    passed_output: str = ""     # its output, handed back on a repeat ask
+    passed_repeats: int = 0     # repeat asks at the same tree id
 
 
 def builds_dir(brain_root: Path) -> Path:
@@ -106,7 +110,9 @@ def parse(text: str) -> Job | None:
                    fail_resumes=_num(vals.get("fail_resumes"), int, 0),
                    commits=_num(vals.get("commits"), int, -1), dirty=_num(vals.get("dirty"), int, 0),
                    tests=vals.get("tests", ""), last_output=vals.get("last_output", ""),
-                   log=vals.get("log", ""))
+                   log=vals.get("log", ""), passed_sha=vals.get("passed_sha", ""),
+                   passed_tree=vals.get("passed_tree", ""), passed_output=vals.get("passed_output", ""),
+                   passed_repeats=_num(vals.get("passed_repeats"), int, 0))
     except ValueError:
         return None
 
@@ -210,6 +216,8 @@ RULES = ("Rules: work only on the current branch in this folder. Run the project
          "Python tests run as `python -m pytest <file>` (the project's own venv is used): never ask for scripts, uv or a venv path. "
          "Then stop and end your final message with `NEEDS_COMMAND: <one exact command>` "
          "(one line per command, at most 5, in order) then `WHY: <one short line>`. "
+         "Never ask again for a command that already passed: its output is in your brief. "
+         "For Gradle, do not ask for a command: end with `DOUBT:` asking for the Mac step. "
          "If a doubt blocks you, end with exactly one line `DOUBT: <one question>`. "
          "Otherwise end with a 3-line summary.")
 _DOUBT = re.compile(r"^\s*DOUBT:\s*(\S.*?)\s*$", re.M)
@@ -445,6 +453,16 @@ def _git_out(worktree: str, *args: str) -> str | None:
     return r.stdout if getattr(r, "returncode", 1) == 0 and isinstance(r.stdout, str) else None
 
 
+def tree_id(worktree: str) -> str:
+    """Hash of the worktree HEAD plus its diff and untracked files. Empty when git cannot say."""
+    head = _git_out(worktree, "rev-parse", "HEAD")
+    diff = _git_out(worktree, "diff", "HEAD")
+    status = _git_out(worktree, "status", "--porcelain", "-uall")
+    if head is None or diff is None or status is None:
+        return ""
+    return _sha(head.strip() + "\0" + diff + "\0" + status)
+
+
 def _git_stats(job: Job) -> tuple[int, int]:
     """(commits on the job branch that no other branch has, 1 if uncommitted changes). (-1, 0) = unknown."""
     if not job.worktree or not job.branch or not os.path.isdir(job.worktree):
@@ -545,6 +563,25 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
                 f"{base}\n\nYour last NEEDS_COMMAND was refused: {refused_why} "
                 f"Do not ask for it again. Finish the work another way, or end with one allowed "
                 f"command, or a `DOUBT:` line."))
+    if job.status == NEEDS_APPROVAL and job.passed_sha and job.passed_sha == _sha(job.pending_command) \
+            and job.passed_tree and job.passed_tree == tree_id(job.worktree):
+        # G5: this command already passed at this exact tree. No card.
+        job.passed_repeats += 1
+        cmd = job.pending_command
+        job.pending_command = job.pending_why = ""
+        if job.passed_repeats >= 3:
+            job.status = "failed"
+            job.summary = _one_line(f"build asked for a passed command {job.passed_repeats} times: {cmd}")[:300]
+            save_job(brain_root, job)
+        else:
+            job.status = "running"
+            _log(job, f"repeat ask for passed command {cmd!r}: resumed with saved output")
+            save_job(brain_root, job)
+            base = brief if brief is not None else _brief(job.request)
+            return run_job(brain_root, project, job_id, notify, _refused=_refused, brief=(
+                f"{base}\n\nThe command `{cmd}` already passed at this exact tree. Its output "
+                f"(cut to 4 KB):\n{_truncate(job.passed_output)}\n"
+                f"Do not ask for it again. Finish the work, or change the code first."))
     save_job(brain_root, job)
     doubt = marker[2]
     if doubt:  # the job has a question: it comes back as the manager's ask, in the room
@@ -829,6 +866,9 @@ def approve_and_resume(brain_root: Path, project: str, job_id: str, notify) -> i
             pass
         return 1
     brief = resume_brief(job, out)
+    new_sha = _sha(cmd)
+    job.passed_repeats = job.passed_repeats if job.passed_sha == new_sha else 0
+    job.passed_sha, job.passed_tree, job.passed_output = new_sha, tree_id(job.worktree), _truncate(out)
     job.pending_command = job.pending_why = ""
     save_job(brain_root, job)
     return run_job(brain_root, project, job_id, notify, brief=brief)
@@ -945,11 +985,18 @@ def stop_job(brain_root: Path, project: str) -> str:
     job = _open_one(brain_root, project, "running")
     if job is None:
         failed = _open_one(brain_root, project, "failed")
-        if failed is None:
-            return f"no running build for {project}"
-        failed.status = "stopped"
-        save_job(brain_root, failed)
-        return f"{project}: failed build dismissed."
+        if failed is not None:
+            failed.status = "stopped"
+            save_job(brain_root, failed)
+            return f"{project}: failed build dismissed."
+        for st in (NEEDS_APPROVAL, NEEDS_ANSWER):
+            waiting = _open_one(brain_root, project, st)
+            if waiting is not None:
+                waiting.status, waiting.summary = "stopped", "closed by user, branch kept"
+                waiting.pending_command = waiting.pending_why = waiting.pending_question = ""
+                save_job(brain_root, waiting)
+                return f"{project}: waiting build closed. The branch is kept."
+        return f"no running build for {project}"
     pid = job.pid
     if pid <= 1 or pid == os.getpid() or pid == os.getpgrp():
         return f"build {project}-{job.id} has no safe pid ({pid}); nothing signalled"
@@ -990,6 +1037,46 @@ def mark_ready(brain_root: Path, project: str) -> str:
     job.status = "ready"
     save_job(brain_root, job)
     return f"build {project}-{job.id} marked ready"
+
+
+def _git_run(folder: str, *args: str) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, *args],
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except Exception as e:
+        return 1, type(e).__name__
+    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+def merge_job(brain_root: Path, project: str, job_id: str | None = None, folder: str | None = None) -> str:
+    """Merge a `ready` job's branch into a clean `main` of the project folder. No fast-forward, never a push.
+    On a conflict the merge is aborted and main is left as it was. Status becomes `merged`."""
+    jobs = [j for j in list_jobs(brain_root, project) if j.status == "ready" and (job_id is None or j.id == job_id)]
+    if not jobs:
+        return f"no ready build for {project}"
+    job = jobs[-1]
+    path = folder or managers.project_paths(brain_root).get(project)
+    if not path:
+        from . import room_router
+        path = room_router.project_folder(brain_root, project)
+    if not path or not dispatch.is_allowed_project_path(Path(path)):
+        return f"{project}: no allowed folder to merge in"
+    if not job.branch:
+        return f"{project}: the build has no branch"
+    rc, branch = _git_run(path, "rev-parse", "--abbrev-ref", "HEAD")
+    if rc != 0 or branch != "main":
+        return f"{project}: the project folder is not on main; nothing merged"
+    rc, dirty = _git_run(path, "status", "--porcelain")
+    if rc != 0 or dirty:
+        return f"{project}: main has uncommitted changes; nothing merged"
+    rc, out = _git_run(path, "merge", "--no-ff", "--no-edit", job.branch)
+    if rc != 0:
+        _git_run(path, "merge", "--abort")
+        return f"{project}: merge conflict; main left as it was. {_one_line(out)[:120]}"
+    job.status = "merged"
+    _log(job, f"merged {job.branch} into main")
+    save_job(brain_root, job)
+    return f"{project}: {job.branch} merged into main. Not pushed."
 
 
 # ---- phone cards (A5): Start or Drop a plan, Ready or Not yet for a finished build ------
@@ -1038,7 +1125,7 @@ def card_kind(job: Job) -> str | None:
     if job.status == "finished":  # Ready only when the branch holds a commit; unknown (-1) keeps the old card
         return "build_info" if job.commits == 0 else "build_ready"
     if job.status == "failed":
-        return "build_info" if job.round > 0 else None
+        return "build_failed" if job.round > 0 else None
     if job.status == "stopped":
         return "build_info" if job.round > 0 and job.summary.startswith("stopped") else None
     return None
@@ -1059,6 +1146,13 @@ def card_text(job: Job, kind: str) -> str:
     if kind == "build_ready":
         what = clean_line(job.summary) or job.request[:100]
         return f"Build finished: {what}\n{stats}\nMark it ready for review?".replace("\n\n", "\n")
+    if kind == "build_failed":
+        why = clean_line(job.summary, 140) or "no reason given"
+        if "cap" in job.summary.lower()[:40]:
+            why = job.summary.split(".")[0][:100]
+        return f"Build failed: {why}{f' ({stats})' if stats else ''}\nDismiss it? The branch is kept."
+    if kind == "build_merge":
+        return f"Merge {job.branch} into main?\n{stats}\nNothing is pushed.".replace("\n\n", "\n")
     # build_info: one line from parsed fields, never the raw summary
     if job.status == "finished":
         q = doubt_of(job.summary)
@@ -1080,7 +1174,9 @@ def card_question(card: dict) -> str:
     q = {"build_start": f"Start the build for {to}?",
          "build_command": f"{to} build wants to run a command. Approve?",
          "build_question": f"The {to} build has a question.",
-         "build_info": f"The {to} build stopped."}.get(k, f"{to} build is done. Mark it ready?")
+         "build_info": f"The {to} build stopped.",
+         "build_failed": f"The {to} build failed. Dismiss it?",
+         "build_merge": f"Merge the {to} build into main?"}.get(k, f"{to} build is done. Mark it ready?")
     return hands_spoken.for_question(q)
 
 
@@ -1097,7 +1193,21 @@ def _cards_lock(brain_root: Path):
 
 
 def card_ttl(kind: str) -> int:
-    return CARD_TTL_S if kind in ("build_start", "build_ready", "build_command") else 24 * 3600
+    return CARD_TTL_S if kind in ("build_start", "build_ready", "build_command", "build_merge") else 24 * 3600
+
+
+def issue_merge_card(brain_root: Path, project: str, job_id: str, now: float) -> dict | None:
+    """A Merge / Not now card for a `ready` job. None when the job is not ready. Only a tap on it merges."""
+    job = next((j for j in list_jobs(brain_root, project) if j.id == job_id and j.status == "ready"), None)
+    if job is None:
+        return None
+    with _cards_lock(brain_root):
+        cards = _load_cards(brain_root)
+        cid = uuid.uuid4().hex[:8]
+        cards[cid] = {"kind": "build_merge", "project": project, "job_id": job_id, "round": job.round,
+                      "issued": now, "expires": now + card_ttl("build_merge"), "used": False, "cmd_sha": ""}
+        _save_cards(brain_root, cards)
+    return {"kind": "build_merge", "to": project, "text": card_text(job, "build_merge"), "id": cid}
 
 
 def card_job(brain_root: Path, card_id: str) -> tuple[str, str] | None:
@@ -1132,6 +1242,11 @@ def issue_cards(brain_root: Path, now: float) -> list[dict]:
                           "cmd_sha": _sha(job.pending_command) if kind == "build_command" else ""}
             out.append({"kind": kind, "to": job.project, "text": card_text(job, kind), "id": cid})
         _save_cards(brain_root, cards)
+    try:  # B4 adds Mac Gradle cards; absent until then
+        from . import mac_gradle
+        out.extend(mac_gradle.pending_cards(brain_root, now))
+    except ImportError:
+        pass
     return out
 
 
@@ -1157,6 +1272,15 @@ def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: 
     if c is None or c.get("used") or now > float(c.get("expires", 0)):
         return refuse("That build card is old.")
     project, job_id, kind = c["project"], c["job_id"], c["kind"]
+    if kind.startswith("apk_"):
+        try:
+            from . import mac_gradle
+        except ImportError:
+            return refuse("That card kind is not available.")
+        return mac_gradle.answer(brain_root, card_id, answer, now_iso, now, spawn=spawn)
+    if kind not in ("build_start", "build_command", "build_question", "build_info", "build_ready",
+                    "build_failed", "build_merge"):
+        return refuse("I do not know that card.")
     if kind == "build_start":
         plans = waiting_jobs(brain_root, project)
         if not plans or plans[-1].id != job_id:
@@ -1198,6 +1322,24 @@ def answer_card(brain_root: Path, card_id: str, answer: str, now_iso: str, now: 
             msg = f"Denied. The {project} branch is kept."
     elif kind in ("build_question", "build_info"):
         return refuse("That card has no buttons.")
+    elif kind == "build_failed":
+        job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
+        if job is None or job.status != "failed":
+            return refuse("That build changed. Ask me again.")
+        if answer == "yes":
+            msg = stop_job(brain_root, project)
+        else:
+            msg = f"{project} failed build left as it is."
+    elif kind == "build_merge":
+        job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
+        if job is None or job.status != "ready":
+            return refuse("That build changed. Ask me again.")
+        if answer == "yes":
+            msg = merge_job(brain_root, project, job_id)
+            if "merged into main" not in msg:
+                return refuse(msg)
+        else:
+            msg = f"Not merging {project} now."
     else:
         job = next((j for j in list_jobs(brain_root, project) if j.id == job_id), None)
         if job is None or job.status != "finished":
