@@ -397,7 +397,7 @@ def test_no_log_row_holds_text_or_label(run, tmp_path):
 # ---- registry ----
 def test_registry_has_new_tools_with_schemas():
     want = {
-        "mac_control": {"action": (str, True), "value": (str, False)},
+        "mac_control": {"action": (str, True), "value": (str, False), "steps": (int, False)},
         "timer": {"minutes": (int, False), "seconds": (int, False), "label": (str, False)},
         "reminder": {"text": (str, True), "when": (str, True)},
         "run_shortcut": {"name": (str, True)},

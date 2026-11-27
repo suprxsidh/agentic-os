@@ -94,7 +94,7 @@ def test_mac_volume_absolute_still_works(fake):
 
 def test_rules_and_schema_describe_volume_steps():
     text = hands.RULES
-    assert "up or down then" in text and "steps" in text
+    assert "up or down" in text and "steps field" in text
     assert "seconds" in text  # item 6 wording
 
 
