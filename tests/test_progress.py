@@ -10,6 +10,34 @@ def hist(root):
     return [json.loads(x) for x in (root / "history.jsonl").read_text().splitlines()]
 
 
+def test_running_summary_none_when_empty(tmp_path):
+    assert p.running_summary(tmp_path, 100) is None
+    assert p.running_summary(tmp_path / "missing", 100) is None
+
+
+def test_running_summary_picks_newest_unfinished(tmp_path):
+    p.start(tmp_path, "old", "kai-build", "old job", STAGES, "Plan", 1000)
+    p.start(tmp_path, "new", "kai-build", "new job", STAGES, "Plan", 1100)
+    p.move(tmp_path, "new", "Code", 1200)
+    p.start(tmp_path, "fin", "kai-build", "finished", STAGES, "Plan", 1300)
+    p.finish(tmp_path, "fin", "done", 1310)
+    s = p.running_summary(tmp_path, 1200 + 130)
+    assert s == {"label": "new job", "stage": "Code", "step": 2, "steps": 4, "mins": 2, "left": None}
+
+
+def test_running_summary_left_from_usual(tmp_path):
+    for i in range(3):
+        key = "h" + str(i)
+        p.start(tmp_path, key, "kai-build", "h", STAGES, "Plan", 0)
+        p.move(tmp_path, key, "Code", 600)
+        p.finish(tmp_path, key, "done", 600)
+    p.start(tmp_path, "now", "kai-build", "x", STAGES, "Plan", 5000)
+    s = p.running_summary(tmp_path, 5000 + 240)
+    assert s["mins"] == 4 and s["left"] == 6
+    s = p.running_summary(tmp_path, 5000 + 9000)
+    assert s["left"] == 0
+
+
 def test_start_writes_file(tmp_path):
     s = p.start(tmp_path, "k", "kai-build", "fix", STAGES, "Plan", 1000)
     assert p.load(tmp_path, "k") == s

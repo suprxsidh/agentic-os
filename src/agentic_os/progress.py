@@ -128,6 +128,41 @@ def display(state: dict, now: float) -> str:
     return out
 
 
+def running_summary(root: Path, now: float) -> dict | None:
+    """The newest job still running, as a small dict for the phone: label, stage, step, steps, mins and
+    left (minutes left in this stage by past runs, or None). None when no job runs."""
+    best: tuple[int, dict] | None = None
+    try:
+        files = sorted(root.glob("*.json"))
+    except OSError:
+        return None
+    for f in files:
+        state = load(root, f.stem)
+        if state is None or state.get("result") or not state["events"]:
+            continue
+        at = state["events"][-1].get("at")
+        if not isinstance(at, int) or isinstance(at, bool):
+            continue
+        if best is None or at >= best[0]:
+            best = (at, state)
+    if best is None:
+        return None
+    at, state = best
+    last = state["events"][-1]
+    stage = str(last.get("stage", ""))
+    stages = state.get("stages") or []
+    mins = max(0, int(now - at)) // 60
+    left = None
+    u = last.get("usual")
+    if isinstance(u, list) and len(u) == 2 and all(isinstance(x, int) for x in u):
+        left = max(0, (u[1] - max(0, int(now - at)) + 59) // 60)
+    return {
+        "label": str(state.get("label", ""))[:60], "stage": stage[:40],
+        "step": stages.index(stage) + 1 if stage in stages else 0,
+        "steps": len(stages), "mins": mins, "left": left,
+    }
+
+
 def timeline(state: dict, now: float) -> str:
     events = state["events"]
     parts = []

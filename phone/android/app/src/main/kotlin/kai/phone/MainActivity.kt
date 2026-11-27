@@ -119,6 +119,8 @@ class MainActivity : FragmentActivity() {
     private var feedback: Feedback? = null
     /** True from the moment a command is sent until its reply arrives. */
     private var onIt by mutableStateOf(false)
+    private var running by mutableStateOf<kai.protocol.RunningLine?>(null)  // the Mac's running-work line (U4)
+    private var runningAt by mutableStateOf(0L)
     private val stillWorking = Runnable { if (onIt) speechOut?.speak("still working") }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -237,6 +239,11 @@ class MainActivity : FragmentActivity() {
                     for (r in phone.poll(25)) {
                         if (r.type == "sessions_reply" || r.type == "tail_reply" || r.type == "say_reply" || r.type == "key_reply") {
                             withContext(Dispatchers.Main) { onSessionReply(r) }
+                            continue
+                        }
+                        if (r.type == "progress") {  // the Mac's running line: shown on Home, never put in the log
+                            val at = System.currentTimeMillis() / 1000
+                            withContext(Dispatchers.Main) { running = r.running; runningAt = at }
                             continue
                         }
                         if (r.type == "config_reply") {
@@ -635,7 +642,8 @@ class MainActivity : FragmentActivity() {
             HomeTab.HOME -> HomeScreen(
                 HomeState(macSeen, clockNow, card, cardSeq != 0L, listening, partial, level, onIt, voiceNote,
                     commandText, HomeLogic.lastReply(inbox), status,
-                    moreCount = CardQueue.moreCount(cards, dismissed.toSet())),
+                    moreCount = CardQueue.moreCount(cards, dismissed.toSet()),
+                    runningLine = HomeLogic.runningText(running, runningAt, clockNow)),
                 HomeActions(
                     onMicDown = { onMicDown() }, onMicUp = { onMicUp() }, onMicCancel = { onMicCancel() },
                     onCommandText = { commandText = it }, onSend = { doCommand() }, onPing = { doPing() },
