@@ -476,11 +476,24 @@ def test_unknown_commit_count_keeps_the_old_ready_card(tmp_path):
 
 
 def test_typed_answer_reaches_the_build_through_hands(tmp_path, monkeypatch):
+    """B3 (G4): the model picks build_answer; code no longer takes his text unread."""
+    import json
     from agentic_os import hands
+    monkeypatch.setenv("HANDS_STUB_REPLY", json.dumps({"steps": [{"tool": "build_answer", "args": {"answer": "steel"}}],
+                                                       "say": "", "actions_heard": 1}))
+    monkeypatch.setenv("AGENTIC_BRAIN", str(tmp_path))
+    monkeypatch.setenv("HANDS_LOG", str(tmp_path / "log.jsonl"))
+    monkeypatch.setattr(hands, "banner", lambda *a, **k: None)
+    monkeypatch.setattr(hands, "_start_verify", lambda ran: None)
+    monkeypatch.setattr(hands, "VERIFY", {})
     monkeypatch.setenv("HANDS_PENDING_FILE", str(tmp_path / "pend.json"))
     monkeypatch.setattr(hands, "brain_root", lambda: tmp_path)
     got = []
-    monkeypatch.setattr(builds, "answer_question", lambda root, p, j, t, **k: got.append((p, j, t)) or (True, "Sent."))
+    def fake_answer(root, p, j, t, **k):
+        got.append((p, j, t))
+        builds.save_job(tmp_path, _job(status="running"))  # the real call resumes the build
+        return True, "Sent."
+    monkeypatch.setattr(builds, "answer_question", fake_answer)
     builds.save_job(tmp_path, _job(status=builds.NEEDS_ANSWER, pending_question="Wood?"))
     hands_store.set_pending("Wood?", payload={"build_answer": {"project": "proj", "job_id": "a1"}, "ttl": 3600})
     assert hands._run("steel") == 0
