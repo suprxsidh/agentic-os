@@ -100,6 +100,8 @@ class MainActivity : FragmentActivity() {
 
     private var listening by mutableStateOf(false)
     private var partial by mutableStateOf("")
+    private var level by mutableStateOf(0f)  // 0..1 live mic level for the bar
+    private val levelStats = LevelStats()
     private var voiceNote by mutableStateOf("")
     private var speechIn: SpeechInput? = null
     private var speechOut: SpeechOutput? = null
@@ -400,16 +402,21 @@ class MainActivity : FragmentActivity() {
         partial = ""
         voiceNote = ""
         listening = true
+        level = 0f
+        levelStats.reset()
         if (!micForReply) Voice.warmUp(this)  // load Piper now, while he talks, so the reply is not slowed by the load
         if (!micForReply) {  // Mac reads what plays while he talks; failure is harmless
             lifecycleScope.launch(Dispatchers.IO) { try { phone.listening() } catch (e: Exception) {} }
         }
         speechIn?.start(object : SpeechInput.Listener {
             override fun onPartial(text: String) { partial = text }
+            override fun onLevel(rmsdB: Float) { level = VoiceLevel.fraction(rmsdB); levelStats.add(rmsdB) }
             override fun onAlternatives(alts: List<String>) { heardAlts = alts }
             override fun onFinal(text: String) {
                 val speechEndMs = System.currentTimeMillis()
                 listening = false
+                level = 0f
+                levelStats.logAndReset()
                 partial = ""
                 if (micForReply) {
                     // Fills the box only. The user taps Send.
@@ -422,6 +429,8 @@ class MainActivity : FragmentActivity() {
             }
             override fun onError(message: String) {
                 listening = false
+                level = 0f
+                levelStats.logAndReset()
                 partial = ""
                 voiceNote = message
             }
@@ -634,6 +643,11 @@ class MainActivity : FragmentActivity() {
                     Text(if (listening) "Listening... release to send" else "Hold to talk", color = fg,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
+            }
+            if (listening) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { level },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 4.dp))
             }
             Text(if (listening && partial.isEmpty()) "Listening..." else partial,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
