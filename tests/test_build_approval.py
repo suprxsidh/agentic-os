@@ -519,3 +519,15 @@ def test_sandboxed_run_sets_the_marker_env(tmp_path, wt, monkeypatch):
     monkeypatch.setattr(builds.dispatch, "confined_argv", lambda argv, *a, **k: (argv, tmp_path))
     ok, _ = builds.run_approved_command(tmp_path, job, "git status", runner=runner)
     assert ok and seen.get("AGENTIC_BUILD_SANDBOX") == "1"
+
+
+def test_long_multi_step_failure_keeps_its_prefix_so_the_build_resumes(tmp_path):
+    """_truncate keeps the tail: a long failing step must still start with 'step N of M failed'."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ok.py").write_text("print(1)\n")
+    (repo / "bad.py").write_text("import sys\nprint('x' * 9000)\nsys.exit(1)\n")
+    builds.save_job(tmp_path, _job(worktree=str(repo), pending_command="python3 ok.py && python3 bad.py"))
+    job = builds.list_jobs(tmp_path, "proj")[0]
+    ok, out = builds.run_approved_command(tmp_path, job, job.pending_command)
+    assert not ok and builds._ran_and_failed(out)
