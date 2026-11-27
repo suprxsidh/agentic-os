@@ -41,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import kai.protocol.ConfirmCard
 import kai.protocol.PhoneClient
@@ -199,18 +198,6 @@ private fun TalkButton(s: HomeState, a: HomeActions) {
 }
 
 enum class HomeTab { HOME, LOGS, MORE }
-
-/** Plain list of the phone log until the coloured Logs screen (block U5). */
-@Composable
-fun LogsScreen(lines: List<String>, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        Text("Logs", style = MaterialTheme.typography.headlineSmall)
-        LazyColumn(Modifier.weight(1f)) {
-            items(lines) { Text(it, modifier = Modifier.padding(vertical = 4.dp)) }
-        }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back") }
-    }
-}
 
 /** More: setup details moved off the home screen. */
 @Composable
