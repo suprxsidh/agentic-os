@@ -12,6 +12,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +60,7 @@ data class HomeState(
     val commandText: String,
     val lastReply: String?,
     val status: String,
+    val moreCount: Int = 0,
 )
 
 class HomeActions(
@@ -74,8 +82,9 @@ class HomeActions(
 fun HomeScreen(s: HomeState, a: HomeActions) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
         TopBar(s, a)
+        // The card sits outside the scroll area, so the keyboard never pushes its buttons away.
+        Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) { UpdateArea(s, a) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            UpdateArea(s, a)
             Spacer(Modifier.height(12.dp))
             TalkButton(s, a)
             if (s.listening) {
@@ -134,7 +143,17 @@ private fun UpdateArea(s: HomeState, a: HomeActions) {
         Text("No updates", color = Night.TextDim, modifier = Modifier.padding(vertical = 8.dp))
         return
     }
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Night.Raised).padding(12.dp)) {
+    var drag by remember(c.id) { mutableStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Night.Raised)
+        .pointerInput(c.id) {
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onDragEnd = { if (CardQueue.isSwipe(drag, threshold)) a.onDismissCard(); drag = 0f },
+                onDragCancel = { drag = 0f },
+                onHorizontalDrag = { _, delta -> drag += delta })
+        }
+        .padding(12.dp)) {
         Text(c.title, style = MaterialTheme.typography.titleMedium)
         Text(c.text, modifier = Modifier.padding(vertical = 4.dp))
         if (c.hasButtons) {
@@ -146,6 +165,10 @@ private fun UpdateArea(s: HomeState, a: HomeActions) {
         } else {
             OutlinedButton(onClick = a.onDismissCard) { Text("Dismiss") }
         }
+        CardQueue.moreLabel(s.moreCount)?.let {
+            Text(it, color = Night.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+        }
+        Text("Swipe to dismiss", color = Night.TextDim, style = MaterialTheme.typography.labelSmall)
     }
 }
 

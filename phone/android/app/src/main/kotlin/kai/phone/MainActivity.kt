@@ -85,7 +85,17 @@ class MainActivity : FragmentActivity() {
     private var busy by mutableStateOf(false)
     private val inbox = mutableStateListOf<String>()
     /** The card the Mac is waiting on (WhatsApp, build plan, finished build). Only a tap on its buttons answers it. */
-    private var card by mutableStateOf<kai.protocol.ConfirmCard?>(null)
+    private var cards by mutableStateOf<List<kai.protocol.ConfirmCard>>(emptyList())
+    /** Ids he swiped away or answered. Saved on the phone, so a card the Mac sends again stays gone. */
+    private var dismissed by mutableStateOf<List<String>>(emptyList())
+    private val card: kai.protocol.ConfirmCard? get() = CardQueue.top(cards, dismissed.toSet())
+    private val cardPrefs by lazy { getSharedPreferences("kai_cards", MODE_PRIVATE) }
+
+    private fun dismissCard(id: String) {
+        dismissed = CardQueue.dismiss(dismissed, id)
+        cards = CardQueue.remove(cards, id)
+        cardPrefs.edit().putString("dismissed", CardQueue.encode(dismissed)).apply()
+    }
     private var cardSeq by mutableStateOf(0L)  // seq of our tap while its reply is pending; 0 = not tapped
     private var pollJob: Job? = null
     private var statusJob: Job? = null
@@ -144,6 +154,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (dismissed.isEmpty()) dismissed = CardQueue.decode(cardPrefs.getString("dismissed", null))
         Thread { try { phone.dropIdleConnections() } catch (e: Exception) { } }.start()
         lifecycleScope.launch {
             try {
@@ -258,10 +269,14 @@ class MainActivity : FragmentActivity() {
                                 onIt = false
                                 mainHandler.removeCallbacks(stillWorking)
                                 val c = r.card
-                                if (c != null) { tapGuard.release(c.id); card = c; cardSeq = 0L }  // the Mac shows it live again
+                                if (c != null) { tapGuard.release(c.id); cards = CardQueue.add(cards, c, dismissed.toSet()); cardSeq = 0L }  // the Mac shows it live again
                                 else if (cardSeq != 0L && r.ack?.toLongOrNull() == cardSeq) {
-                                    if (!r.ok) card?.let { tapGuard.release(it.id) }
-                                    card = null; cardSeq = 0L
+                                    val tapped = card
+                                    if (tapped != null) {
+                                        if (!r.ok) tapGuard.release(tapped.id)
+                                        dismissCard(tapped.id)
+                                    }
+                                    cardSeq = 0L
                                 }
                                 speechOut?.stop()  // drop a pending "still working"
                                 val spoken = r.spoken  // Part 6: the Mac decides; null means an old Mac, use say
@@ -619,11 +634,12 @@ class MainActivity : FragmentActivity() {
             HomeTab.LOGS -> LogsScreen(inbox, onBack = { homeScreen = HomeTab.HOME })
             HomeTab.HOME -> HomeScreen(
                 HomeState(macSeen, clockNow, card, cardSeq != 0L, listening, partial, level, onIt, voiceNote,
-                    commandText, HomeLogic.lastReply(inbox), status),
+                    commandText, HomeLogic.lastReply(inbox), status,
+                    moreCount = CardQueue.moreCount(cards, dismissed.toSet())),
                 HomeActions(
                     onMicDown = { onMicDown() }, onMicUp = { onMicUp() }, onMicCancel = { onMicCancel() },
                     onCommandText = { commandText = it }, onSend = { doCommand() }, onPing = { doPing() },
-                    onTapCard = { tapCard(it) }, onDismissCard = { card = null },
+                    onTapCard = { tapCard(it) }, onDismissCard = { card?.let { dismissCard(it.id) } },
                     onLogs = { homeScreen = HomeTab.LOGS }, onSessions = { onSessionsTab = true },
                     onMore = { homeScreen = HomeTab.MORE }))
         }
