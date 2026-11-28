@@ -13,6 +13,9 @@ def _setup(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENTIC_PHONE_DIR", str(tmp_path / "phone"))
     sent = []
     monkeypatch.setattr(pl, "send", lambda msg, ttl=0, private=False: sent.append((msg, ttl)) or 1)
+    # F1: the running line shows only jobs that run now. These tests use the stage key "k" as a live job.
+    from agentic_os import builds
+    monkeypatch.setattr(builds, "live_stage_keys", lambda brain: {"k"})
     return status, sent
 
 
