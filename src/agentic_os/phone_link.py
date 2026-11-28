@@ -722,7 +722,7 @@ def send_nudge_card(kind: str, nudge_id: str, line: str) -> str | None:
         log_event("nudge_card_error", error=type(e).__name__)
         return None
     _PENDING_NUDGE[card_id] = (nudge_id, kind, line)
-    log_event("nudge_card", nudge=nudge_id, kind=kind)
+    log_event("nudge_card", nudge=nudge_id, nudge_kind=kind)
     return card_id
 
 
