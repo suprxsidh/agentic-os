@@ -1,3 +1,4 @@
+import os
 """Tests for Kai hands v3 block 1: mac_control, timer, reminder, run_shortcut.
 Spec: docs/superpowers/specs/2026-11-18-kai-hands-v3-design.md
 
@@ -415,3 +416,10 @@ def test_parse_reply_accepts_new_mac_steps():
              {"tool": "run_shortcut", "args": {"name": "Focus Mode"}}]
     out = hands.parse_reply(json.dumps({"steps": steps, "say": "", "actions_heard": 4}))
     assert [s["tool"] for s in out["steps"]] == ["mac_control", "timer", "reminder", "run_shortcut"]
+
+
+def test_tool_path_gets_homebrew_when_launchd_path_is_short(monkeypatch):
+    from agentic_os import hands_tools
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    hands_tools.ensure_tool_path()
+    assert "/opt/homebrew/bin" in os.environ["PATH"].split(os.pathsep)

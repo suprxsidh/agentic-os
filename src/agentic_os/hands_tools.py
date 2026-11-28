@@ -36,6 +36,18 @@ PROTECTED_APPS = {"finder", "system settings", "system preferences", "loginwindo
                   "systemuiserver"}
 
 
+def ensure_tool_path() -> None:
+    """launchd starts agentd with PATH=/usr/bin:/bin:/usr/sbin:/sbin, so Homebrew tools (terminal-notifier, adb,
+    shortcuts helpers) are not found. Add their folders once; every tool that follows inherits them."""
+    have = os.environ.get("PATH", "").split(os.pathsep)
+    extra = [d for d in ("/opt/homebrew/bin", "/usr/local/bin") if d not in have and os.path.isdir(d)]
+    if extra:
+        os.environ["PATH"] = os.pathsep.join(have + extra) if have != [""] else os.pathsep.join(extra)
+
+
+ensure_tool_path()
+
+
 def _default_run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
                           stdin=subprocess.DEVNULL)
