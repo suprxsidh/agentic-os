@@ -33,6 +33,7 @@ _ENUM = {
 _TOOL_ENUM = {  # per tool: the generic _ENUM key would clash with transport's "action"
     ("mac_control", "action"): list(hands_mac.ACTIONS),
     ("add_task", "category"): list(CATEGORIES),
+    ("reminder", "effort"): ["S", "M", "L"],
 }
 _FREE_TEXT = {("build_answer", "answer")}  # his own words, not the yes or no list of the generic answer key
 
@@ -63,7 +64,8 @@ REGISTRY: dict[str, tuple[dict, object]] = {
                     hands_mac.mac_control),
     "run_shortcut": ({"name": (str, True)}, hands_mac.run_shortcut),
     "timer": ({"minutes": (int, False), "seconds": (int, False), "label": (str, False)}, hands_mac.timer),
-    "reminder": ({"text": (str, True), "when": (str, True)}, hands_mac.reminder),
+    "reminder": ({"text": (str, True), "when": (str, False), "deadline": (str, False), "effort": (str, False),
+                  "first_step": (str, False)}, hands_mac.reminder),
     "find_file": ({"query": (str, True), "days": (int, False)}, hands_files.find_file),
     "project_status": ({"project": (str, True)}, hands_brain.project_status),
     "build_propose": ({"project": (str, True), "change": (str, False)}, hands_brain.build_propose),
@@ -601,7 +603,10 @@ RULES = (
     "mac_control actions: volume (value 0 to 100, or up or down with a steps field 1 to 10, each step 10 points), mute, unmute, dark_mode (value on, off, toggle), "
     "brightness (value up or down, steps field 1 to 8), sleep_display, wifi (on, off), screenshot. "
     "run_shortcut runs a named Shortcut. timer starts a countdown: minutes 1 to 600 and/or seconds 1 to 36000, added together (for \"30 seconds\" use seconds 30, never minutes). "
-    "reminder: when is an ISO date-time in the future (use now from Data). "
+    "reminder: for an exact time, when is an ISO date-time in the future (use now from Data). "
+    "For a fuzzy deadline (\"by the summer\", \"before the trip\") leave when out and give deadline, the last day he can act, as an ISO date; "
+    "effort S, M or L for the job size (S under an hour, M a few hours, L days); first_step, one short plain line, only if he named one. "
+    "Code works out the nudge dates and writes the reply. "
     "find_file finds and opens a file; days limits it to recent files. "
     "project_status answers a question about one project (how it is, what is next, is it stale): project is a name from Data projects; code reads its files and writes the reply. "
     "build_propose proposes a code change on a new branch of a personal project, only a plan he must approve later, nothing runs: "

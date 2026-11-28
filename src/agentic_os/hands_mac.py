@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .brain import BrainStore
 from .config import brain_root
+from . import nudge_plan, nudges
 from .hands_store import ArgError, HandsError
 from .task_model import Task
 
@@ -230,9 +231,45 @@ def _future(tool: str, when) -> datetime:
     return at
 
 
+def _day(tool: str, key: str, value) -> date:
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise ArgError(f"{tool}: {key} must be an ISO date, like 2026-12-31") from None
+
+
+def _fmt_day(day: date) -> str:
+    return f"{day.day} {day:%b}"
+
+
+def _smart_reminder(text: str, args: dict) -> str:
+    """Fuzzy deadline: a tagged task line plus a nudges row. Code computes every date."""
+    today = NOW().date()
+    deadline = _day("reminder", "deadline", args.get("deadline"))
+    if deadline < today:
+        raise ArgError("reminder: deadline must be today or later")
+    effort = args.get("effort") or "M"
+    if effort not in nudges.EFFORTS:
+        raise ArgError("reminder: effort must be S, M or L")
+    first_step = (args.get("first_step") or "").strip()
+    if any(ord(c) < 32 or ord(c) == 127 for c in first_step):
+        raise ArgError("reminder: first_step has control characters")
+    brain = brain_root()
+    due = nudge_plan.plan(today, deadline, effort, nudges.load_settings(brain))
+    nudges.add(brain, text=text, deadline=deadline, today=today, effort=effort, first_step=first_step)
+    first = next((d for d in due if d >= today), None)
+    tail = f"; first nudge {_fmt_day(first)}" if first else ""
+    return f"Saved. Deadline {_fmt_day(deadline)}{tail}."
+
+
 def reminder(args: dict) -> str:
     text = _clean_text("reminder", args.get("text"))
-    at = _future("reminder", args.get("when"))
+    when = args.get("when")
+    if args.get("deadline") is not None:
+        # an exact time within 24 h keeps the notification path
+        if when is None or _future("reminder", when) - NOW() > timedelta(seconds=_DAY_S):
+            return _smart_reminder(text, args)
+    at = _future("reminder", when)
     delta = (at - NOW()).total_seconds()
     if delta <= _DAY_S:
         minutes = max(1, math.ceil(delta / 60))

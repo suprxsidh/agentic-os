@@ -400,7 +400,8 @@ def test_registry_has_new_tools_with_schemas():
     want = {
         "mac_control": {"action": (str, True), "value": (str, False), "steps": (int, False)},
         "timer": {"minutes": (int, False), "seconds": (int, False), "label": (str, False)},
-        "reminder": {"text": (str, True), "when": (str, True)},
+        "reminder": {"text": (str, True), "when": (str, False), "deadline": (str, False),
+                     "effort": (str, False), "first_step": (str, False)},
         "run_shortcut": {"name": (str, True)},
     }
     for name, schema in want.items():
