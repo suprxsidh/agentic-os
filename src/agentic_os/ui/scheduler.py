@@ -391,10 +391,13 @@ class ManagerScheduler(NSObject):
                 config.load_env()
                 return ProviderChain(provider_chain_config())
 
+            from .. import phone_link
+
             root = config.brain_root()
             managers.tick(
                 root, datetime.now(), get_chain, digest.send_notification,
-                lambda: places.current_place(office.current_fingerprints(), root))
+                lambda: places.current_place(office.current_fingerprints(), root),
+                nudge_send_card=phone_link.send_nudge_card)
             _release_tick(root, datetime.now())
             _evening_tick(root, datetime.now())
             _inbox_tick(root, datetime.now())
