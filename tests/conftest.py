@@ -153,6 +153,15 @@ def _isolated_state_dir(tmp_path, monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_proxy_check(monkeypatch, request):
+    """run_job checks :5588/:8787 and may start the real proxies. Tests never do."""
+    if request.node.get_closest_marker("real_proxy_check"):
+        return
+    from agentic_os import builds
+    monkeypatch.setattr(builds, "ensure_proxies", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_app_list(monkeypatch):
     """hands.run reads the running apps around each step (lsappinfo). Tests never ask the real Mac."""
     from agentic_os import hands

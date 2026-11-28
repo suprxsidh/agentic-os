@@ -605,6 +605,65 @@ def _log(job: Job, msg: str) -> None:
     job.log = _one_line(f"{job.log} ;; {datetime.now().isoformat(timespec='seconds')} {msg}".strip(" ;"))[-1500:]
 
 
+# ---- proxy health: every claude run goes through :5588 (rolling-context) then :8787 (headroom) ----
+PROXY_PORTS = ((5588, "rolling-context proxy"), (8787, "headroom proxy"))
+PROXY_START = Path("~/.rolling-context/hooks/start-proxy.sh").expanduser()
+
+
+class ProxyDown(RuntimeError):
+    pass
+
+
+def _port_up(port: int, timeout: float = 1.0) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _down_proxies() -> list[tuple[int, str]]:
+    return [(p, n) for p, n in PROXY_PORTS if not _port_up(p)]
+
+
+def _names(down: list[tuple[int, str]]) -> str:
+    return ", ".join(f":{p} ({n})" for p, n in down)
+
+
+def ensure_proxies(wait_s: float = 10.0) -> None:
+    """Before a build: both proxies must answer. If one is down, run start-proxy.sh once, wait, recheck.
+    Raises ProxyDown naming the real cause."""
+    down = _down_proxies()
+    if not down:
+        return
+    try:
+        r = subprocess.run(["/bin/bash", str(PROXY_START)], capture_output=True, text=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+        started = f"start-proxy.sh exit {r.returncode}"
+    except FileNotFoundError:
+        raise ProxyDown(f"proxy down: {_names(down)} not answering, and {PROXY_START} was not found")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ProxyDown(f"proxy down: {_names(down)} not answering, start-proxy.sh failed ({type(e).__name__})")
+    deadline = time.monotonic() + wait_s
+    while True:
+        down = _down_proxies()
+        if not down or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    if down:
+        raise ProxyDown(f"proxy down: {_names(down)} still not answering after {started}")
+
+
+def _proxy_cause(text: str) -> str:
+    """A claude run that died on a refused connection or a 502 fell through a dead proxy."""
+    if "ECONNREFUSED" in text or re.search(r"\b502\b", text):
+        down = _down_proxies()
+        if down:
+            return f"proxy down: {_names(down)}. "
+    return ""
+
+
 def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | None = None,
             _refused: bool = False) -> int:
     """Run (or, with `brief`, resume) the build. The $5/$10 cap is cumulative over every run."""
@@ -616,6 +675,7 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
     try:
         if brief is not None and budget < 0.25:
             raise _CapHit(f"hit the ${CAPS[job.model]} cap")
+        ensure_proxies()
         argv, env = sandboxed_build_command(job, brief if brief is not None else _brief(job.request), budget)
         if brief is not None:  # resumed after a yes or an answer: the build plans again
             st = progress.load(status_root(), _stage_key(job))
@@ -624,6 +684,8 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
         returncode, stdout = _run_stream(argv, job.worktree, env, lambda ln: _stage_of_line(job, ln))
     except _CapHit as e:
         job.status, job.summary, code = "failed", str(e), 1
+    except ProxyDown as e:
+        job.status, job.summary, code = "failed", _one_line(str(e))[:300], 124
     except RuntimeError as e:  # no sandbox-exec: fail closed, never run unconfined
         job.status, job.summary, code = "failed", _one_line(f"build not confined: {e}")[:300], 125
     except FileNotFoundError:
@@ -657,7 +719,7 @@ def run_job(brain_root: Path, project: str, job_id: str, notify, brief: str | No
                 job.pending_command, job.pending_why, job.pending_question = "", "", marker[2]
         else:
             job.status = "failed"
-            job.summary = _one_line(f"claude exited with code {code}: {text}")[-300:]
+            job.summary = _one_line(f"{_proxy_cause(text)}claude exited with code {code}: {text}")[-300:]
             if "budget" in subtype:
                 job.summary = f"hit the ${CAPS.get(job.model, 5)} cap. {text}"[-300:]
     job.spent_usd = round_usd(job.spent_usd + cost)

@@ -217,6 +217,18 @@ def test_run_job_missing_claude(env, monkeypatch):
     assert sent[0][0] == "Kai: proj" and sent[0][1].startswith("Build failed: ")
 
 
+def test_run_job_proxy_down_names_cause(env, monkeypatch):
+    root, _ = env
+    builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
+
+    def down():
+        raise builds.ProxyDown("proxy down: :8787 (headroom proxy) still not answering after start-proxy.sh exit 0")
+    monkeypatch.setattr(builds, "ensure_proxies", down)
+    assert builds.run_job(root, "proj", "ab", lambda t, b: None) == 124
+    j = builds.list_jobs(root, "proj")[0]
+    assert j.status == "failed" and ":8787" in j.summary
+
+
 def test_run_job_success_and_notify_error(env, monkeypatch):
     root, _ = env
     builds.save_job(root, _job(project="proj", id="ab", worktree=str(root)))
