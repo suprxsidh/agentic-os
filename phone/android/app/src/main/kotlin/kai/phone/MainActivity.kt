@@ -503,8 +503,9 @@ class MainActivity : FragmentActivity() {
 
     private val tapGuard = TapGuard()
 
-    private fun tapCard(yes: Boolean) {
+    private fun tapCard(yes: Boolean, drop: Boolean = false) {
         val c = card ?: return
+        if (drop && c.dropLabel == null) return  // only a reminder card has a third answer
         if (cardSeq != 0L) return
         when (tapGuard.check(c.id)) {
             TapGuard.Verdict.IGNORE -> return
@@ -515,9 +516,10 @@ class MainActivity : FragmentActivity() {
         feel(AlertLogic.hapticForCard(yes))
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val seq = phone.confirm(c.id, yes)
+                val seq = if (drop) phone.confirmDrop(c.id) else phone.confirm(c.id, yes)
                 tapGuard.sent(c.id)
-                withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: " + if (yes) c.yesLabel else c.noLabel) }
+                val said = if (drop) c.dropLabel else if (yes) c.yesLabel else c.noLabel
+                withContext(Dispatchers.Main) { cardSeq = seq; inbox.add(0, "#$seq You: $said") }
             } catch (e: Exception) {
                 // A cancelled tap is not an error and the card must stay tappable.
                 withContext(NonCancellable + Dispatchers.Main) { cardSeq = 0L }
@@ -691,7 +693,7 @@ class MainActivity : FragmentActivity() {
                 HomeActions(
                     onMicDown = { onMicDown() }, onMicUp = { onMicUp() }, onMicCancel = { onMicCancel() },
                     onCommandText = { commandText = it }, onSend = { doCommand() }, onPing = { doPing() },
-                    onTapCard = { tapCard(it) }, onDismissCard = { card?.let { dismissCard(it.id) } },
+                    onTapCard = { tapCard(it) }, onDropCard = { tapCard(false, drop = true) }, onDismissCard = { card?.let { dismissCard(it.id) } },
                     onLogs = { homeScreen = HomeTab.LOGS }, onSessions = { onSessionsTab = true },
                     onMore = { homeScreen = HomeTab.MORE }))
         }

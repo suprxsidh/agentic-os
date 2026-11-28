@@ -4,6 +4,10 @@ package kai.phone
 enum class MacDot { AWAKE, QUEUED, ASLEEP }
 
 object HomeLogic {
+    /** Button labels for a card, in order: yes, no, and a third only on a reminder card ("Not needed"). */
+    fun cardButtonLabels(c: kai.protocol.ConfirmCard): List<String> =
+        listOfNotNull(c.yesLabel, c.noLabel, c.dropLabel)
+
     /** AWAKE: a pong came and no ping waits too long. QUEUED: ping sent, answer not due yet, or never seen. ASLEEP: no answer after the wait. */
     fun dot(s: MacSeen, now: Long): MacDot {
         val waiting = s.pingAt > s.pongAt

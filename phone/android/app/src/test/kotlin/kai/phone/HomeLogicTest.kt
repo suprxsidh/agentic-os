@@ -5,6 +5,18 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeLogicTest {
+    private fun card(kind: String) = kai.protocol.ConfirmCard("t", "text", "abcd", kind)
+
+    @Test fun reminderCardShowsThreeButtons() {
+        assertEquals(listOf("Done", "Snooze", "Not needed"), HomeLogic.cardButtonLabels(card("nudge")))
+        assertEquals(listOf("Done", "Snooze", "Not needed"), HomeLogic.cardButtonLabels(card("nudge_overdue")))
+    }
+
+    @Test fun otherCardsKeepTwoButtons() {
+        assertEquals(listOf("Send", "Cancel"), HomeLogic.cardButtonLabels(card("whatsapp")))
+        assertEquals(listOf("Start", "Drop"), HomeLogic.cardButtonLabels(card("build_start")))
+    }
+
     private val running = kai.protocol.RunningLine("fix it", "Code", 2, 6, 4, 3)
 
     @Test fun runningTextShowsLabelAndStage() =

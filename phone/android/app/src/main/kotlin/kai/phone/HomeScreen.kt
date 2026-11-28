@@ -88,6 +88,7 @@ class HomeActions(
     val onSend: () -> Unit,
     val onPing: () -> Unit,
     val onTapCard: (Boolean) -> Unit,
+    val onDropCard: () -> Unit,
     val onDismissCard: () -> Unit,
     val onLogs: () -> Unit,
     val onSessions: () -> Unit,
@@ -222,6 +223,9 @@ private fun UpdateArea(s: HomeState, a: HomeActions) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { a.onTapCard(true) }, enabled = !s.cardWaiting) { Text(c.yesLabel) }
                 OutlinedButton(onClick = { a.onTapCard(false) }, enabled = !s.cardWaiting) { Text(c.noLabel) }
+                c.dropLabel?.let { label ->
+                    OutlinedButton(onClick = a.onDropCard, enabled = !s.cardWaiting) { Text(label) }
+                }
             }
             if (s.cardWaiting) Text("Waiting for the Mac...")
         } else {
