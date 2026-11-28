@@ -29,6 +29,11 @@ SCRATCH_DIRS = ("build", "app/build", ".gradle")  # under <worktree>/phone/andro
 _KINDS = ("apk_build", "apk_install")
 _ENV_KEEP = ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "ANDROID_HOME", "ANDROID_SDK_ROOT")
 _RUN_LOCK = threading.Lock()  # one Gradle run at a time
+_BUILD_NAMES = {"gradlew", "gradlew.bat", "gradle.properties", "local.properties", "settings.gradle",
+                "settings.gradle.kts", "build.gradle", "build.gradle.kts"}
+_BUILD_DIRS = ("gradle", "buildSrc")  # path parts that mark a build-logic folder
+_BASE_REFS = ("main", "origin/main")
+MAX_SHOWN = 8
 
 
 # ---- probes (tests replace these; nothing real runs in tests) ---------------------------------
@@ -204,13 +209,50 @@ def propose(brain_root: Path, project: str, task: str, now: float) -> str:
     return f"I put a card on your phone to build {what} for {project} on the Mac. Nothing runs until you tap."
 
 
+def is_build_file(rel: str) -> bool:
+    """True for a file that Gradle runs as code or reads as build config."""
+    parts = Path(rel).parts
+    name = parts[-1] if parts else ""
+    return (name in _BUILD_NAMES or name.endswith((".gradle", ".gradle.kts", ".versions.toml"))
+            or any(d in parts[:-1] for d in _BUILD_DIRS))
+
+
+def changed_build_files(job) -> list[str] | None:
+    """Build files the branch changed (committed vs main, plus uncommitted). None = git cannot say."""
+    wt = job.worktree
+    base = next((b for b in _BASE_REFS if builds._git_out(wt, "rev-parse", "--verify", "-q", b) is not None), None)
+    if base is None:
+        return None
+    mb = builds._git_out(wt, "merge-base", "HEAD", base)
+    diff = builds._git_out(wt, "diff", "--name-only", mb.strip()) if mb and mb.strip() else None
+    status = builds._git_out(wt, "status", "--porcelain", "-uall")
+    if diff is None or status is None:
+        return None
+    names = set(diff.split("\n"))
+    for line in status.split("\n"):
+        if len(line) > 3:
+            names.add(line[3:].split(" -> ")[-1].strip().strip('"'))
+    return sorted(n for n in names if n and is_build_file(n))
+
+
+def _files_line(files: list[str] | None) -> str:
+    if files is None:
+        return "I could not check which build files changed. Treat them all as changed."
+    if not files:
+        return "No Gradle build files changed."
+    shown = ", ".join(files[:MAX_SHOWN])
+    more = f" and {len(files) - MAX_SHOWN} more" if len(files) > MAX_SHOWN else ""
+    return f"Gradle runs these changed build files with no sandbox: {shown}{more}."
+
+
 def _card_text(card: dict) -> str:
     project = card["project"]
     if card["kind"] == "apk_install":
         return (f"Install {APK_REL.rsplit('/', 1)[-1]} on your phone over USB? "
                 f"Build passed for {project}. One phone must be plugged in.")
     what = "unit tests" if card.get("task") == "test" else "debug app"
-    return f"Build the {project} {what} on the Mac with Gradle? Up to 15 minutes, never pushed."
+    return (f"Build the {project} {what} on the Mac with Gradle? Up to 15 minutes, never pushed. "
+            f"{_files_line(card.get('build_files'))}")
 
 
 def pending_cards(brain_root: Path, now: float) -> list[dict]:
@@ -222,6 +264,9 @@ def pending_cards(brain_root: Path, now: float) -> list[dict]:
             if (isinstance(c, dict) and c.get("kind") in _KINDS and not c.get("sent") and not c.get("used")
                     and now <= float(c.get("expires", 0))):
                 c["sent"] = True
+                if c["kind"] == "apk_build":  # list build files now; answer() re-checks them at the tap
+                    job = _find_job(brain_root, c["project"], c["job_id"])
+                    c["build_files"] = changed_build_files(job) if job and job.worktree else None
                 out.append({"kind": c["kind"], "to": c["project"], "text": _card_text(c), "id": cid})
         if out:
             builds._save_cards(brain_root, cards)
@@ -348,6 +393,9 @@ def answer(brain_root: Path, card_id: str, answer: str, now_iso: str, now: float
             return refuse("Less than 20 GB free on the Mac disk. Nothing ran.")
         if not (_android(job) / "gradlew").is_file():
             return refuse("This build has no phone/android/gradlew.")
+        if "build_files" in c and changed_build_files(job) != c["build_files"]:
+            _set_used(brain_root, card_id, True)  # the tap saw an old list: spend the card
+            return refuse("The build files changed after the card. Nothing ran. Ask me again.")
         if not _RUN_LOCK.acquire(blocking=False):
             return refuse("A Gradle run is already going. Try again when it ends.")
         _set_used(brain_root, card_id, True)
