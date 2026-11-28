@@ -426,7 +426,7 @@ def test_run_confined_command_cannot_repoint_the_worktree_git_pointer(tmp_path):
     # Even if the pointer were rewritten out of band, the victim repo must not
     # become reachable on a later call.
     pointer.write_text(f"gitdir: {victim}/.git\n")
-    assert dispatch._git_dirs(victim.resolve() / ".git") == [] or True
+    assert dispatch._git_dirs(victim.resolve() / ".git") == []
     output = dispatch.run_confined_command("git show HEAD:SECRETS.md", wt1)
     assert "VICTIM_TOPSECRET" not in output
 

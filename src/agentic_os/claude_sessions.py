@@ -414,13 +414,17 @@ def _tail_raw(pane_id: int, n: int) -> list[str]:
 
 def tail(pane_id: int, n: int = 60) -> str:
     """Last n lines of a Claude pane (screen plus scrollback), plain text."""
-    return "\n".join(strip_escapes(ln) for ln in _tail_raw(pane_id, n))
+    plain = (strip_escapes(ln) for ln in _tail_raw(pane_id, n))
+    return "\n".join("[redacted]" if _SECRET.search(ln) else ln for ln in plain)
 
 
 def tail_phone_lines(pane_id: int, n: int = 60) -> list[str]:
     """Last n lines for the phone: SGR colour codes kept, every other escape gone, each line cut to
     REPLY_LINE_CHARS visible characters."""
-    return [phone_line(ln) for ln in _tail_raw(pane_id, n)]
+    return [
+        "[redacted]" if _SECRET.search(strip_escapes(ln)) else phone_line(ln)
+        for ln in _tail_raw(pane_id, n)
+    ]
 
 
 # ---------- say ----------
