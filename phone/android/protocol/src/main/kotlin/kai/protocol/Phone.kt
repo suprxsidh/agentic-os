@@ -7,8 +7,10 @@ import com.google.gson.JsonObject
  * build (Ready or Not yet). The exact recipient or project, the text, one short id. Only a tap answers it.
  */
 data class ConfirmCard(val to: String, val text: String, val id: String, val kind: String = "whatsapp") {
-    val yesLabel: String get() = when (kind) { "build_start" -> "Start"; "build_ready" -> "Ready"; "build_command" -> "Approve"; "build_failed" -> "Dismiss"; "build_merge" -> "Merge"; "apk_build" -> "Build"; "apk_install" -> "Install"; else -> "Send" }
-    val noLabel: String get() = when (kind) { "build_start" -> "Drop"; "build_ready" -> "Not yet"; "build_command" -> "Deny"; "build_failed" -> "Keep"; "build_merge" -> "Not now"; "apk_build", "apk_install" -> "Skip"; else -> "Cancel" }
+    val yesLabel: String get() = when (kind) { "build_start" -> "Start"; "build_ready" -> "Ready"; "build_command" -> "Approve"; "build_failed" -> "Dismiss"; "build_merge" -> "Merge"; "apk_build" -> "Build"; "apk_install" -> "Install"; "nudge", "nudge_overdue" -> "Done"; else -> "Send" }
+    val noLabel: String get() = when (kind) { "build_start" -> "Drop"; "build_ready" -> "Not yet"; "build_command" -> "Deny"; "build_failed" -> "Keep"; "build_merge" -> "Not now"; "apk_build", "apk_install" -> "Skip"; "nudge", "nudge_overdue" -> "Snooze"; else -> "Cancel" }
+    /** Third answer, only on a reminder card: "Not needed". Null on every other card. */
+    val dropLabel: String? get() = if (kind == "nudge" || kind == "nudge_overdue") "Not needed" else null
     /** build_question and build_info are text only: he answers a question by typing in the box. */
     val hasButtons: Boolean get() = kind != "build_question" && kind != "build_info"
     val title: String get() = when (kind) {
@@ -21,6 +23,8 @@ data class ConfirmCard(val to: String, val text: String, val id: String, val kin
         "apk_install" -> "Install on phone: $to"
         "build_question" -> "Build question: $to"
         "build_info" -> "Build update: $to"
+        "nudge" -> "Reminder"
+        "nudge_overdue" -> "Reminder overdue"
         else -> "WhatsApp to $to"
     }
 }
@@ -69,7 +73,7 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     val ok: Boolean get() = message["ok"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
 }
 private val CARD_KINDS = setOf("whatsapp", "build_start", "build_ready", "build_command", "build_question", "build_info",
-    "build_failed", "build_merge", "apk_build", "apk_install")
+    "build_failed", "build_merge", "apk_build", "apk_install", "nudge", "nudge_overdue")
 data class PairResult(val phoneFingerprint: String, val macFingerprint: String)
 
 /**
@@ -144,6 +148,10 @@ class PhoneClient(
      *  message's. Short expiry: a tap that waits on the relay must not run later. Returns the seq. */
     fun confirm(cardId: String, yes: Boolean, expiresIn: Long = 120): Long =
         send(mapOf("type" to "confirm", "tap" to true, "id" to cardId, "answer" to if (yes) "yes" else "no"), expiresIn)
+
+    /** The third answer on a reminder card ("Not needed"). The Mac accepts "drop" only for a reminder card id. */
+    fun confirmDrop(cardId: String, expiresIn: Long = 120): Long =
+        send(mapOf("type" to "confirm", "tap" to true, "id" to cardId, "answer" to "drop"), expiresIn)
 
     /** Sends any signed message (Sessions tab shapes). Returns the seq; the Mac echoes it as `ack`. */
     fun sendMessage(message: Map<String, Any?>, expiresIn: Long): Long = send(message, expiresIn)
