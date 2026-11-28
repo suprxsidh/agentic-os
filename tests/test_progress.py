@@ -34,8 +34,22 @@ def test_running_summary_left_from_usual(tmp_path):
     p.start(tmp_path, "now", "kai-build", "x", STAGES, "Plan", 5000)
     s = p.running_summary(tmp_path, 5000 + 240)
     assert s["mins"] == 4 and s["left"] == 6
-    s = p.running_summary(tmp_path, 5000 + 9000)
+    s = p.running_summary(tmp_path, 5000 + 1700)
     assert s["left"] == 0
+
+
+def test_running_summary_ignores_file_with_no_event_in_30_min(tmp_path):
+    p.start(tmp_path, "old", "kai-build", "old job", STAGES, "Plan", 1000)
+    assert p.running_summary(tmp_path, 1000 + 29 * 60) is not None
+    assert p.running_summary(tmp_path, 1000 + 31 * 60) is None
+
+
+def test_running_summary_skips_files_the_live_check_rejects(tmp_path):
+    p.start(tmp_path, "gone", "kai-build", "gone job", STAGES, "Plan", 1000)
+    p.start(tmp_path, "alive", "kai-build", "alive job", STAGES, "Plan", 900)
+    s = p.running_summary(tmp_path, 1100, live=lambda k: k == "alive")
+    assert s["label"] == "alive job"
+    assert p.running_summary(tmp_path, 1100, live=lambda k: False) is None
 
 
 def test_start_writes_file(tmp_path):

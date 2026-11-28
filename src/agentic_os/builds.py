@@ -1092,12 +1092,23 @@ def start_waiting(brain_root: Path, project: str, now: str, spawn=None,
     if spawn is None:
         spawn = lambda *a, **k: subprocess.Popen(*a, **k)  # looked up at call time
     job = start_job(brain_root, project, plan.request, "sonnet", now, spawn=spawn, folder=folder)
-    for j in jobs:  # the proposal file is spent
+    for j in jobs:  # the proposal file is spent, and so is its stage file
         try:
             _path(brain_root, j.project, j.id).unlink()
         except OSError:
             pass
+        try:
+            (status_root() / f"{_stage_key(j)}.json").unlink()
+        except OSError:
+            pass
     return job
+
+
+def live_stage_keys(brain_root: Path) -> set[str]:
+    """Stage-file keys of jobs that run now or wait for him (running, needs approval, needs answer,
+    waiting plan). The phone's running line uses only these."""
+    live = ("running", NEEDS_APPROVAL, NEEDS_ANSWER, WAITING)
+    return {_stage_key(j) for j in list_jobs(brain_root) if j.status in live}
 
 
 def _open_one(brain_root: Path, project: str, status: str) -> Job | None:

@@ -18,13 +18,15 @@ class RunningLineTest {
             addProperty("step", 2); addProperty("steps", 6); addProperty("mins", 4); addProperty("left", 3)
         }.running!!
         assertEquals(RunningLine("fix it", "Code", 2, 6, 4, 3), r)
-        assertEquals("Code, step 2 of 6, 4 min, about 3 min left", r.text)
+        assertEquals("Code, about 3 min left", r.text)
+        assertEquals("Code", RunningLine("x", "Code", 2, 6, 4, 0).text)
+        assertEquals("Code", RunningLine("x", "Code", 2, 6, 992, null).text)
     }
 
     @Test fun lineWithoutUsualOrStepsIsShort() {
         val r = progress { addProperty("running", true); addProperty("stage", "Plan"); addProperty("mins", 0) }.running!!
         assertNull(r.left)
-        assertEquals("Plan, 0 min", r.text)
+        assertEquals("Plan", r.text)
     }
 
     @Test fun notRunningGivesNull() {

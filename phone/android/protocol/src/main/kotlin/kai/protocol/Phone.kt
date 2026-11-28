@@ -27,14 +27,8 @@ data class ConfirmCard(val to: String, val text: String, val id: String, val kin
 
 /** The running-work line from the Mac's shared stage file: what stage, which step, minutes so far, minutes left. */
 data class RunningLine(val label: String, val stage: String, val step: Int, val steps: Int, val mins: Int, val left: Int?) {
-    /** One line for the home screen, for example "Code, step 2 of 6, 4 min, about 3 min left". */
-    val text: String get() {
-        val sb = StringBuilder(stage)
-        if (step in 1..steps) sb.append(", step $step of $steps")
-        sb.append(", $mins min")
-        if (left != null) sb.append(", about $left min left")
-        return sb.toString()
-    }
+    /** One line for the home screen: "Code, about 3 min left" when 1 or more minutes are left, else the stage name alone. */
+    val text: String get() = if (left != null && left >= 1) "$stage, about $left min left" else stage
 }
 
 data class Received(val seq: Long, val type: String?, val ack: String?, val message: JsonObject) {

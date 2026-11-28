@@ -30,6 +30,9 @@ object HomeLogic {
         return head + line.text
     }
 
+    /** The keyboard's Send key sends only when the textbox has text, like the Send button. */
+    fun sendOnImeAction(text: String): Boolean = text.isNotBlank()
+
     fun ago(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)
         return when {
