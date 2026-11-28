@@ -68,5 +68,17 @@ def test_coloured_secret_is_masked_hashed_plain_and_reaches_phone_as_sgr_only(fa
     r = cs.handle_phone_message({"type": "tail", "pane": 1, "n": 20})
     assert r["ok"] and r["screen_hash"] == cs.screen_hash(plain)
     assert all(_only_sgr(ln) for ln in r["lines"])
-    assert any(f"{ESC}[38;2;1;2;3m" in ln for ln in r["lines"])
-    assert cs.strip_escapes(r["lines"][0]) == f"key {SECRET} link"
+    # R7: a line holding a secret never reaches the phone, not even coloured.
+    assert r["lines"][0] == "[redacted]"
+    assert SECRET not in "".join(r["lines"])
+
+
+def test_tail_phone_lines_redacts_secret_lines_only(fake):
+    screen = f"before\napi_key = {SECRET}\n{RED}after{RESET}\n" + CLAUDE_PROMPT
+    fake.panes[1] = dict(fake.panes[1], screen=screen)
+    lines = cs.tail_phone_lines(1, 20)
+    assert "[redacted]" in lines
+    assert SECRET not in "".join(lines)
+    assert any(cs.strip_escapes(ln) == "after" for ln in lines)
+    # clean lines keep their colour
+    assert any(f"{ESC}[38;2;205;49;49m" in ln for ln in lines)
