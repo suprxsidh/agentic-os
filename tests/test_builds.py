@@ -152,6 +152,30 @@ def test_start_job_good(env):
     assert len(saved) == 1 and saved[0].pid == os.getpid()
 
 
+def test_start_waiting_closes_the_plans_stage_file(env):
+    root, _ = env
+    spawn, _c = _spawn_rec()
+    plan = builds.propose_job(root, "proj", "add dark mode", "plan text", "2026-11-28T10:00:00")
+    plan_file = builds.status_root() / f"{builds._stage_key(plan)}.json"
+    assert plan_file.exists()
+    job = builds.start_waiting(root, "proj", "2026-11-28T10:01:00", spawn=spawn)
+    assert not plan_file.exists()
+    open_files = [f.stem for f in builds.status_root().glob("kai-*.json")]
+    assert plan.id not in "".join(open_files)
+    assert builds._stage_key(job) in builds.live_stage_keys(root)
+    assert builds._stage_key(plan) not in builds.live_stage_keys(root)
+
+
+def test_live_stage_keys_skip_finished_jobs(env):
+    root, _ = env
+    spawn, _c = _spawn_rec()
+    job = builds.start_job(root, "proj", "a", "sonnet", "t", spawn)
+    assert builds._stage_key(job) in builds.live_stage_keys(root)
+    job.status = "finished"
+    builds.save_job(root, job)
+    assert builds.live_stage_keys(root) == set()
+
+
 def test_start_job_refusals(env):
     root, _ = env
     spawn, _c = _spawn_rec()

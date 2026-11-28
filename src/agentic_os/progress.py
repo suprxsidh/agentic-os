@@ -128,9 +128,14 @@ def display(state: dict, now: float) -> str:
     return out
 
 
-def running_summary(root: Path, now: float) -> dict | None:
+STALE_FILE_S = 30 * 60
+
+
+def running_summary(root: Path, now: float, live=None) -> dict | None:
     """The newest job still running, as a small dict for the phone: label, stage, step, steps, mins and
-    left (minutes left in this stage by past runs, or None). None when no job runs."""
+    left (minutes left in this stage by past runs, or None). None when no job runs.
+    A file with no event in the last 30 minutes is ignored. `live` (optional) is a function from a
+    file key to True when its job is running or needs him now; a file it rejects is ignored."""
     best: tuple[int, dict] | None = None
     try:
         files = sorted(root.glob("*.json"))
@@ -142,6 +147,10 @@ def running_summary(root: Path, now: float) -> dict | None:
             continue
         at = state["events"][-1].get("at")
         if not isinstance(at, int) or isinstance(at, bool):
+            continue
+        if now - at > STALE_FILE_S:
+            continue
+        if live is not None and not live(f.stem):
             continue
         if best is None or at >= best[0]:
             best = (at, state)

@@ -381,7 +381,11 @@ def progress_message(now: float | None = None) -> dict:
     shared stage file (stage, step, steps, mins, left). `running` False means no job runs."""
     from . import builds, progress
     now = time.time() if now is None else now
-    summary = progress.running_summary(builds.status_root(), now)
+    try:
+        keys = builds.live_stage_keys(brain_root())
+    except OSError:
+        keys = set()
+    summary = progress.running_summary(builds.status_root(), now, live=lambda k: k in keys)
     if summary is None:
         return {"type": "progress", "running": False, "ts": int(now)}
     return {"type": "progress", "running": True, "ts": int(now), **summary}

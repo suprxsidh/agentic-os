@@ -1,6 +1,19 @@
 package kai.phone
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -20,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -82,14 +98,15 @@ class HomeActions(
 @Composable
 fun HomeScreen(s: HomeState, a: HomeActions) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
+        // Everything above the textbox scrolls. The textbox and Send sit below it, above the keyboard.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         TopBar(s, a)
         s.runningLine?.let {
             Text("Running: $it", style = MaterialTheme.typography.bodyMedium, color = Night.Accent,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         }
-        // The card sits outside the scroll area, so the keyboard never pushes its buttons away.
         Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) { UpdateArea(s, a) }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column {
             Spacer(Modifier.height(12.dp))
             TalkButton(s, a)
             if (s.listening) {
@@ -101,11 +118,6 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
             if (s.onIt) Text("On it", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
             if (s.voiceNote.isNotEmpty()) Text(s.voiceNote, color = MaterialTheme.colorScheme.error)
-            OutlinedTextField(s.commandText, { a.onCommandText(it.take(PhoneClient.MAX_COMMAND_CHARS)) },
-                label = { Text("Or type (for example: volume 30)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Button(onClick = a.onSend, enabled = s.commandText.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Send to Kai") }
             s.lastReply?.let {
                 Text("Last reply", style = MaterialTheme.typography.labelMedium, color = Night.TextDim,
                     modifier = Modifier.padding(top = 12.dp))
@@ -114,6 +126,14 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
             if (s.status.isNotEmpty()) Text(s.status, color = Night.TextDim, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp))
         }
+        }
+        OutlinedTextField(s.commandText, { a.onCommandText(it.take(PhoneClient.MAX_COMMAND_CHARS)) },
+            label = { Text("Or type (for example: volume 30)") },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (HomeLogic.sendOnImeAction(s.commandText)) a.onSend() }))
+        Button(onClick = a.onSend, enabled = s.commandText.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Send to Kai") }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = a.onLogs, modifier = Modifier.weight(1f)) { Text("Logs") }
             OutlinedButton(onClick = a.onSessions, modifier = Modifier.weight(1f)) { Text("Sessions") }
@@ -148,15 +168,52 @@ private fun UpdateArea(s: HomeState, a: HomeActions) {
         Text("No updates", color = Night.TextDim, modifier = Modifier.padding(vertical = 8.dp))
         return
     }
-    var drag by remember(c.id) { mutableStateOf(0f) }
-    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Night.Raised)
+    val offset = remember(c.id) { Animatable(0f) }
+    var widthPx by remember(c.id) { mutableStateOf(0f) }
+    var dismissedAt by remember(c.id) { mutableStateOf<Long?>(null) } // set when a swipe dismisses; undo window runs from here
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    // The undo window: after 5 s the dismissal is saved (the card never comes back). Undo cancels this.
+    LaunchedEffect(dismissedAt) {
+        if (dismissedAt != null) {
+            delay(SwipeRule.UNDO_WINDOW_MS)
+            if (SwipeRule.action(0f, widthPx, System.currentTimeMillis() - (dismissedAt ?: 0L)) == SwipeAction.UNDO_WINDOW_OVER) {
+                a.onDismissCard()
+            }
+        }
+    }
+    if (dismissedAt != null) {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Night.Raised).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Dismissed.")
+            OutlinedButton(onClick = {
+                dismissedAt = null
+                scope.launch { offset.snapTo(0f) }
+            }) { Text("Undo") }
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth()
+        .offset { IntOffset(offset.value.roundToInt(), 0) }
+        .onSizeChanged { widthPx = it.width.toFloat() }
+        .clip(MaterialTheme.shapes.medium).background(Night.Raised)
         .pointerInput(c.id) {
             detectHorizontalDragGestures(
-                onDragStart = { drag = 0f },
-                onDragEnd = { if (CardQueue.isSwipe(drag, threshold)) a.onDismissCard(); drag = 0f },
-                onDragCancel = { drag = 0f },
-                onHorizontalDrag = { _, delta -> drag += delta })
+                onDragEnd = {
+                    val act = SwipeRule.action(offset.value, widthPx, null)
+                    scope.launch {
+                        if (act == SwipeAction.DISMISS) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val dir = if (offset.value < 0f) -1f else 1f
+                            offset.animateTo(dir * widthPx, tween(SwipeRule.SLIDE_MS.toInt()))
+                            dismissedAt = System.currentTimeMillis()
+                        } else {
+                            offset.animateTo(0f, spring())
+                        }
+                    }
+                },
+                onDragCancel = { scope.launch { offset.animateTo(0f, spring()) } },
+                onHorizontalDrag = { _, delta -> scope.launch { offset.snapTo(offset.value + delta) } })
         }
         .padding(12.dp)) {
         Text(c.title, style = MaterialTheme.typography.titleMedium)
