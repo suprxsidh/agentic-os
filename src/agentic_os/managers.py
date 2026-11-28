@@ -835,7 +835,39 @@ def _log(msg: str) -> None:
     print(f"managers: {msg}", flush=True)
 
 
-def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) -> list[str]:
+class _LazyChain:
+    """Builds the provider chain on the first model call, so a tick with no due nudge stays zero LLM."""
+
+    def __init__(self, get_chain):
+        self._get = get_chain
+        self._chain = None
+
+    def complete(self, *args, **kwargs):
+        if self._chain is None:
+            self._chain = self._get()
+        return self._chain.complete(*args, **kwargs)
+
+
+def _nudge_alert(_text: str) -> bool:
+    from . import ntfy
+
+    return ntfy.alert("Kai has a reminder")
+
+
+def _nudge_tick(brain_root: Path, now, get_chain, notify, present_fn, send_card=None) -> None:
+    """Smart reminders: send every due nudge. Never raises, never blocks the manager tick."""
+    try:
+        from . import nudge_send
+
+        nudge_send.send_due(
+            brain_root, now, _LazyChain(get_chain),
+            send_card=send_card, notify=notify, present=present_fn, alert=_nudge_alert)
+    except Exception as exc:
+        _log(f"nudges failed: {type(exc).__name__}")
+
+
+def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None,
+         nudge_send_card=None) -> list[str]:
     """One heartbeat. Not present (display asleep or screen locked): do nothing at all,
     managers stay due and the next tick after he returns sends. Zero LLM unless a manager is due. `get_chain()` builds the
     provider chain lazily, `notify(title, body)` shows a notification, `place_fn()`
@@ -845,6 +877,9 @@ def tick(brain_root: Path, now, get_chain, notify, place_fn, present_fn=None) ->
         from . import presence
 
         present_fn = presence.is_present
+    # Nudges go first and do not need him present: the phone card is sent anyway,
+    # and the Mac banner only shows when present_fn() is true.
+    _nudge_tick(brain_root, now, get_chain, notify, present_fn, nudge_send_card)
     if not present_fn():
         return []
     today = now.date()
