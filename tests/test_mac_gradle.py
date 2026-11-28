@@ -289,7 +289,7 @@ def test_changed_build_files_reads_git(tmp_path, monkeypatch):
            "diff": "src/x.py\nphone/android/app/build.gradle.kts\n",
            "status": " M phone/android/gradlew\n?? notes.md\n"}
     monkeypatch.setattr(builds, "_git_out", lambda wt, *a: out[a[0]])
-    job = builds.Job(id="j", project="demo", request="r", worktree=str(tmp_path))
+    job = builds.Job(id="j", project="demo", request="r", status="finished", worktree=str(tmp_path))
     assert mg.changed_build_files(job) == ["phone/android/app/build.gradle.kts", "phone/android/gradlew"]
     monkeypatch.setattr(builds, "_git_out", lambda wt, *a: None)
     assert mg.changed_build_files(job) is None
