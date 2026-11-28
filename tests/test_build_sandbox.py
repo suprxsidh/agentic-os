@@ -41,6 +41,14 @@ def test_extra_rules_land_before_hook_denies(wt):
     assert prof.index("/zzz") < prof.index("hooks")
 
 
+def test_claude_rules_keychains_are_read_only():
+    rules = builds.claude_sandbox_rules()
+    kc = [r for r in rules if "Library/Keychains" in r]
+    assert len(kc) == 1
+    assert kc[0].startswith("(allow file-read* ")
+    assert "file-write" not in kc[0]
+
+
 def test_claude_rules_protect_settings_and_hooks():
     rules = "\n".join(builds.claude_sandbox_rules())
     home = Path.home().resolve()
