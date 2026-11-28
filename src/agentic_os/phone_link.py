@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from urllib.parse import urlencode
@@ -671,7 +672,125 @@ def resend_open_cards() -> int:
             n += 1
         except Exception as e:
             log_event("build_card_error", error=type(e).__name__)
+    return n + resend_nudge_cards()
+
+
+# --- Smart-reminder cards (spec 2026-11-28-smart-reminders-design.md, block N6) ---
+NUDGE_KINDS = ("nudge", "nudge_overdue")
+NUDGE_TO = "Reminder"
+NUDGE_CARD_TTL_S = 24 * 3600  # the relay holds a card this long
+# phone buttons: Done = yes, Snooze = no, Not needed = drop (third answer, block N7)
+NUDGE_ANSWERS = {"yes": "done", "no": "snooze", "drop": "drop"}
+# card id -> (nudge id, kind, line), for cards sent but not yet in nudges.json
+_PENDING_NUDGE: dict[str, tuple[str, str, str]] = {}
+
+
+def _find_nudge_card(root, card_id: str):
+    """(nudge id, row, sent entry) for a card id, else None."""
+    from . import nudges
+    for nid, row in nudges.load_all(root).items():
+        for entry in row.get("sent", []) or []:
+            if entry.get("card") == card_id:
+                return nid, row, entry
+    return None
+
+
+def has_nudge_card(root, card_id: str) -> bool:
+    try:
+        return _find_nudge_card(root, card_id) is not None
+    except Exception:
+        return False
+
+
+def _nudge_message(kind: str, card_id: str, line: str, *, quiet: bool) -> dict:
+    card = {"kind": kind, "id": card_id, "to": NUDGE_TO, "text": line}
+    return {"type": "reply", "ok": True, "text": f"{NUDGE_TO}: {line}", "say": line[:200],
+            "quiet": quiet, "spoken": "", "ts": int(time.time()), "confirm": card}
+
+
+def send_nudge_card(kind: str, nudge_id: str, line: str) -> str | None:
+    """Send one reminder card to the phone. Returns the card id, or None when it did not go
+    (nudge_send then uses a local id; nothing is re-sent for it).
+    nudge_send records the sent entry after this returns, so kind and line wait in
+    `_PENDING_NUDGE` until `attach_pending_nudge` copies them onto the entry."""
+    if kind not in NUDGE_KINDS:
+        return None
+    card_id = uuid.uuid4().hex[:8]
+    try:
+        send(_nudge_message(kind, card_id, line, quiet=False), ttl=NUDGE_CARD_TTL_S)
+    except Exception as e:  # a courtesy; never break the tick
+        log_event("nudge_card_error", error=type(e).__name__)
+        return None
+    _PENDING_NUDGE[card_id] = (nudge_id, kind, line)
+    log_event("nudge_card", nudge=nudge_id, kind=kind)
+    return card_id
+
+
+def attach_pending_nudge() -> None:
+    """Write kind and line onto the sent entries of cards just sent, so a re-send can rebuild them."""
+    from . import nudges
+    for card_id, (nid, kind, line) in list(_PENDING_NUDGE.items()):
+        if _find_nudge_card(brain_root(), card_id) is None:
+            continue
+
+        def f(row: dict, card_id=card_id, kind=kind, line=line) -> None:
+            for entry in row.get("sent", []):
+                if entry.get("card") == card_id:
+                    entry["kind"], entry["line"] = kind, line
+        try:
+            nudges._update(brain_root(), nid, f)
+            _PENDING_NUDGE.pop(card_id, None)
+        except Exception as e:
+            log_event("nudge_card_error", error=type(e).__name__)
+
+
+def resend_nudge_cards() -> int:
+    """Send again each reminder card with no answer, sent today or yesterday. Quiet. Never breaks a drain."""
+    from datetime import date, timedelta
+    from . import nudges
+    n = 0
+    try:
+        attach_pending_nudge()
+        today = date.today()
+        rows = nudges.active(brain_root())
+    except Exception as e:
+        log_event("nudge_card_error", error=type(e).__name__)
+        return 0
+    for row in rows.values():
+        for entry in row.get("sent", []) or []:
+            try:
+                kind, line = entry.get("kind"), entry.get("line")
+                if entry.get("answer") is not None or kind not in NUDGE_KINDS or not line:
+                    continue
+                if date.fromisoformat(str(entry.get("date"))) < today - timedelta(days=1):
+                    continue
+                send(_nudge_message(kind, entry["card"], str(line), quiet=True), ttl=NUDGE_CARD_TTL_S)
+                n += 1
+            except Exception as e:
+                log_event("nudge_card_error", error=type(e).__name__)
     return n
+
+
+def run_nudge_tap(card_id: str, answer: str) -> tuple[bool, str, str, bool, dict | None, str | None]:
+    """A signed phone tap on a reminder card. yes = Done, no = Snooze, drop = Not needed.
+    Unknown, answered or finished cards are refused. Same tuple shape as run_tap."""
+    from datetime import date
+    from . import hands_spoken, nudges
+    refuse = lambda t: (False, t, t, False, None, hands_spoken.cap(t, "I could not do that."))
+    act = NUDGE_ANSWERS.get(answer)
+    found = _find_nudge_card(brain_root(), card_id)
+    if act is None or found is None:
+        return refuse("That reminder card is old.")
+    nid, row, entry = found
+    if entry.get("answer") is not None or row.get("state") != "active":
+        return refuse("That reminder card is old.")
+    try:
+        nudges.answer_card(brain_root(), nid, card_id, act, date.today())
+    except Exception as e:
+        log_event("nudge_card_error", error=type(e).__name__)
+        return refuse("I could not update that reminder.")
+    line = {"done": "Marked done.", "snooze": "Snoozed.", "drop": "Dropped. Not needed."}[act]
+    return True, line, line, False, None, hands_spoken.cap(line, "")
 
 
 def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
@@ -778,13 +897,17 @@ def _drain_locked(wait: int, runner=None, tapper=None) -> dict:
             _CURRENT.private = False
             if msg.get("tap") is not True:  # only a tap on the card counts; words never do
                 ok, line, say = False, "Tap Send on the card.", "Tap Send on the card."
-            elif not isinstance(card_id, str) or not _CARD_ID.match(card_id) or answer not in ("yes", "no"):
+            elif (not isinstance(card_id, str) or not _CARD_ID.match(card_id)
+                  or answer not in ("yes", "no", "drop")
+                  or (answer == "drop" and not has_nudge_card(brain_root(), card_id))):
                 ok, line, say = False, "Bad confirm message.", "That confirm was not valid."
             else:
                 try:
                     _CURRENT.seq = seq  # the message number is the run-once id: two taps never share one
                     from . import builds as _builds
-                    if _builds.has_card(brain_root(), card_id):  # a build card: no model, no hands
+                    if has_nudge_card(brain_root(), card_id):  # a reminder card: no model, no hands
+                        out = run_nudge_tap(card_id, answer)
+                    elif _builds.has_card(brain_root(), card_id):  # a build card: no model, no hands
                         out = run_build_tap(card_id, answer)
                     else:
                         out = tapper(card_id, answer)
