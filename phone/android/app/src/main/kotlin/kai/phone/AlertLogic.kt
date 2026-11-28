@@ -8,6 +8,7 @@ object AlertLogic {
     const val DONE_TEXT = "Your job finished"
     const val FAIL_TEXT = "A job failed"
     const val CALL_TEXT = "Kai is calling"
+    const val NUDGE_TEXT = "Kai has a reminder"
     /** A message older than this (after a long outage) is stale: the notification shows, the phone stays quiet. */
     const val MAX_AGE_S = 15 * 60L
     const val MIN_VOLUME_PERCENT = 50
@@ -24,7 +25,7 @@ object AlertLogic {
 
     /** The only texts the phone will speak. The topic is public ntfy.sh, so a stranger who learned it could post
      *  anything. Speaking only these three fixed texts means a stranger cannot make the phone say arbitrary words. */
-    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT, FAIL_TEXT, CALL_TEXT)
+    private val KNOWN = setOf(ASK_TEXT, DONE_TEXT, FAIL_TEXT, CALL_TEXT, NUDGE_TEXT)
 
     /** The topic goes into a URL path. Letters, digits, dash and underscore only. */
     fun validTopic(t: String?): Boolean = t != null && Regex("^[A-Za-z0-9_-]{8,64}$").matches(t)
