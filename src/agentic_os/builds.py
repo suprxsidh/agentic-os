@@ -318,7 +318,8 @@ def claude_sandbox_rules() -> list[str]:
         f'(allow file-read* file-write* (subpath "{q(home / ".claude")}"))',
         f'(allow file-read* file-write* (regex #"^{_re_escape_sbpl(home)}/\\.claude\\.json"))',
         f'(allow file-read* (subpath "{q(home / ".local/share/claude")}"))',
-        f'(allow file-read* file-write* (subpath "{q(home / "Library/Keychains")}"))',
+        # Read-only: claude reads its login; a build must not rewrite keychains.
+        f'(allow file-read* (subpath "{q(home / "Library/Keychains")}"))',
         f'(allow file-read* file-write* (subpath "{q(home / "Library/Caches/claude-cli-nodejs")}"))',
         # claude keeps its own scratch dir here, whatever TMPDIR says.
         f'(allow file-read* file-write* (subpath "/private/tmp/claude-{os.getuid()}"))',
