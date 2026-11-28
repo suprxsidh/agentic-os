@@ -300,3 +300,11 @@ Menu-bar personal assistant (Python daemon `agentd`) that reads/writes Suprasidh
 - Python test steps use `python -m pytest <file>` with the project's own .venv, read-only (`project_python_read_rules`). Never ask for `uv`, scripts or venv paths. Use `node <file>`, never `node --test`.
 - A failed job blocks new builds for its project. Close it (status stopped) by hand until a close tool exists.
 - Never run adb with the phone unplugged. Tap coordinates: screenshot is 900x2000, real screen 1260x2800 (multiply by 1.4).
+
+## Live-run constraints (2026-11-28)
+- agentd runs under launchd with PATH `/usr/bin:/bin:/usr/sbin:/sbin`. Homebrew tools (adb, terminal-notifier) fail unless the code adds `/opt/homebrew/bin` (`hands_tools.ensure_tool_path`, `mac_gradle._adb`). Restart agentd after Mac phone code changes: `launchctl kickstart -k gui/$(id -u)/com.suprasidh.agentd`.
+- Every `claude` run goes through two local proxies: rolling-context `:5588`, then headroom `:8787`. If either is down, builds fail at $0 with ECONNREFUSED or 502. Start: `bash ~/.rolling-context/hooks/start-proxy.sh`, then `headroom proxy --intercept-tool-results --memory`.
+- A build worktree lacks `phone/android/app/libs/*.aar`, `app/src/main/assets/vits-piper*` and `local.properties`. Copy them from main before any Gradle run, or Gradle times out downloading.
+- Kai's Mac route cannot answer a build question. Call `builds.answer_question(brain, project, job_id, text)` from `.venv` Python instead. Builds that ask to run Gradle or install an APK get "No, I do that" and one final answer.
+- Run phone Python tests from the main checkout. The same tests run from a worktree path fail on shared state.
+- A new APK needs `app/libs`, then `./gradlew assembleDebug`, then `adb install -r` (pairing survives). Phone must be unlocked to see it.
