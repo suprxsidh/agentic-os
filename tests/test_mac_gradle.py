@@ -234,3 +234,62 @@ def test_adb_is_found_even_when_path_is_short(monkeypatch):
     monkeypatch.delenv("ANDROID_HOME", raising=False)
     monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
     assert mg._adb() == "/opt/homebrew/bin/adb"
+
+
+# ---- changed build files card -----------------------------------------------------------------
+
+@pytest.mark.parametrize("rel,expected", [
+    ("phone/android/build.gradle.kts", True), ("phone/android/app/build.gradle", True),
+    ("phone/android/gradlew", True), ("phone/android/gradle/wrapper/gradle-wrapper.jar", True),
+    ("phone/android/buildSrc/src/Main.kt", True), ("phone/android/gradle/libs.versions.toml", True),
+    ("phone/android/gradle.properties", True), ("phone/android/app/src/Main.kt", False),
+    ("src/agentic_os/mac_gradle.py", False)])
+def test_is_build_file(rel, expected):
+    assert mg.is_build_file(rel) is expected
+
+
+def test_card_lists_changed_build_files(env, monkeypatch):
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: ["phone/android/build.gradle.kts"])
+    mg.propose(env.brain, "demo", "apk", NOW)
+    card = mg.pending_cards(env.brain, NOW)[0]
+    assert "phone/android/build.gradle.kts" in card["text"] and "no sandbox" in card["text"]
+
+
+def test_card_says_when_none_or_unknown(env, monkeypatch):
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: [])
+    mg.propose(env.brain, "demo", "test", NOW)
+    assert "No Gradle build files changed" in mg.pending_cards(env.brain, NOW)[0]["text"]
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: None)
+    mg.propose(env.brain, "demo", "apk", NOW + 1)
+    assert "could not check" in mg.pending_cards(env.brain, NOW + 1)[0]["text"]
+
+
+def test_tap_refused_when_build_files_change_after_card(env, monkeypatch):
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: ["build.gradle"])
+    mg.propose(env.brain, "demo", "apk", NOW)
+    mg.pending_cards(env.brain, NOW)
+    cid, _ = card_of(env, "apk_build")
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: ["build.gradle", "settings.gradle"])
+    ok, line, _, _ = mg.answer(env.brain, cid, "yes", "t", NOW, spawn=sync)
+    assert not ok and "changed after the card" in line and env.calls == []
+    assert card_of(env, "apk_build")[1]["used"] is True
+
+
+def test_tap_runs_when_build_files_unchanged(env, monkeypatch):
+    monkeypatch.setattr(mg, "changed_build_files", lambda job: ["build.gradle"])
+    mg.propose(env.brain, "demo", "test", NOW)
+    mg.pending_cards(env.brain, NOW)
+    cid, _ = card_of(env, "apk_build")
+    ok, *_ = mg.answer(env.brain, cid, "yes", "t", NOW, spawn=sync)
+    assert ok and len(env.calls) == 1
+
+
+def test_changed_build_files_reads_git(tmp_path, monkeypatch):
+    out = {"rev-parse": "abc\n", "merge-base": "base\n",
+           "diff": "src/x.py\nphone/android/app/build.gradle.kts\n",
+           "status": " M phone/android/gradlew\n?? notes.md\n"}
+    monkeypatch.setattr(builds, "_git_out", lambda wt, *a: out[a[0]])
+    job = builds.Job(id="j", project="demo", request="r", status="finished", worktree=str(tmp_path))
+    assert mg.changed_build_files(job) == ["phone/android/app/build.gradle.kts", "phone/android/gradlew"]
+    monkeypatch.setattr(builds, "_git_out", lambda wt, *a: None)
+    assert mg.changed_build_files(job) is None
