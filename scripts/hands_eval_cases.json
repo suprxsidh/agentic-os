@@ -2252,5 +2252,48 @@
     }
    }
   }
+ },
+ {
+  "id": "n01",
+  "say": "remind me to plan a full scale workout gameplan by new years",
+  "group": "smart reminders",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ],
+   "args_contain": {
+    "reminder": {
+     "deadline": "2026-12-31"
+    }
+   }
+  }
+ },
+ {
+  "id": "n02",
+  "say": "remind me to book the dentist before the end of next week, it is a quick job",
+  "group": "smart reminders",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ],
+   "args_contain": {
+    "reminder": {
+     "effort": "S"
+    }
+   }
+  }
+ },
+ {
+  "id": "n03",
+  "say": "remind me in ten minutes to check the oven",
+  "group": "smart reminders",
+  "split": "tune",
+  "expect": {
+   "tools": [
+    "reminder"
+   ]
+  }
  }
 ]
