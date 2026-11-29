@@ -271,3 +271,179 @@ def test_slow_log_line_has_counters(monkeypatch, capsys):
     pl._post("/send", {}, relay="https://r.example")
     line = [ln for ln in capsys.readouterr().err.splitlines() if "phone relay slow" in ln][0]
     assert "fresh_clients " in line and "calls " in line
+
+
+# ---------- block 1: prefer the last good server address ----------
+
+def _local_relay():
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            b = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("content-length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_dead_address_first_is_skipped_once_good_one_is_known(monkeypatch, capsys):
+    import socket
+    real = socket.create_connection
+    tried = []
+
+    def fake(address, timeout=None, source_address=None, **kw):
+        host, port = address
+        if host == "relay.test":      # DNS order: dead address first, as Python would try it
+            for ip in ("203.0.113.9", "127.0.0.1"):
+                try:
+                    return fake((ip, port), timeout, source_address)
+                except OSError:
+                    continue
+            raise OSError("no address")
+        tried.append(host)
+        if host == "203.0.113.9":
+            time.sleep(0.4)
+            raise socket.timeout("timed out")
+        return real((host, port), timeout, source_address)
+
+    monkeypatch.setattr(socket, "create_connection", fake)
+    pl._preferred_addr.clear()
+    srv = _local_relay()
+    url = f"http://relay.test:{srv.server_address[1]}"
+    try:
+        t0 = time.monotonic()
+        assert pl._post("/ack", {}, relay=url) == {"ok": True}
+        first = time.monotonic() - t0
+        assert pl._preferred_addr.get("relay.test") == "127.0.0.1"
+        assert "phone relay address: relay.test None -> 127.0.0.1" in capsys.readouterr().err
+        pl._reset_client()                       # a brand-new connection
+        tried.clear()
+        t0 = time.monotonic()
+        assert pl._post("/ack", {}, relay=url) == {"ok": True}
+        assert time.monotonic() - t0 < 0.3
+        assert "203.0.113.9" not in tried
+        assert first >= 0.4                      # the first call after a restart pays for the dead address
+    finally:
+        srv.shutdown()
+        pl._preferred_addr.clear()
+
+
+def test_no_address_learned_without_a_network_stream(monkeypatch):
+    pl._preferred_addr.clear()
+    _install(monkeypatch, lambda req: httpx.Response(200, json={}))   # mock transport: no network_stream
+    pl._post("/ack", {}, relay="https://r.example")
+    assert pl._preferred_addr == {}
+
+
+# ---------- block 2: thread safety ----------
+
+def _fake_pair(monkeypatch):
+    state = {"send_seq": 0, "relay": "https://r.example"}
+    rows = []
+    monkeypatch.setattr(pl, "_paired", lambda: dict(state))
+    monkeypatch.setattr(pl, "_save_pair", lambda p: state.update(p))
+    monkeypatch.setattr(pl, "seal", lambda pair, msg, seq, ttl: {"seq": seq})
+    monkeypatch.setattr(pl, "log_event", lambda kind, **f: rows.append((kind, f)))
+    return rows
+
+
+def test_409_counted_as_delivered_logs_the_seq(monkeypatch):
+    rows = _fake_pair(monkeypatch)
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow", request=req)
+        return httpx.Response(409, json={"error": "seq not above last"})
+
+    _install(monkeypatch, handler)
+    pl._post("/send", {"seq": 7}, timeout=6, relay="https://r.example")
+    assert ("send_duplicate_ok", {"seq": 7}) in rows
+
+
+def test_concurrent_sends_during_resets_lose_no_seq(monkeypatch):
+    import json
+    import threading
+    rows = _fake_pair(monkeypatch)
+    seen, errors = [], []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["seq"])
+        return httpx.Response(200, json={"ok": True})
+
+    _install(monkeypatch, handler)
+    stop = threading.Event()
+
+    def sender():
+        try:
+            for _ in range(25):
+                pl.send({"type": "reply"})
+        except Exception as e:      # noqa: BLE001
+            errors.append(e)
+
+    def resetter():
+        while not stop.is_set():
+            pl._reset_client()
+            time.sleep(0.001)
+
+    r = threading.Thread(target=resetter)
+    r.start()
+    ts = [threading.Thread(target=sender) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    stop.set()
+    r.join()
+    assert errors == []
+    assert seen == list(range(1, 51))           # none lost, none out of order
+    assert [f["seq"] for k, f in rows if k == "sent"] == list(range(1, 51))
+
+
+def test_failed_send_logs_its_seq(monkeypatch):
+    rows = _fake_pair(monkeypatch)
+
+    def handler(req):
+        raise httpx.ConnectError("down", request=req)
+
+    _install(monkeypatch, handler)
+    with pytest.raises(httpx.ConnectError):
+        pl.send({"type": "reply"})
+    assert any(k == "send_failed" and f["seq"] == 1 for k, f in rows)
+
+
+def test_closed_client_runtimeerror_retries_on_new_client(monkeypatch):
+    class Dead:
+        def request(self, *a, **k):
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+
+        def close(self):
+            pass
+
+    good = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True})))
+    clients = [Dead(), good]
+    monkeypatch.setattr(pl, "_make_client", lambda: clients.pop(0))
+    assert pl._post("/ack", {}, relay="https://r.example") == {"ok": True}
+
+
+def test_tick_survives_runtimeerror(monkeypatch):
+    monkeypatch.setattr(pl, "load_pair", lambda: {"state": "paired"})
+
+    def boom(**kw):
+        raise RuntimeError("client closed")
+
+    monkeypatch.setattr(pl, "drain", boom)
+    assert "RuntimeError" in pl.tick()["error"]

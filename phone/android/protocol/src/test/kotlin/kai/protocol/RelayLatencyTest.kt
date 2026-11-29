@@ -17,6 +17,7 @@ class RelayLatencyTest {
     private val url = "http://127.0.0.1:${server.address.port}"
     private val hits = AtomicInteger()
     @Volatile private var hangFirst = false
+    @Volatile private var storedThenDup = false   // first call stored but times out; retry gets 409
     private val lines = CopyOnWriteArrayList<String>()
     private val relay = RelayClient(latencyLog = { lines.add(it) })
 
@@ -25,10 +26,11 @@ class RelayLatencyTest {
         server.createContext("/send") { ex ->
             ex.requestBody.readBytes()
             val n = hits.incrementAndGet()
-            if (hangFirst && n == 1) Thread.sleep(8_000)
-            val b = """{"ok":true}""".toByteArray()
+            if ((hangFirst || storedThenDup) && n == 1) Thread.sleep(8_000)
+            val dup = storedThenDup && n >= 2
+            val b = (if (dup) """{"error":"duplicate"}""" else """{"ok":true}""").toByteArray()
             try {
-                ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+                ex.sendResponseHeaders(if (dup) 409 else 200, b.size.toLong()); ex.responseBody.use { it.write(b) }
             } catch (_: java.io.IOException) {}  // client gave up on the hung call
         }
         server.start()
@@ -42,6 +44,14 @@ class RelayLatencyTest {
         assertEquals(1, lines.size)
         val m = Regex("""post path=/send ms=(\d+) attempt=1 result=ok""").matchEntire(lines[0])
         assertTrue(m != null, "bad line: ${lines[0]}")
+    }
+
+    @Test fun retryGets409AfterFirstCallStoredIsTreatedAsDelivered() {
+        storedThenDup = true
+        val out = relay.post(url, "/send", JsonObject())   // must not throw
+        assertTrue(out["ok"].asBoolean)
+        assertEquals(2, lines.size)
+        assertTrue(Regex("""post path=/send ms=\d+ attempt=2 result=duplicate_ok""").matches(lines[1]), lines[1])
     }
 
     @Test fun hungFirstCallRetriesOnFreshConnectionUnderSixSeconds() {
