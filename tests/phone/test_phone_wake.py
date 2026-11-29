@@ -29,9 +29,10 @@ def test_tick_quiet_when_unpaired(mac_dir):
 
 def test_tick_returns_error_and_never_raises(mac_dir, monkeypatch):
     _paired(mac_dir)
-    def boom(*a, **k):
-        raise httpx.ConnectError("no network")
-    monkeypatch.setattr(pl.httpx, "get", boom)
+    def boom(req):
+        raise httpx.ConnectError("no network", request=req)
+    monkeypatch.setattr(pl, "_make_client", lambda: httpx.Client(transport=httpx.MockTransport(boom)))
+    pl._reset_client()
     out = pl.tick()
     assert out and "ConnectError" in out["error"]
 
@@ -59,10 +60,11 @@ def test_paired_calls_use_the_pair_relay_not_env(mac_dir, monkeypatch):
     _paired(mac_dir, relay="https://pair-relay.example")
     monkeypatch.setenv("PHONE_RELAY_URL", "https://stale-env.example")
     seen = []
-    class R:
-        status_code = 200
-        def json(self): return {"ok": True}
-    monkeypatch.setattr(pl.httpx, "post", lambda url, **k: (seen.append(url), R())[1])
+    def handler(req):
+        seen.append(str(req.url))
+        return httpx.Response(200, json={"ok": True})
+    monkeypatch.setattr(pl, "_make_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    pl._reset_client()
     pl._ack(pl._paired(), 3)
     assert seen == ["https://pair-relay.example/ack"]
 

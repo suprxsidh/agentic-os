@@ -190,9 +190,74 @@ def open_envelope(pair: dict, env: dict) -> dict:
 
 # ---------- relay calls ----------
 
-def _post(path: str, body: dict, timeout: float = 15, relay: str | None = None) -> dict:
-    """POST to the relay. Paired calls pass the pair's own relay, so a stale env never wins."""
-    r = httpx.post((relay or relay_url()).rstrip("/") + path, json=body, timeout=timeout)
+CONNECT_TIMEOUT_S = 3
+CONNECT_TRIES = 3          # first try plus 2 retries
+SLOW_TRY_S = 2.0
+_client: httpx.Client | None = None
+_client_lock = threading.Lock()
+
+
+def _make_client() -> httpx.Client:
+    # Short keep-alive: a pooled socket the relay already closed would fail on reuse.
+    return httpx.Client(limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=20))
+
+
+def _get_client() -> httpx.Client:
+    global _client
+    with _client_lock:
+        if _client is None:
+            _client = _make_client()
+        return _client
+
+
+def _reset_client() -> None:
+    global _client
+    with _client_lock:
+        old, _client = _client, None
+    if old is not None:
+        try:
+            old.close()
+        except Exception:
+            pass
+
+
+def _slow_log(path: str, ms: int, attempt: int, result: str) -> None:
+    print(f"phone relay slow: {path} {ms} ms try {attempt} {result}", file=sys.stderr, flush=True)
+
+
+def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) -> httpx.Response:
+    """One relay call on the shared client. Connect timeout 3 s. A connect error or connect
+    timeout retries on a fresh client, up to CONNECT_TRIES tries. Any other transport error
+    resets the client and is raised. Each try over 2 s is logged."""
+    timeout = httpx.Timeout(read_timeout, connect=CONNECT_TIMEOUT_S)
+    for attempt in range(1, CONNECT_TRIES + 1):
+        t0 = time.monotonic()
+        try:
+            r = _get_client().request(method, url, timeout=timeout, **kw)
+        except httpx.TransportError as e:
+            ms = int((time.monotonic() - t0) * 1000)
+            if ms > SLOW_TRY_S * 1000:
+                _slow_log(path, ms, attempt, type(e).__name__)
+            _reset_client()
+            if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) and attempt < CONNECT_TRIES:
+                continue
+            raise
+        ms = int((time.monotonic() - t0) * 1000)
+        if ms > SLOW_TRY_S * 1000:
+            _slow_log(path, ms, attempt, f"ok {r.status_code}")
+        return r
+    raise AssertionError("unreachable")
+
+
+def _post(path: str, body: dict, timeout: float = 15, relay: str | None = None,
+          pooled: bool = True) -> dict:
+    """POST to the relay. Paired calls pass the pair's own relay, so a stale env never wins.
+    Pairing calls pass pooled=False and keep a plain one-shot request."""
+    url = (relay or relay_url()).rstrip("/") + path
+    if pooled:
+        r = _relay_request("POST", url, path, timeout, json=body)
+    else:
+        r = httpx.post(url, json=body, timeout=timeout)
     try:
         data = r.json()
     except ValueError:
@@ -219,7 +284,7 @@ def pair_begin(url: str | None = None) -> dict:
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     sig = _signed("pair-start", pair_id, sign_pk, box_pk, token_hash)
     _post("/pair/start", {"pair_id": pair_id, "op": "create", "mac_sign": sign_pk, "mac_box": box_pk,
-                          "token_hash": token_hash, "sig": sig}, relay=relay)
+                          "token_hash": token_hash, "sig": sig}, relay=relay, pooled=False)
     _save_pair({"relay": relay, "pair_id": pair_id, "state": "pending",
                 "send_seq": 0, "last_seen_seq": 0})
     return {"relay": relay, "pair_id": pair_id, "token": token, "sign": sign_pk, "box": box_pk}
@@ -235,7 +300,7 @@ def pair_wait(timeout: float = 120, interval: float = 2) -> tuple[str, str] | No
         ts = int(time.time())
         data = _post("/pair/start", {"pair_id": pair["pair_id"], "op": "check", "ts": ts,
                                       "sig": _signed("pair-check", pair["pair_id"], ts)},
-                     relay=pair.get("relay"))
+                     relay=pair.get("relay"), pooled=False)
         if data.get("state") == "paired" and data.get("phone_sign"):
             return data["phone_sign"], data["phone_box"]
         time.sleep(interval)
@@ -316,7 +381,7 @@ def send(message: dict, ttl: int = DEFAULT_TTL_S, private: bool = False) -> int:
 def _poll(pair: dict, after: int, wait: int) -> list[dict]:
     ts = int(time.time())
     sig = _signed("poll", pair["pair_id"], "mac", after, ts)
-    r = httpx.get(pair["relay"] + "/poll", timeout=POLL_URL_TIMEOUT_S, params={
+    r = _relay_request("GET", pair["relay"] + "/poll", "/poll", POLL_URL_TIMEOUT_S, params={
         "pair": pair["pair_id"], "from": "mac", "after": after, "ts": ts, "wait": wait, "sig": sig})
     if r.status_code != 200:
         raise PhoneError(f"relay /poll refused: {r.status_code}")
