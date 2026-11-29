@@ -2,6 +2,7 @@ package kai.protocol
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -38,11 +39,22 @@ class PairPayload(val relay: String, val pairId: String, val token: String,
     }
 }
 
+/** One line to logcat (tag KaiLatency) on Android; stdout elsewhere. Reflection keeps this module pure JVM. */
+fun defaultLatencyLog(line: String) {
+    try {
+        Class.forName("android.util.Log").getMethod("i", String::class.java, String::class.java)
+            .invoke(null, "KaiLatency", line)
+    } catch (e: Throwable) {
+        println("KaiLatency $line")
+    }
+}
+
 /** Thin HTTP layer over the relay. Blocking; call off the main thread. */
 class RelayClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
         .callTimeout(40, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS)
         .pingInterval(10, TimeUnit.SECONDS).build(),
+    private val latencyLog: (String) -> Unit = ::defaultLatencyLog,
 ) {
     private val json = "application/json".toMediaType()
 
@@ -52,16 +64,34 @@ class RelayClient(
         if (body.isBlank()) JsonObject() else JsonParser.parseString(body).asJsonObject
     }
 
-    /** A send waits 12 s at most. A dead pooled connection (radio slept, idle) fails here, the pool is
-     *  flushed, and the same envelope goes once more on a fresh connection. The Mac drops a repeat by seq. */
+    /** Runs one post attempt and logs: path, duration ms, attempt number, ok or error type. */
+    private fun timed(path: String, attempt: Int, req: Request, client: OkHttpClient): JsonObject {
+        val t0 = System.nanoTime()
+        fun line(result: String) = latencyLog(
+            "post path=$path ms=${(System.nanoTime() - t0) / 1_000_000} attempt=$attempt result=$result")
+        try {
+            val out = exec(req, client)
+            line("ok")
+            return out
+        } catch (e: Exception) {
+            line(e.javaClass.simpleName)
+            throw e
+        }
+    }
+
+    /** First attempt waits 4 s. A dead pooled connection (radio slept, idle) fails there. The old pool is
+     *  flushed and the retry runs on a fresh ConnectionPool (evictAll skips the HTTP/2 connection the long
+     *  poll holds), waiting 12 s. The same envelope goes again; the Mac drops a repeat by seq. */
     fun post(relay: String, path: String, body: JsonObject): JsonObject {
         val req = Request.Builder().url(relay + path).post(Protocol.gson.toJson(body).toRequestBody(json)).build()
-        val quick = http.newBuilder().callTimeout(12, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        val quick = http.newBuilder().callTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).build()
         return try {
-            exec(req, quick)
+            timed(path, 1, req, quick)
         } catch (e: java.io.IOException) {
             http.connectionPool.evictAll()
-            exec(req, quick)
+            val fresh = http.newBuilder().connectionPool(ConnectionPool())
+                .callTimeout(12, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+            timed(path, 2, req, fresh)
         }
     }
 
