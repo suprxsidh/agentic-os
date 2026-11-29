@@ -197,6 +197,7 @@ KEEPALIVE_EXPIRY_S = 90    # Cloudflare closes idle connections after about 100 
 SHORT_READ_TIMEOUT_S = 6   # polls with wait=0, /send, /ack: a dead pooled socket fails fast
 _client: httpx.Client | None = None
 _client_lock = threading.Lock()
+_send_lock = threading.Lock()
 _fresh_clients = 0         # new clients built since agentd start
 _calls = 0                 # relay calls since agentd start
 
@@ -205,8 +206,56 @@ def _limits() -> httpx.Limits:
     return httpx.Limits(max_keepalive_connections=2, keepalive_expiry=KEEPALIVE_EXPIRY_S)
 
 
+_preferred_addr: dict[str, str] = {}   # relay host -> last server address that answered
+
+
+def _prefer_backend(inner):
+    """Wrap an httpcore network backend: for a relay host with a known good address, try that
+    address first. Any other host, or no known address, uses the normal DNS order."""
+    class _Prefer(type(inner)):
+        def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            ip = _preferred_addr.get(host)
+            if ip:
+                try:
+                    return super().connect_tcp(ip, port, timeout=timeout, local_address=local_address,
+                                               socket_options=socket_options)
+                except Exception:
+                    _preferred_addr.pop(host, None)   # stale: fall back to DNS order
+            return super().connect_tcp(host, port, timeout=timeout, local_address=local_address,
+                                       socket_options=socket_options)
+    try:
+        wrapped = _Prefer.__new__(_Prefer)
+        wrapped.__dict__.update(inner.__dict__)
+        return wrapped
+    except Exception:
+        return inner
+
+
 def _make_client() -> httpx.Client:
-    return httpx.Client(limits=_limits())
+    transport = httpx.HTTPTransport(limits=_limits())
+    try:
+        pool = transport._pool
+        pool._network_backend = _prefer_backend(pool._network_backend)
+    except Exception:
+        pass   # httpcore internals changed: keep the plain DNS order
+    return httpx.Client(transport=transport)
+
+
+def _learn_addr(url: str, r: httpx.Response) -> None:
+    """Remember which server address answered, for the relay host only."""
+    try:
+        host = httpx.URL(url).host
+        stream = r.extensions.get("network_stream")
+        info = stream.get_extra_info("server_addr") if stream is not None else None
+        ip = info[0] if info else None
+    except Exception:
+        return
+    if not ip or not host:
+        return
+    old = _preferred_addr.get(host)
+    if old != ip:
+        _preferred_addr[host] = ip
+        print(f"phone relay address: {host} {old} -> {ip}", file=sys.stderr, flush=True)
 
 
 def _get_client() -> httpx.Client:
@@ -218,9 +267,13 @@ def _get_client() -> httpx.Client:
         return _client
 
 
-def _reset_client() -> None:
+def _reset_client(failed: httpx.Client | None = None) -> None:
+    """Drop the shared client. With `failed`, drop it only if it is still the current one:
+    another thread may already have swapped in a new client that must not be closed."""
     global _client
     with _client_lock:
+        if failed is not None and _client is not failed:
+            return
         old, _client = _client, None
     if old is not None:
         try:
@@ -247,15 +300,24 @@ def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) 
     timeout = httpx.Timeout(read_timeout, connect=CONNECT_TIMEOUT_S)
     read_retry = read_timeout <= SHORT_READ_TIMEOUT_S
     retried_read = False
+    retried_closed = False
     for attempt in range(1, CONNECT_TRIES + 2):
         t0 = time.monotonic()
+        client = _get_client()
         try:
-            r = _get_client().request(method, url, timeout=timeout, **kw)
+            r = client.request(method, url, timeout=timeout, **kw)
+        except RuntimeError:
+            # Another thread reset (closed) this client between our get and our request.
+            if retried_closed:
+                raise
+            retried_closed = True
+            _reset_client(client)   # no-op when another thread already swapped it
+            continue
         except httpx.TransportError as e:
             ms = int((time.monotonic() - t0) * 1000)
             if ms > SLOW_TRY_S * 1000:
                 _slow_log(path, ms, attempt, type(e).__name__)
-            _reset_client()
+            _reset_client(client)
             if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) and attempt < CONNECT_TRIES:
                 continue
             if isinstance(e, _READ_RETRY_ERRORS) and read_retry and not retried_read:
@@ -267,7 +329,10 @@ def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) 
             _slow_log(path, ms, attempt, f"ok {r.status_code}")
         if retried_read and path == "/send" and r.status_code == 409:
             # The first try reached the relay before it timed out: the message is stored.
+            body = kw.get("json")
+            log_event("send_duplicate_ok", seq=body.get("seq") if isinstance(body, dict) else None)
             return httpx.Response(200, json={"ok": True})
+        _learn_addr(url, r)
         return r
     raise AssertionError("unreachable")
 
@@ -391,14 +456,22 @@ def _loggable(message: dict, private: bool = False) -> dict:
 
 
 def send(message: dict, ttl: int = DEFAULT_TTL_S, private: bool = False) -> int:
-    pair = _paired()
-    pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
-    _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
-    env = seal(pair, message, pair["send_seq"], ttl)
-    _post("/send", env, timeout=SHORT_READ_TIMEOUT_S, relay=pair.get("relay"))
-    log_event("sent", seq=pair["send_seq"], type=message.get("type"),
-              message=_loggable(message, private=message.get("type") == "reply" and (private or _wa_pending())))
-    return pair["send_seq"]
+    # One send at a time: seq increment, post and log stay in order, so a later seq
+    # never reaches the relay ahead of an earlier one that is still posting.
+    with _send_lock:
+        pair = _paired()
+        pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
+        seq = pair["send_seq"]
+        _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
+        env = seal(pair, message, seq, ttl)
+        try:
+            _post("/send", env, timeout=SHORT_READ_TIMEOUT_S, relay=pair.get("relay"))
+        except Exception as e:
+            log_event("send_failed", seq=seq, type=message.get("type"), error=type(e).__name__)
+            raise
+        log_event("sent", seq=seq, type=message.get("type"),
+                  message=_loggable(message, private=message.get("type") == "reply" and (private or _wa_pending())))
+        return seq
 
 
 def _poll(pair: dict, after: int, wait: int) -> list[dict]:
@@ -513,7 +586,7 @@ def tick() -> dict | None:
         return out
     except DrainBusy:
         return None
-    except (PhoneError, httpx.HTTPError, OSError, ValueError) as e:
+    except (PhoneError, httpx.HTTPError, OSError, ValueError, RuntimeError) as e:
         return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 

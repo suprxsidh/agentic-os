@@ -73,6 +73,14 @@ class RelayClient(
             val out = exec(req, client)
             line("ok")
             return out
+        } catch (e: RelayException) {
+            if (attempt == 2 && e.status == 409) {
+                // Attempt 1 reached the relay before it timed out: the message is stored.
+                line("duplicate_ok")
+                return JsonObject().apply { addProperty("ok", true) }
+            }
+            line(e.javaClass.simpleName)
+            throw e
         } catch (e: Exception) {
             line(e.javaClass.simpleName)
             throw e
@@ -91,7 +99,11 @@ class RelayClient(
             http.connectionPool.evictAll()
             val fresh = http.newBuilder().connectionPool(ConnectionPool())
                 .callTimeout(12, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
-            timed(path, 2, req, fresh)
+            try {
+                timed(path, 2, req, fresh)
+            } finally {
+                fresh.connectionPool.evictAll()   // the retry pool is private: close its sockets
+            }
         }
     }
 
