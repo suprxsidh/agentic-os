@@ -293,7 +293,11 @@ def _local_relay():
         def log_message(self, *a):
             pass
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    except PermissionError:
+        import pytest
+        pytest.skip("sandbox does not allow binding a local socket")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
