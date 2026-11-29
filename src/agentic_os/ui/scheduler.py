@@ -89,6 +89,7 @@ class KaiScheduler(NSObject):
 
 ROUTINE_CHECK_INTERVAL_SECONDS = 60.0
 WAKE_SETTLE_SECONDS = 15.0
+STARTUP_CHECK_SECONDS = 10.0
 
 
 def _main_thread_countdown(seconds, on_result) -> None:
@@ -128,6 +129,11 @@ class RoutineScheduler(NSObject):
 
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             ROUTINE_CHECK_INTERVAL_SECONDS, self, "checkRoutine:", None, True
+        )
+        # First check soon after login. If Wi-Fi is not up yet it says "not-office"
+        # and the 60 s timer retries.
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            STARTUP_CHECK_SECONDS, self, "checkRoutine:", None, False
         )
         NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
             self, "didWake:", "NSWorkspaceDidWakeNotification", None
