@@ -25,7 +25,11 @@ RELAY_DIR = ROOT / "phone" / "relay"
 
 def _free_port():
     s = socket.socket()
-    s.bind(("127.0.0.1", 0))
+    try:
+        s.bind(("127.0.0.1", 0))
+    except PermissionError:
+        s.close()
+        pytest.skip("sandbox does not allow binding a local socket")
     p = s.getsockname()[1]
     s.close()
     return p
