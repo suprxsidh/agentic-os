@@ -193,20 +193,28 @@ def open_envelope(pair: dict, env: dict) -> dict:
 CONNECT_TIMEOUT_S = 3
 CONNECT_TRIES = 3          # first try plus 2 retries
 SLOW_TRY_S = 2.0
+KEEPALIVE_EXPIRY_S = 90    # Cloudflare closes idle connections after about 100 s
+SHORT_READ_TIMEOUT_S = 6   # polls with wait=0, /send, /ack: a dead pooled socket fails fast
 _client: httpx.Client | None = None
 _client_lock = threading.Lock()
+_fresh_clients = 0         # new clients built since agentd start
+_calls = 0                 # relay calls since agentd start
+
+
+def _limits() -> httpx.Limits:
+    return httpx.Limits(max_keepalive_connections=2, keepalive_expiry=KEEPALIVE_EXPIRY_S)
 
 
 def _make_client() -> httpx.Client:
-    # Short keep-alive: a pooled socket the relay already closed would fail on reuse.
-    return httpx.Client(limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=20))
+    return httpx.Client(limits=_limits())
 
 
 def _get_client() -> httpx.Client:
-    global _client
+    global _client, _fresh_clients
     with _client_lock:
         if _client is None:
             _client = _make_client()
+            _fresh_clients += 1
         return _client
 
 
@@ -222,15 +230,24 @@ def _reset_client() -> None:
 
 
 def _slow_log(path: str, ms: int, attempt: int, result: str) -> None:
-    print(f"phone relay slow: {path} {ms} ms try {attempt} {result}", file=sys.stderr, flush=True)
+    print(f"phone relay slow: {path} {ms} ms try {attempt} {result} "
+          f"fresh_clients {_fresh_clients} calls {_calls}", file=sys.stderr, flush=True)
+
+
+_READ_RETRY_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
 
 
 def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) -> httpx.Response:
     """One relay call on the shared client. Connect timeout 3 s. A connect error or connect
-    timeout retries on a fresh client, up to CONNECT_TRIES tries. Any other transport error
-    resets the client and is raised. Each try over 2 s is logged."""
+    timeout retries on a fresh client, up to CONNECT_TRIES tries. A read error on a short
+    call (read_timeout <= SHORT_READ_TIMEOUT_S) retries once on a fresh client. Any other
+    transport error resets the client and is raised. Each try over 2 s is logged."""
+    global _calls
+    _calls += 1
     timeout = httpx.Timeout(read_timeout, connect=CONNECT_TIMEOUT_S)
-    for attempt in range(1, CONNECT_TRIES + 1):
+    read_retry = read_timeout <= SHORT_READ_TIMEOUT_S
+    retried_read = False
+    for attempt in range(1, CONNECT_TRIES + 2):
         t0 = time.monotonic()
         try:
             r = _get_client().request(method, url, timeout=timeout, **kw)
@@ -241,10 +258,16 @@ def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) 
             _reset_client()
             if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) and attempt < CONNECT_TRIES:
                 continue
+            if isinstance(e, _READ_RETRY_ERRORS) and read_retry and not retried_read:
+                retried_read = True
+                continue
             raise
         ms = int((time.monotonic() - t0) * 1000)
         if ms > SLOW_TRY_S * 1000:
             _slow_log(path, ms, attempt, f"ok {r.status_code}")
+        if retried_read and path == "/send" and r.status_code == 409:
+            # The first try reached the relay before it timed out: the message is stored.
+            return httpx.Response(200, json={"ok": True})
         return r
     raise AssertionError("unreachable")
 
@@ -372,7 +395,7 @@ def send(message: dict, ttl: int = DEFAULT_TTL_S, private: bool = False) -> int:
     pair["send_seq"] = int(pair.get("send_seq", 0)) + 1
     _save_pair(pair)   # save first: a burnt seq is harmless, a reused one is refused
     env = seal(pair, message, pair["send_seq"], ttl)
-    _post("/send", env, relay=pair.get("relay"))
+    _post("/send", env, timeout=SHORT_READ_TIMEOUT_S, relay=pair.get("relay"))
     log_event("sent", seq=pair["send_seq"], type=message.get("type"),
               message=_loggable(message, private=message.get("type") == "reply" and (private or _wa_pending())))
     return pair["send_seq"]
@@ -381,7 +404,8 @@ def send(message: dict, ttl: int = DEFAULT_TTL_S, private: bool = False) -> int:
 def _poll(pair: dict, after: int, wait: int) -> list[dict]:
     ts = int(time.time())
     sig = _signed("poll", pair["pair_id"], "mac", after, ts)
-    r = _relay_request("GET", pair["relay"] + "/poll", "/poll", POLL_URL_TIMEOUT_S, params={
+    read_timeout = POLL_URL_TIMEOUT_S if wait > 0 else SHORT_READ_TIMEOUT_S
+    r = _relay_request("GET", pair["relay"] + "/poll", "/poll", read_timeout, params={
         "pair": pair["pair_id"], "from": "mac", "after": after, "ts": ts, "wait": wait, "sig": sig})
     if r.status_code != 200:
         raise PhoneError(f"relay /poll refused: {r.status_code}")
@@ -391,7 +415,8 @@ def _poll(pair: dict, after: int, wait: int) -> list[dict]:
 def _ack(pair: dict, upto: int) -> None:
     ts = int(time.time())
     _post("/ack", {"pair_id": pair["pair_id"], "from": "mac", "upto": upto, "ts": ts,
-                   "sig": _signed("ack", pair["pair_id"], "mac", upto, ts)}, relay=pair.get("relay"))
+                   "sig": _signed("ack", pair["pair_id"], "mac", upto, ts)},
+          timeout=SHORT_READ_TIMEOUT_S, relay=pair.get("relay"))
 
 
 class DrainBusy(PhoneError):
