@@ -10,7 +10,7 @@ object Latency {
     /** Reply arrived from the Mac. [macTs] is the Mac's recv_ms, hands_start_ms and reply_ms, if it sent them. */
     fun replyReceived(macTs: Map<String, Long>) {
         replyMs = System.currentTimeMillis()
-        Log.i(TAG, "reply_received_ms=$replyMs mac_ts=$macTs")
+        out("reply_received_ms=$replyMs mac_ts=$macTs")
     }
 
     /** First audio sample reached the speaker for the reply above. Logs once per reply. */
@@ -19,11 +19,17 @@ object Latency {
         if (r == 0L) return
         replyMs = 0L
         val now = System.currentTimeMillis()
-        Log.i(TAG, "first_audio_ms=$now after_reply_ms=${now - r}")
+        out("first_audio_ms=$now after_reply_ms=${now - r}")
     }
 
     /** Piper model load time. [trigger] is "mic_open" (warm-up) or "first_speak" (the old path, a cold load). */
     fun piperLoaded(ms: Long, trigger: String) {
-        Log.i(TAG, "piper_load_ms=$ms trigger=$trigger")
+        out("piper_load_ms=$ms trigger=$trigger")
+    }
+
+    /** Logcat plus the app's own file log, same tag. */
+    private fun out(line: String) {
+        Log.i(TAG, line)
+        FileLog.line(TAG, line)
     }
 }

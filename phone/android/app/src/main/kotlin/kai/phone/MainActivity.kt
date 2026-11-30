@@ -131,6 +131,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FileLog.install(this)
         // No screenshots or recents thumbnails of Kai screens.
         // Screens hold pairing data, so block screenshots in release builds. Debug builds allow them.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {

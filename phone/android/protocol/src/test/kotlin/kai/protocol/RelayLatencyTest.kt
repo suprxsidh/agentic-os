@@ -58,6 +58,29 @@ class RelayLatencyTest {
         assertEquals(2, gets.get())
     }
 
+    /** File-log block 2: the settable sink gets the same line the logger gets. */
+    @Test fun extraLatencySinkReceivesTheSameLine() {
+        val sunk = CopyOnWriteArrayList<String>()
+        RelayClient.extraLatencySink = { sunk.add(it) }
+        try {
+            relay.post(url, "/send", JsonObject())
+        } finally {
+            RelayClient.extraLatencySink = null
+        }
+        assertEquals(1, sunk.size)
+        assertEquals(lines[0], sunk[0])
+    }
+
+    @Test fun throwingSinkDoesNotBreakAPost() {
+        RelayClient.extraLatencySink = { throw IllegalStateException("boom") }
+        try {
+            relay.post(url, "/send", JsonObject())
+        } finally {
+            RelayClient.extraLatencySink = null
+        }
+        assertEquals(1, lines.size)
+    }
+
     @Test fun normalCallSucceedsOnAttempt1AndLogsOneLine() {
         relay.post(url, "/send", JsonObject())
         assertEquals(1, hits.get())

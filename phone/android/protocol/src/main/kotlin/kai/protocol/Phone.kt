@@ -160,7 +160,15 @@ class PhoneClient(
         val pair = store.updatePair { it.copy(sendSeq = if (forceSeq > 0) forceSeq else it.sendSeq + 1) }
         val seq = pair.sendSeq
         val env = Protocol.buildEnvelope(keys(), pair, seq, message, now() + expiresIn)
-        relay.post(pair.relay, "/send", env.toJson())
+        val type = message["type"]?.toString() ?: "none"
+        RelayClient.event("KaiSend", "seq=$seq type=$type start_ms=${System.currentTimeMillis()}")
+        var result = "fail"
+        try {
+            relay.post(pair.relay, "/send", env.toJson())
+            result = if (relay.lastResult == "duplicate_ok") "duplicate_ok" else "ok"
+        } finally {
+            RelayClient.event("KaiSend", "seq=$seq done_ms=${System.currentTimeMillis()} result=$result")
+        }
         return seq
     }
 
@@ -185,6 +193,10 @@ class PhoneClient(
             if (env.seq <= pair.lastSeen) continue
             if (env.expires < now()) continue
             val msg = try { Protocol.openEnvelope(k, pair, env) } catch (e: ProtocolException) { continue }
+            val gotMs = System.currentTimeMillis()
+            val macTsText = Received(env.seq, null, null, msg).macTs.takeIf { it.isNotEmpty() }?.toString()
+                ?: msg["ts"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.toString() ?: "none"
+            RelayClient.event("KaiRecv", "seq=${env.seq} type=${msg["type"]?.takeIf { it.isJsonPrimitive }?.asString} mac_ts=$macTsText got_ms=$gotMs")
             pair = store.updatePair { it.copy(lastSeen = maxOf(it.lastSeen, env.seq)) }
             try { ack(pair, k) } catch (e: Exception) { /* relay keeps it; after=lastSeen skips it next poll */ }
             out += Received(env.seq, msg["type"]?.takeIf { it.isJsonPrimitive }?.asString,

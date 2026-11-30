@@ -43,7 +43,7 @@ class LevelStats {
 
     /** Writes the summary to logcat (tag KaiVoice), then resets. Same place as [Latency]. */
     fun logAndReset() {
-        summary()?.let { Log.i("KaiVoice", it) }
+        summary()?.let { Log.i("KaiVoice", it); FileLog.line("KaiVoice", it) }
         reset()
     }
 }
