@@ -8,6 +8,7 @@ Verifiers run in a background thread, after the reply, with a 3 s cap (see hands
 from __future__ import annotations
 
 import json
+import time
 from urllib.parse import quote_plus, urlparse
 
 from . import hands_mac, hands_media, hands_tools
@@ -58,6 +59,10 @@ def _sonora_playing() -> bool | None:
     return hands_tools.sonora_playing()
 
 
+RETRY_WAIT_S = 3.0  # an app can start playing a few seconds after it opens
+SLEEP = time.sleep  # tests replace this so they never really wait
+
+
 def transport(args: dict, result: str) -> str | None:
     action = args.get("action")
     if action not in ("pause", "resume"):
@@ -81,6 +86,10 @@ def transport(args: dict, result: str) -> str | None:
     if action == "pause" and playing:
         return "Sonora is still playing"
     if action == "resume" and not playing:
+        SLEEP(RETRY_WAIT_S)  # first look may be too early: look once more
+        playing = _sonora_playing()
+        if playing is None or playing:
+            return None
         return "Sonora is not playing"
     return None
 

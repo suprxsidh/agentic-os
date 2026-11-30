@@ -216,3 +216,37 @@ def test_real_verifiers_exist_for_first_tools():
         assert tool in getattr(hands, "VERIFY", {}), f"no verifier for {tool}"
         assert callable(hands.VERIFY[tool])
     assert "none" not in hands.VERIFY
+
+
+# ---- transport: one late re-check before "not playing" ----
+def _transport_fakes(monkeypatch, states):
+    from agentic_os import hands_verify
+
+    calls, sleeps = [], []
+    seq = iter(states)
+
+    def fake_playing():
+        calls.append(1)
+        return next(seq)
+
+    monkeypatch.setattr(hands_verify, "_sonora_playing", fake_playing)
+    monkeypatch.setattr(hands_verify, "SLEEP", lambda s: sleeps.append(s))
+    return hands_verify, calls, sleeps
+
+
+def test_transport_late_start_no_alert(monkeypatch):
+    hv, calls, sleeps = _transport_fakes(monkeypatch, [False, True])
+    assert hv.transport({"action": "resume"}, "ok") is None
+    assert sleeps == [3.0] and len(calls) == 2
+
+
+def test_transport_still_not_playing_alerts(monkeypatch):
+    hv, calls, sleeps = _transport_fakes(monkeypatch, [False, False])
+    assert hv.transport({"action": "resume"}, "ok") == "Sonora is not playing"
+    assert sleeps == [3.0] and len(calls) == 2
+
+
+def test_transport_playing_first_check_no_retry(monkeypatch):
+    hv, calls, sleeps = _transport_fakes(monkeypatch, [True])
+    assert hv.transport({"action": "resume"}, "ok") is None
+    assert sleeps == [] and len(calls) == 1
