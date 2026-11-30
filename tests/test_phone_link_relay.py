@@ -92,7 +92,7 @@ def test_connect_error_gives_up_after_three_tries(monkeypatch):
     assert len(calls) == 3
 
 
-def test_read_error_resets_client_without_retry(monkeypatch):
+def test_read_error_retries_once_then_resets_client(monkeypatch):
     calls = []
 
     def handler(req):
@@ -102,7 +102,7 @@ def test_read_error_resets_client_without_retry(monkeypatch):
     made = _install(monkeypatch, handler)
     with pytest.raises(httpx.ReadTimeout):
         pl._post("/send", {}, relay="https://r.example")
-    assert len(calls) == 1
+    assert len(calls) == 1 + pl.READ_RETRIES
     assert pl._client is None
     handler_ok = lambda req: httpx.Response(200, json={})
     _install(monkeypatch, handler_ok)
