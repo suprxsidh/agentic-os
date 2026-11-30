@@ -541,9 +541,35 @@ class MainActivity : FragmentActivity() {
 
     private var heardAlts: List<String> = emptyList()
 
+    /** Time, date and battery questions: answer here, no Mac. Returns false on any failure so the Mac gets the command. */
+    private fun answerLocally(text: String): Boolean {
+        try {
+            val t0 = System.nanoTime()
+            if (LocalAnswer.kindOf(text) == null) return false
+            val res = LocalAnswer.resolve(text, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), batteryPercent()) ?: return false
+            speechOut?.stop()
+            speechOut?.speak(res.text)
+            inbox.add(0, "You: $text")
+            inbox.add(0, "Kai: ${res.text}")
+            FileLog.line("KaiLocal", "answered kind=${res.kind.name.lowercase()} ms=${(System.nanoTime() - t0) / 1_000_000}")
+            return true
+        } catch (e: Exception) {
+            return false
+        }
+    }
+
+    private fun batteryPercent(): Int? {
+        val i = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return null
+        return LocalAnswer.batteryPct(
+            i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1),
+            i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1),
+        )
+    }
+
     private fun sendCommand(raw: String, alts: List<String> = emptyList(), speechEndMs: Long = 0L) {
         val text = raw.trim().take(PhoneClient.MAX_COMMAND_CHARS)
         if (text.isEmpty()) return
+        if (answerLocally(text)) return
         onIt = true
         mainHandler.removeCallbacks(stillWorking)
         mainHandler.postDelayed(stillWorking, 4000)
