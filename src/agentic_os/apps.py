@@ -308,6 +308,30 @@ def _download(root: Path, app: dict, pend: dict, today: date) -> dict:
                   choices=["Yes", "No"])
 
 
+def _team_id(app_path: Path) -> str:
+    """TeamIdentifier of a signed app, or "" when unsigned or ad-hoc signed."""
+    rc, out, err = RUN(["codesign", "-dv", "--verbose=2", str(app_path)])
+    if rc != 0:
+        return ""
+    m = re.search(r"^TeamIdentifier=(\S+)", f"{err}\n{out}", re.M)
+    return "" if not m or m.group(1) == "not" else m.group(1)
+
+
+def _check_signature(old_path: Path, built: Path) -> tuple[str | None, str]:
+    """(refusal reply or None, note to add). Runs before anything is swapped."""
+    rc, _, _ = RUN(["codesign", "--verify", "--deep", "--strict", str(built)])
+    if rc != 0:
+        return "The new version failed the signature check. Nothing changed.", ""
+    old_id = _team_id(old_path) if old_path.exists() else ""
+    new_id = _team_id(built)
+    if not old_id:
+        return None, " The installed app is ad-hoc signed, so I could only check the new file's signature, not who made it."
+    if new_id != old_id:
+        return (f"The new version is signed by team {new_id or 'none'}, but the installed app is "
+                f"signed by team {old_id}. Nothing changed."), ""
+    return None, ""
+
+
 def _replace(root: Path, app: dict, pend: dict, today: date) -> dict:
     f = Path(pend["file"])
     old_path = Path(app["app_path"])
@@ -332,6 +356,9 @@ def _replace(root: Path, app: dict, pend: dict, today: date) -> dict:
         built = next(iter(sorted(new_dir.glob("*.app"))), None)
         if built is None:
             return _reply("No .app inside the download. Nothing changed.")
+        refuse, sig_note = _check_signature(old_path, built)
+        if refuse:
+            return _reply(refuse)
         backup = root / "_app-backup" / today.isoformat()
         backup.mkdir(parents=True, exist_ok=True)
         dest = backup / old_path.name
@@ -351,7 +378,7 @@ def _replace(root: Path, app: dict, pend: dict, today: date) -> dict:
         shutil.rmtree(new_dir, ignore_errors=True)
         shutil.rmtree(f.parent, ignore_errors=True)
     res = _finish(root, app, pend["from"], pend["to"], pend["quote"], today, 0, "")
-    res["note"] += f" Old app is in {backup}."
+    res["note"] += f" Old app is in {backup}.{sig_note}"
     return res
 
 

@@ -209,6 +209,7 @@ def test_github_two_yes_flow(env):
         make_app(out, "Ghapp", "1.2.0")
     stub.on(["ditto", "-x", "-k"], effect=unzip)
     stub.on(["open", "-a"], rc=0)
+    stub.on(["codesign"], rc=0)
     r3 = ask(brain, "yes")
     assert "Ghapp is now 1.2.0 (was 1.0.0)" in r3["note"]
     backups = list((brain / "_app-backup").rglob("Ghapp.app"))
@@ -264,3 +265,86 @@ def test_find_app_is_exact_not_a_text_search(env):
     reg = apps.load_apps(brain)
     assert apps.find_app(reg, "Sonora")["name"] == "Sonora"
     assert apps.find_app(reg, "update sonora please") is None
+
+
+# ---- signature check before the swap ----
+def _to_replace(env):
+    brain, stub, tmp = env
+    rel = {"tagName": "v1.2.0", "publishedAt": "x", "assets": [{"name": "Ghapp.zip"}]}
+    stub.on(["gh", "release", "view"], out=json.dumps(rel))
+    ask(brain, "update ghapp")
+
+    def download():
+        d = Path(stub.calls[-1][stub.calls[-1].index("--dir") + 1])
+        (d / "Ghapp.zip").write_bytes(b"x" * 1000)
+    stub.on(["gh", "release", "download"], effect=download)
+    ask(brain, "yes")
+    stub.on(["ditto", "-x", "-k"], effect=lambda: make_app(Path(stub.calls[-1][-1]), "Ghapp", "1.2.0"))
+    stub.on(["open", "-a"], rc=0)
+    return brain, stub, tmp
+
+
+class SigStub(Stub):
+    def __init__(self, old_id, new_id, verify_rc=0):
+        super().__init__()
+        self.old_id, self.new_id, self.verify_rc = old_id, new_id, verify_rc
+
+    def __call__(self, cmd, timeout=0):
+        if cmd[:2] == ["codesign", "-dv"]:
+            self.calls.append(list(cmd))
+            i = self.new_id if "kai-app-new-" in cmd[-1] else self.old_id
+            return (0, "", f"TeamIdentifier={i or 'not set'}\n")
+        if cmd[:2] == ["codesign", "--verify"]:
+            self.calls.append(list(cmd))
+            return (self.verify_rc, "", "bad" if self.verify_rc else "")
+        return super().__call__(cmd, timeout)
+
+
+def _setup(env, monkeypatch, old_id, new_id, verify_rc=0):
+    brain, stub, tmp = env
+    sig = SigStub(old_id, new_id, verify_rc)
+    sig.rules = stub.rules
+    sig.calls = stub.calls
+    monkeypatch.setattr(apps, "RUN", sig)
+    return _to_replace((brain, sig, tmp))
+
+
+def test_sig_same_team_passes(env, monkeypatch):
+    brain, stub, tmp = _setup(env, monkeypatch, "TEAM1", "TEAM1")
+    r = ask(brain, "yes")
+    assert "Ghapp is now 1.2.0" in r["note"] and "ad-hoc" not in r["note"]
+
+
+def test_sig_bad_verify_refuses_and_keeps_app(env, monkeypatch):
+    brain, stub, tmp = _setup(env, monkeypatch, "TEAM1", "TEAM1", verify_rc=1)
+    r = ask(brain, "yes")
+    assert r["note"] == "The new version failed the signature check. Nothing changed."
+    assert installed_ver(tmp) == "1.0.0" and not (brain / "_app-backup").exists()
+
+
+def test_sig_team_mismatch_refuses(env, monkeypatch):
+    brain, stub, tmp = _setup(env, monkeypatch, "TEAM1", "EVIL2")
+    r = ask(brain, "yes")
+    assert "TEAM1" in r["note"] and "EVIL2" in r["note"] and "Nothing changed" in r["note"]
+    assert installed_ver(tmp) == "1.0.0" and not (brain / "_app-backup").exists()
+
+
+def test_sig_adhoc_installed_passes_with_note(env, monkeypatch):
+    brain, stub, tmp = _setup(env, monkeypatch, "", "TEAM9")
+    r = ask(brain, "yes")
+    assert "Ghapp is now 1.2.0" in r["note"] and "ad-hoc signed" in r["note"]
+
+
+def test_sig_check_runs_before_swap(env, monkeypatch):
+    brain, stub, tmp = _setup(env, monkeypatch, "TEAM1", "TEAM1")
+    seen = []
+    real = apps.shutil.move
+    monkeypatch.setattr(apps.shutil, "move",
+                        lambda a, b: (seen.append(any(c[:2] == ["codesign", "--verify"] for c in stub.calls)),
+                                      real(a, b))[1])
+    ask(brain, "yes")
+    assert seen and all(seen)
+
+
+def installed_ver(tmp):
+    return apps.installed_version({"app_path": str(tmp / "Ghapp.app")})
