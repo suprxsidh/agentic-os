@@ -16,22 +16,29 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
     override fun start(listener: SpeechInput.Listener) {
         cancel()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            VoiceLog.log(VoiceLog.end("no_recogniser"))
             listener.onError("No speech recogniser on this phone.")
             return
         }
+        VoiceLog.log(VoiceLog.listenStart())
         val r = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onPartialResults(partialResults: Bundle?) {
-                first(partialResults)?.let { listener.onPartial(it) }
+                first(partialResults)?.let { VoiceLog.log(VoiceLog.partial(it)); listener.onPartial(it) }
             }
             override fun onResults(results: Bundle?) {
                 release(r)
                 val t = first(results)
-                listener.onAlternatives(all(results))
+                val alts = all(results)
+                VoiceLog.log(VoiceLog.final(t, alts.size))
+                VoiceLog.log(VoiceLog.end(if (t.isNullOrBlank()) "empty_result" else "final"))
+                listener.onAlternatives(alts)
                 if (t.isNullOrBlank()) listener.onError("Heard nothing.") else listener.onFinal(t)
             }
             override fun onError(error: Int) {
+                VoiceLog.log(VoiceLog.error(error))
+                VoiceLog.log(VoiceLog.end("error"))
                 release(r)
                 listener.onError(when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing."
@@ -45,7 +52,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) { listener.onLevel(rmsdB) }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { VoiceLog.log(VoiceLog.end("end_of_speech")) }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -57,11 +64,13 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 
     /** Ends listening. The recogniser stays alive until it delivers the final text or an error. */
     override fun stop() {
+        if (recognizer != null) VoiceLog.log(VoiceLog.end("stop_pressed"))
         recognizer?.stopListening()
     }
 
     override fun cancel() {
         val r = recognizer ?: return
+        VoiceLog.log(VoiceLog.end("cancel"))
         recognizer = null
         r.destroy()
     }

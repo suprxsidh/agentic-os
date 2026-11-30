@@ -58,6 +58,22 @@ class RelayClient(
 ) {
     private val json = "application/json".toMediaType()
 
+    /** Result of the last post attempt: ok, duplicate_ok or an error type. For the file log. */
+    @Volatile var lastResult: String = ""
+        private set
+
+    companion object {
+        /** The app sets this to copy every latency line to its file log. Null in tests and on the JVM. */
+        @Volatile var extraLatencySink: ((String) -> Unit)? = null
+
+        /** Tagged events (KaiRecv, KaiSend) for the app's file log: (tag, text). Never carries message text. */
+        @Volatile var eventSink: ((String, String) -> Unit)? = null
+
+        internal fun event(tag: String, text: String) {
+            try { eventSink?.invoke(tag, text) } catch (e: Throwable) { /* dropped */ }
+        }
+    }
+
     private fun exec(req: Request, client: OkHttpClient = http): JsonObject = client.newCall(req).execute().use { r ->
         val body = r.body?.string() ?: ""
         if (!r.isSuccessful) throw RelayException(r.code, body)
@@ -67,8 +83,12 @@ class RelayClient(
     /** Runs one post attempt and logs: path, duration ms, attempt number, ok or error type. */
     private fun timed(path: String, attempt: Int, req: Request, client: OkHttpClient): JsonObject {
         val t0 = System.nanoTime()
-        fun line(result: String) = latencyLog(
-            "post path=$path ms=${(System.nanoTime() - t0) / 1_000_000} attempt=$attempt result=$result")
+        fun line(result: String) {
+            val s = "post path=$path ms=${(System.nanoTime() - t0) / 1_000_000} attempt=$attempt result=$result"
+            lastResult = result
+            latencyLog(s)
+            try { extraLatencySink?.invoke(s) } catch (e: Throwable) { /* a bad sink never breaks a post */ }
+        }
         try {
             val out = exec(req, client)
             line("ok")

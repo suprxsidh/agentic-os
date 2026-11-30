@@ -62,7 +62,7 @@ class PiperSpeechOutput(
         main.postDelayed(idleRelease, WARM_HOLD_MS)
         worker.execute {
             if (tts != null || loadFailed) return@execute
-            try { tts = load("mic_open") } catch (e: Throwable) { Log.w(TAG, "Piper warm-up failed: ${e.message}") }
+            try { tts = load("mic_open") } catch (e: Throwable) { Log.w(TAG, "Piper warm-up failed: ${e.message}"); VoiceLog.log(VoiceLog.end("piper_warmup_failed:${e.javaClass.simpleName}")) }
         }
     }
 
@@ -91,6 +91,7 @@ class PiperSpeechOutput(
         } catch (e: Throwable) {
             if (gen != generation) return  // stopped on purpose: not an error
             Log.w(TAG, "Piper failed, using Android voice: ${e.message}")
+            VoiceLog.log(VoiceLog.end("piper_failed:${e.javaClass.simpleName}"))
             main.post { if (gen == generation) fallbackSpeak(text, usage, onDone) }
         } finally {
             main.post { if (gen == generation) main.postDelayed(idleRelease, IDLE_RELEASE_MS) }
