@@ -105,9 +105,10 @@ def test_read_error_retries_once_then_resets_client(monkeypatch):
     assert len(calls) == 1 + pl.READ_RETRIES
     assert pl._client is None
     handler_ok = lambda req: httpx.Response(200, json={})
-    _install(monkeypatch, handler_ok)
+    made_ok = _install(monkeypatch, handler_ok)
     pl._post("/send", {}, relay="https://r.example")
-    assert pl._client is not None and len(made) == 1
+    assert pl._client is not None and len(made_ok) == 1
+    assert len(made) == 2   # first try + one fresh client for the read retry
 
 
 def test_pairing_calls_use_the_shared_client(monkeypatch):
