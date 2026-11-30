@@ -200,6 +200,9 @@ _client_lock = threading.Lock()
 _send_lock = threading.Lock()
 _fresh_clients = 0         # new clients built since agentd start
 _calls = 0                 # relay calls since agentd start
+_reset_reasons: dict[str, int] = {}   # client resets by exception class since agentd start
+READ_RETRIES = 1
+WS_CONNECT_TIMEOUT_S = 5
 
 
 def _limits() -> httpx.Limits:
@@ -267,6 +270,19 @@ def _get_client() -> httpx.Client:
         return _client
 
 
+def _bump_calls() -> None:
+    global _calls
+    with _client_lock:
+        _calls += 1
+
+
+def _note_reset(reason: str, path: str) -> None:
+    """Count and log one client reset: the exception class and the call path."""
+    with _client_lock:
+        _reset_reasons[reason] = _reset_reasons.get(reason, 0) + 1
+    print(f"phone relay reset: {reason} path={path}", file=sys.stderr, flush=True)
+
+
 def _reset_client(failed: httpx.Client | None = None) -> None:
     """Drop the shared client. With `failed`, drop it only if it is still the current one:
     another thread may already have swapped in a new client that must not be closed."""
@@ -284,7 +300,8 @@ def _reset_client(failed: httpx.Client | None = None) -> None:
 
 def _slow_log(path: str, ms: int, attempt: int, result: str) -> None:
     print(f"phone relay slow: {path} {ms} ms try {attempt} {result} "
-          f"fresh_clients {_fresh_clients} calls {_calls}", file=sys.stderr, flush=True)
+          f"fresh_clients {_fresh_clients} calls {_calls} resets {dict(_reset_reasons)}",
+          file=sys.stderr, flush=True)
 
 
 _READ_RETRY_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
@@ -293,15 +310,17 @@ _READ_RETRY_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolEr
 def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) -> httpx.Response:
     """One relay call on the shared client. Connect timeout 3 s. A connect error or connect
     timeout retries on a fresh client, up to CONNECT_TRIES tries. A read error on a short
-    call (read_timeout <= SHORT_READ_TIMEOUT_S) retries once on a fresh client. Any other
-    transport error resets the client and is raised. Each try over 2 s is logged."""
-    global _calls
-    _calls += 1
+    or long call retries READ_RETRIES time on a fresh client. Connect and read retries use
+    separate counters. Any other transport error resets the client and is raised. Each try
+    over 2 s is logged."""
+    _bump_calls()
     timeout = httpx.Timeout(read_timeout, connect=CONNECT_TIMEOUT_S)
-    read_retry = read_timeout <= SHORT_READ_TIMEOUT_S
-    retried_read = False
+    connect_tries = 1
+    read_retries = 0
     retried_closed = False
-    for attempt in range(1, CONNECT_TRIES + 2):
+    attempt = 0
+    while True:
+        attempt += 1
         t0 = time.monotonic()
         client = _get_client()
         try:
@@ -317,17 +336,19 @@ def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) 
             ms = int((time.monotonic() - t0) * 1000)
             if ms > SLOW_TRY_S * 1000:
                 _slow_log(path, ms, attempt, type(e).__name__)
+            _note_reset(type(e).__name__, path)
             _reset_client(client)
-            if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) and attempt < CONNECT_TRIES:
+            if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) and connect_tries < CONNECT_TRIES:
+                connect_tries += 1
                 continue
-            if isinstance(e, _READ_RETRY_ERRORS) and read_retry and not retried_read:
-                retried_read = True
+            if isinstance(e, _READ_RETRY_ERRORS) and read_retries < READ_RETRIES:
+                read_retries += 1
                 continue
             raise
         ms = int((time.monotonic() - t0) * 1000)
         if ms > SLOW_TRY_S * 1000:
             _slow_log(path, ms, attempt, f"ok {r.status_code}")
-        if retried_read and path == "/send" and r.status_code == 409:
+        if read_retries and path == "/send" and r.status_code == 409:
             # The first try reached the relay before it timed out: the message is stored.
             body = kw.get("json")
             log_event("send_duplicate_ok", seq=body.get("seq") if isinstance(body, dict) else None)
@@ -339,13 +360,10 @@ def _relay_request(method: str, url: str, path: str, read_timeout: float, **kw) 
 
 def _post(path: str, body: dict, timeout: float = 15, relay: str | None = None,
           pooled: bool = True) -> dict:
-    """POST to the relay. Paired calls pass the pair's own relay, so a stale env never wins.
-    Pairing calls pass pooled=False and keep a plain one-shot request."""
+    """POST to the relay on the shared client, with retries. Paired calls pass the pair's own
+    relay, so a stale env never wins. `pooled` is kept for old callers and is ignored."""
     url = (relay or relay_url()).rstrip("/") + path
-    if pooled:
-        r = _relay_request("POST", url, path, timeout, json=body)
-    else:
-        r = httpx.post(url, json=body, timeout=timeout)
+    r = _relay_request("POST", url, path, timeout, json=body)
     try:
         data = r.json()
     except ValueError:
@@ -372,7 +390,7 @@ def pair_begin(url: str | None = None) -> dict:
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     sig = _signed("pair-start", pair_id, sign_pk, box_pk, token_hash)
     _post("/pair/start", {"pair_id": pair_id, "op": "create", "mac_sign": sign_pk, "mac_box": box_pk,
-                          "token_hash": token_hash, "sig": sig}, relay=relay, pooled=False)
+                          "token_hash": token_hash, "sig": sig}, relay=relay)
     _save_pair({"relay": relay, "pair_id": pair_id, "state": "pending",
                 "send_seq": 0, "last_seen_seq": 0})
     return {"relay": relay, "pair_id": pair_id, "token": token, "sign": sign_pk, "box": box_pk}
@@ -388,7 +406,7 @@ def pair_wait(timeout: float = 120, interval: float = 2) -> tuple[str, str] | No
         ts = int(time.time())
         data = _post("/pair/start", {"pair_id": pair["pair_id"], "op": "check", "ts": ts,
                                       "sig": _signed("pair-check", pair["pair_id"], ts)},
-                     relay=pair.get("relay"), pooled=False)
+                     relay=pair.get("relay"))
         if data.get("state") == "paired" and data.get("phone_sign"):
             return data["phone_sign"], data["phone_box"]
         time.sleep(interval)
@@ -612,6 +630,10 @@ def listen_forever(on_nudge, on_state=None, stop: threading.Event | None = None)
     on_state(str) is called only when the state changes: "connected", "down: <why>", "unpaired"."""
     import websocket  # websocket-client
 
+    # websocket-client cannot set a connect timeout apart from the socket timeout. Its default
+    # (used for the connect, and for socket calls after select says data is ready) is 5 s.
+    # Reads wait in select with ping_interval/ping_timeout, so they are not cut by this.
+    websocket.setdefaulttimeout(WS_CONNECT_TIMEOUT_S)
     stop = stop or threading.Event()
     last = [None]
 
@@ -1128,7 +1150,7 @@ def _post_revoke(pair_id: str, relay: str) -> bool:
     """Ask the relay to forget one pair. True when the relay confirms (or no longer knows it)."""
     ts = int(time.time())
     try:
-        r = httpx.post(relay + "/pair/start", timeout=15, json={
+        r = _relay_request("POST", relay.rstrip("/") + "/pair/start", "/pair/start", 15, json={
             "pair_id": pair_id, "op": "revoke", "ts": ts,
             "sig": _signed("pair-revoke", pair_id, ts)})
     except (httpx.HTTPError, PhoneError):

@@ -38,6 +38,26 @@ class RelayLatencyTest {
 
     @AfterTest fun stop() = server.stop(0)
 
+    /** Block 5: a long poll that hangs on a dead socket retries once on a fresh pool. */
+    @Test fun hungFirstGetRetriesOnFreshPool() {
+        val gets = AtomicInteger()
+        server.createContext("/poll") { ex ->
+            val n = gets.incrementAndGet()
+            if (n == 1) Thread.sleep(5_000)
+            val b = """{"messages":[]}""".toByteArray()
+            try {
+                ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) }
+            } catch (_: java.io.IOException) {}
+        }
+        val shortHttp = okhttp3.OkHttpClient.Builder()
+            .callTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS).build()
+        val r = RelayClient(http = shortHttp, latencyLog = { lines.add(it) })
+        val out = r.get(url, "/poll", mapOf("wait" to "25"))
+        assertTrue(out["messages"].isJsonArray)
+        assertEquals(2, gets.get())
+    }
+
     @Test fun normalCallSucceedsOnAttempt1AndLogsOneLine() {
         relay.post(url, "/send", JsonObject())
         assertEquals(1, hits.get())

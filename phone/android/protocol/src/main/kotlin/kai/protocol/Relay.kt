@@ -113,6 +113,18 @@ class RelayClient(
     fun get(relay: String, path: String, params: Map<String, String>): JsonObject {
         val b = (relay + path).toHttpUrl().newBuilder()
         params.forEach { (k, v) -> b.addQueryParameter(k, v) }
-        return exec(Request.Builder().url(b.build()).get().build())
+        val req = Request.Builder().url(b.build()).get().build()
+        return try {
+            exec(req)   // first try keeps the client's own timeouts (40 s for a long poll)
+        } catch (e: java.io.IOException) {
+            // A dead pooled socket: drop the pool and retry once on a fresh pool, same timeouts.
+            http.connectionPool.evictAll()
+            val fresh = http.newBuilder().connectionPool(ConnectionPool()).build()
+            try {
+                exec(req, fresh)
+            } finally {
+                fresh.connectionPool.evictAll()
+            }
+        }
     }
 }
