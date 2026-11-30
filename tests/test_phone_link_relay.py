@@ -92,7 +92,7 @@ def test_connect_error_gives_up_after_three_tries(monkeypatch):
     assert len(calls) == 3
 
 
-def test_read_error_resets_client_without_retry(monkeypatch):
+def test_read_error_retries_once_then_resets_client(monkeypatch):
     calls = []
 
     def handler(req):
@@ -102,25 +102,119 @@ def test_read_error_resets_client_without_retry(monkeypatch):
     made = _install(monkeypatch, handler)
     with pytest.raises(httpx.ReadTimeout):
         pl._post("/send", {}, relay="https://r.example")
-    assert len(calls) == 1
+    assert len(calls) == 1 + pl.READ_RETRIES
     assert pl._client is None
     handler_ok = lambda req: httpx.Response(200, json={})
-    _install(monkeypatch, handler_ok)
+    made_ok = _install(monkeypatch, handler_ok)
     pl._post("/send", {}, relay="https://r.example")
-    assert pl._client is not None and len(made) == 1
+    assert pl._client is not None and len(made_ok) == 1
+    assert len(made) == 2   # first try + one fresh client for the read retry
 
 
-def test_pairing_calls_skip_the_pool(monkeypatch):
-    made = _install(monkeypatch, lambda req: httpx.Response(200, json={}))
+def test_pairing_calls_use_the_shared_client(monkeypatch):
     seen = []
 
-    class R:
-        status_code = 200
-        def json(self): return {}
+    def handler(req):
+        seen.append(str(req.url))
+        return httpx.Response(200, json={})
 
-    monkeypatch.setattr(pl.httpx, "post", lambda url, **k: (seen.append(url), R())[1])
+    made = _install(monkeypatch, handler)
     pl._post("/pair/start", {}, relay="https://r.example", pooled=False)
-    assert seen == ["https://r.example/pair/start"] and made == []
+    assert seen == ["https://r.example/pair/start"] and len(made) == 1
+
+
+def test_pair_begin_retries_a_failed_connect(monkeypatch, tmp_path):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("down", request=req)
+        return httpx.Response(200, json={})
+
+    made = _install(monkeypatch, handler)
+    monkeypatch.setattr(pl, "public_keys", lambda: ("sp", "bp"))
+    monkeypatch.setattr(pl, "_signed", lambda *a: "sig")
+    saved = []
+    monkeypatch.setattr(pl, "_save_pair", lambda p: saved.append(p))
+    out = pl.pair_begin("https://r.example")
+    assert len(calls) == 2 and len(made) == 2
+    assert out["relay"] == "https://r.example" and saved
+
+
+# ---------- reset reasons, split counters, long-poll retry (2026-11-30) ----------
+
+def test_reset_reasons_are_logged_and_counted(monkeypatch, capsys):
+    pl._reset_reasons.clear()
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow", request=req)
+        if len(calls) == 2:
+            raise httpx.ConnectError("down", request=req)
+        return httpx.Response(200, json={"ok": True})
+
+    _install(monkeypatch, handler)
+    assert pl._post("/ack", {}, relay="https://r.example") == {"ok": True}
+    err = capsys.readouterr().err
+    assert "phone relay reset: ReadTimeout path=/ack" in err
+    assert "phone relay reset: ConnectError path=/ack" in err
+    assert pl._reset_reasons == {"ReadTimeout": 1, "ConnectError": 1}
+    monkeypatch.setattr(pl, "SLOW_TRY_S", -1)
+    pl._slow_log("/ack", 5, 1, "x")
+    assert "'ReadTimeout': 1" in capsys.readouterr().err
+
+
+def test_read_timeout_then_two_connect_errors_then_success(monkeypatch):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow", request=req)
+        if len(calls) in (2, 3):
+            raise httpx.ConnectError("down", request=req)
+        return httpx.Response(200, json={"ok": True})
+
+    _install(monkeypatch, handler)
+    assert pl._post("/ack", {}, relay="https://r.example") == {"ok": True}
+    assert len(calls) == 4
+
+
+def test_long_poll_retries_once_on_a_fresh_client(monkeypatch):
+    calls = []
+    reads = []
+
+    def handler(req):
+        calls.append(1)
+        reads.append(req.extensions["timeout"]["read"])
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("hung", request=req)
+        return httpx.Response(200, json={"messages": []})
+
+    made = _install(monkeypatch, handler)
+    monkeypatch.setattr(pl, "_signed", lambda *a: "sig")
+    pair = {"relay": "https://r.example", "pair_id": "p" * 32}
+    assert pl._poll(pair, 0, 25) == []
+    assert len(calls) == 2 and len(made) == 2
+    assert reads == [pl.POLL_URL_TIMEOUT_S, pl.POLL_URL_TIMEOUT_S]
+
+
+def test_long_poll_does_not_try_a_third_time(monkeypatch):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        raise httpx.ReadTimeout("hung", request=req)
+
+    _install(monkeypatch, handler)
+    monkeypatch.setattr(pl, "_signed", lambda *a: "sig")
+    pair = {"relay": "https://r.example", "pair_id": "p" * 32}
+    with pytest.raises(httpx.ReadTimeout):
+        pl._poll(pair, 0, 25)
+    assert len(calls) == 2
 
 
 # ---------- keep-alive, short read timeout, counters (2026-11-29) ----------
@@ -206,7 +300,7 @@ def test_dead_pooled_poll_returns_fast_and_retries_on_fresh_client(monkeypatch):
     assert len(made) == 2          # the retry ran on a fresh client
 
 
-def test_long_poll_keeps_35s_read_timeout_and_no_read_retry(monkeypatch):
+def test_long_poll_keeps_35s_read_timeout_on_first_try(monkeypatch):
     seen = []
 
     def handler(req):
@@ -218,7 +312,7 @@ def test_long_poll_keeps_35s_read_timeout_and_no_read_retry(monkeypatch):
     pair = {"relay": "https://r.example", "pair_id": "p" * 32}
     with pytest.raises(httpx.ReadTimeout):
         pl._poll(pair, 0, 25)
-    assert seen == [35]
+    assert seen == [35, 35]   # one retry on a fresh client (block 3)
 
 
 def test_ack_uses_short_timeout(monkeypatch):
