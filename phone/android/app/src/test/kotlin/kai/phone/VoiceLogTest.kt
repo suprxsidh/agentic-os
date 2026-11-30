@@ -1,7 +1,7 @@
 package kai.phone
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
 class VoiceLogTest {
     @Test fun linesCarryCountsNotWords() {
@@ -16,6 +16,6 @@ class VoiceLogTest {
     @Test fun noLineContainsTheSpokenText() {
         val said = "my secret phrase"
         val lines = listOf(VoiceLog.partial(said), VoiceLog.final(said, 1))
-        assertEquals(emptyList(), lines.filter { "secret" in it })
+        assertEquals(emptyList<String>(),lines.filter { "secret" in it })
     }
 }

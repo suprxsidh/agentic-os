@@ -1,10 +1,10 @@
 package kai.phone
 
 import java.io.File
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class FileLogTest {
     private fun tmp(): File = kotlin.io.path.createTempDirectory("kailog").toFile()
@@ -51,5 +51,7 @@ class FileLogTest {
         assertFalse(File(blocker, "sub/kai-phone.log").exists())
     }
 
-    @Test fun logBeforeInitDoesNotThrow() = FileLog.line("T", "no writer yet")
+    @Test fun logBeforeInitDoesNotThrow() {
+        FileLog.line("T", "no writer yet")
+    }
 }
