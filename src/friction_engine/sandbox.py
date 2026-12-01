@@ -79,3 +79,12 @@ def require_sandbox(flags_dir: Path, probe_port: int) -> None:
     except EgressOpen as e:
         killswitch.kill(flags_dir, f"egress self-test failed: {e}")
         raise
+
+
+def probe_listener():
+    """Open a TCP listener on 127.0.0.1 (random port) for the self-test. Returns (socket, port).
+    Lives here because sandbox.py is the only engine module allowed to import socket."""
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    return srv, srv.getsockname()[1]
