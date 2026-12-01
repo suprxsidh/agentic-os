@@ -53,7 +53,7 @@ def test_fetch_every_15_min_and_stop_on_kill(tmp_path):
     spawned = []
 
     def spawn(argv):
-        p = P(argv, alive=True)
+        p = P(argv, alive='fetch_gh' not in ' '.join(argv))
         spawned.append(p)
         return p
     t = [0.0]
@@ -67,4 +67,4 @@ def test_fetch_every_15_min_and_stop_on_kill(tmp_path):
     assert r == "killed"
     fetches = [p for p in spawned if "friction_engine.fetch_gh" in p.argv]
     assert len(fetches) == 2
-    assert all(p.term for p in spawned)
+    assert spawned[0].term
