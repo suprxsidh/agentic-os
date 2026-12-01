@@ -50,3 +50,22 @@ def test_bad_action_rejected(fakes):
     with pytest.raises(ArgError):
         ht.routine({"action": "nuke"})
     assert fakes["run"] == 0
+
+
+def test_spoken_yes_runs_the_held_routine(fakes):
+    from agentic_os import hands_whatsapp as hw
+
+    with pytest.raises(HandsError):
+        ht.routine({"action": "run"})  # asks and saves the pending payload
+    assert fakes["run"] == 0
+    assert "ran" in hw.confirm({"answer": "yes"})
+    assert fakes["run"] == 1
+
+
+def test_spoken_no_drops_the_held_routine(fakes):
+    from agentic_os import hands_whatsapp as hw
+
+    with pytest.raises(HandsError):
+        ht.routine({"action": "run"})
+    hw.confirm({"answer": "no"})
+    assert fakes["run"] == 0

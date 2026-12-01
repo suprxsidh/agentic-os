@@ -571,6 +571,10 @@ def confirm(args: dict) -> str:
         from . import hands_tools
 
         return hands_tools.claude_in_wezterm({**payload["claude"], "_confirmed": True})
+    if said_yes and payload and isinstance(payload.get("routine"), dict):  # a held routine run
+        from . import hands_tools
+
+        return hands_tools.routine({"action": "run", "_confirmed": True})
     if not said_yes or not payload or not all(k in payload for k in ("number", "text", "name")):
         nxt = _next_draft(payload) if payload else ""
         return "Okay, nothing sent." + (f" Next draft: {nxt}" if nxt else "")
