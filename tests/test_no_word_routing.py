@@ -54,6 +54,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("hands_whatsapp.py", "_read_contacts"): "cleans contact names read from the app",
     ("hands_whatsapp.py", "_squash"): "normalizes names and digits for matching",
     ("hands_whatsapp.py", "_send_in_front"): "cleans text typed into the app",
+    ("apps.py", "_team_id"): "parses codesign command output for the signer id, not his text",
+    ("claude_sessions.py", "tail"): "safety: redacts secret-looking lines of terminal output, not his text",
+    ("claude_sessions.py", "tail_phone_lines"): "safety: redacts secret-looking lines of terminal output, not his text",
     # other routing-adjacent modules
     ("chat.py", "handle_chat_message"): "parses the actions block in the model reply",
     ("inbox.py", "parse_reply"): "parses the explicit '<id> answer' syntax, not wording",

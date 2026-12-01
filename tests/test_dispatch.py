@@ -276,12 +276,13 @@ def test_run_confined_command_blocks_pushd_escape(tmp_path):
 
 
 def test_run_confined_command_still_allows_normal_dev_tools(tmp_path):
-    """The profile must not be so tight it breaks ordinary dispatch work."""
+    """The profile must not be so tight it breaks ordinary dispatch work.
+    Uses the system python: a venv python under the home folder is user-owned, so the sandbox refuses it by design."""
     worktree = tmp_path / "wt"
     worktree.mkdir()
     (worktree / "f.txt").write_text("data")
     output = dispatch.run_confined_command(
-        "python3 -c \"print('ok')\" && cat f.txt", worktree
+        "/usr/bin/python3 -c \"print('ok')\" && cat f.txt", worktree
     )
     assert "ok" in output
     assert "data" in output

@@ -153,6 +153,20 @@ def _isolated_state_dir(tmp_path, monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _clean_process_env():
+    """Some code sets or loads process env (hands.run sets CLAUDE_CLI_TIMEOUT_S, .env loading sets
+    NTFY_TOPIC). Each test starts without them and leaves without them, so order does not matter and
+    no test can send a real phone alert."""
+    names = ("CLAUDE_CLI_TIMEOUT_S", "NTFY_TOPIC")
+    saved = {n: os.environ.pop(n, None) for n in names}
+    yield
+    for n in names:
+        os.environ.pop(n, None)
+        if saved[n] is not None:
+            os.environ[n] = saved[n]
+
+
+@pytest.fixture(autouse=True)
 def _no_real_proxy_check(monkeypatch, request):
     """run_job checks :5588/:8787 and may start the real proxies. Tests never do."""
     if request.node.get_closest_marker("real_proxy_check"):
