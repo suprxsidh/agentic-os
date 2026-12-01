@@ -5,6 +5,7 @@ Raw strings are shown only in the local audit view, never here.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import time
@@ -47,6 +48,15 @@ def offer_text(primitive: str, counts: dict) -> str:
         runs=_num(counts, "runs", "repeats"),
         repeats=_num(counts, "repeats", "runs", "touches"))
     return body + " Open the audit view?"
+
+
+def offer_id(key: str) -> str:
+    """Short stable id of a finding key. Hash only, no raw text."""
+    return hashlib.sha256(key.encode()).hexdigest()[:8]
+
+
+def with_id(text: str, key: str) -> str:
+    return f"{text} Offer {offer_id(key)}"
 
 
 def digest_text(n: int) -> str:
@@ -121,6 +131,41 @@ class Offers:
         self._write({"t": self.now(), "key": key, "primitive": key.split(":")[0],
                      "score": 0, "payload": {}, "state": "muted"})
 
+    def list_live(self) -> list[dict]:
+        """Offers shown or queued and not muted: id and generic text only."""
+        seen: dict[str, dict] = {}
+        if self.path.exists():
+            for line in self.path.read_text().splitlines():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("state") in ("live", "queued", "digested") and r.get("key"):
+                    seen[r["key"]] = r
+        return [{"id": offer_id(k),
+                 "text": offer_text(r["primitive"], r.get("payload", {}).get("counts", {}))}
+                for k, r in seen.items() if k not in self._muted]
+
+    def mute_id(self, oid: str) -> bool:
+        """Mute the finding key behind an offer id. False if no such offer."""
+        for k in self._keys():
+            if offer_id(k) == oid:
+                self.mute(k)
+                return True
+        return False
+
+    def _keys(self) -> set[str]:
+        keys: set[str] = set()
+        if self.path.exists():
+            for line in self.path.read_text().splitlines():
+                try:
+                    k = json.loads(line).get("key")
+                except ValueError:
+                    continue
+                if k:
+                    keys.add(k)
+        return keys
+
     def handle(self, findings) -> None:
         now = self.now()
         day = self._day(now)
@@ -135,7 +180,8 @@ class Offers:
                 self._live_days.add(day)
                 rec = self._rec(f, "live", now)
                 self._write(rec)
-                self._safe_notify(offer_text(f.primitive, rec["payload"]["counts"]))
+                self._safe_notify(with_id(
+                    offer_text(f.primitive, rec["payload"]["counts"]), k))
             else:
                 rec = self._rec(f, "queued", now)
                 self._queue[k] = rec
