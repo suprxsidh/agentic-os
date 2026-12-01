@@ -52,6 +52,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
     "claude_in_wezterm": ({"project": (str, True), "prompt": (str, False)},
                           hands_tools.claude_in_wezterm),
     "antigravity_open": ({"project": (str, True)}, hands_tools.antigravity_open),
+    "routine": ({"action": (str, True)}, hands_tools.routine),
     "whatsapp_send": ({"contact": (str, True), "text": (str, True)}, hands_whatsapp.whatsapp_send),
     "plate": ({}, hands_brain.plate),
     "add_task": ({"text": (str, True), "category": (str, True), "due": (str, False)}, hands_brain.add_task),
@@ -94,6 +95,7 @@ MAY_LAUNCH: dict[str, object] = {
     "transport": (),
     "claude_in_wezterm": ("WezTerm",),
     "antigravity_open": ("Antigravity IDE",),
+    "routine": "*",
     "whatsapp_send": ("WhatsApp", "Contacts"), "remember_name": ("Contacts",), "confirm": ("WhatsApp", "Contacts"),
     "plate": ("Calendar",), "add_task": (), "note_to_kai": (),
     "next_event": ("Calendar",), "add_event": ("Calendar",),
@@ -602,7 +604,11 @@ RULES = (
     "add_event books a calendar event: start is an ISO date-time in the future, minutes is the length. "
     "mac_control actions: volume (value 0 to 100, or up or down with a steps field 1 to 10, each step 10 points), mute, unmute, dark_mode (value on, off, toggle), "
     "brightness (value up or down, steps field 1 to 8), sleep_display, wifi (on, off), screenshot. "
-    "run_shortcut runs a named Shortcut. timer starts a countdown: minutes 1 to 600 and/or seconds 1 to 36000, added together (for \"30 seconds\" use seconds 30, never minutes). "
+    "run_shortcut runs a named macOS Shortcut only. "
+    "routine runs Kai's own routines, such as the office morning routine: use it for any request about a routine, "
+    "morning routine or \"run my routine\", never run_shortcut. It is NOT a macOS Shortcut. "
+    "action status lists the routine and its state, dry shows what would run and runs nothing, run really runs it (the user must say yes first). "
+    "timer starts a countdown: minutes 1 to 600 and/or seconds 1 to 36000, added together (for \"30 seconds\" use seconds 30, never minutes). "
     "reminder: for an exact time, when is an ISO date-time in the future (use now from Data). "
     "For a fuzzy deadline (\"by the summer\", \"before the trip\") leave when out and give deadline, the last day he can act, as an ISO date; "
     "effort S, M or L for the job size (S under an hour, M a few hours, L days); first_step, one short plain line, only if he named one. "

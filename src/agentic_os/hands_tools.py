@@ -776,7 +776,55 @@ def claude_in_wezterm(args: dict) -> str:
     return f"claude in {name}" + (f" with: {prompt}" if prompt else "")
 
 
-IDE_APP = "Antigravity IDE"  # "Antigravity" alone is the 2.0 agent app; he wants the editor
+ROUTINE_ACTIONS = ("status", "dry", "run")
+
+
+def _routine_status_text() -> str:
+    """Same text as `agentic routines status`."""
+    import contextlib
+    import io
+
+    from . import cli
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cli._routines_status()
+    return buf.getvalue().strip()
+
+
+def _routine_live_run() -> str:
+    """Same function as `agentic routines run --live`. It keeps the office check (no assume_office)."""
+    import contextlib
+    import io
+    from types import SimpleNamespace
+
+    from . import cli
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cli._routines_run(SimpleNamespace(live=True, assume_office=False))
+    return buf.getvalue().strip()
+
+
+def routine(args: dict) -> str:
+    """Kai's own routines (the office morning routine). Not a macOS Shortcut."""
+    action = str(args.get("action", "")).strip().lower()
+    if action not in ROUTINE_ACTIONS:
+        raise ArgError(f"routine: action must be one of {', '.join(ROUTINE_ACTIONS)}")
+    if action == "status":
+        return _routine_status_text()
+    if action == "dry":
+        return ("Dry run, nothing launched. The office morning routine, only at the office on a workday: "
+                "shows a countdown, then opens OpenVPN Connect and Antigravity IDE and starts /good-morning.\n"
+                + _routine_status_text())
+    if not args.get("_confirmed"):  # a live run opens real apps: one tap
+        question = "Run the office morning routine now (opens OpenVPN Connect and Antigravity)?"
+        set_pending(question, payload={"routine": {"action": "run"}}, waiting_tool="routine")
+        raise HandsError(question)
+    return _routine_live_run() or "routine ran"
+
+
+IDE_APP ="Antigravity IDE"  # "Antigravity" alone is the 2.0 agent app; he wants the editor
 
 
 def antigravity_open(args: dict) -> str:
