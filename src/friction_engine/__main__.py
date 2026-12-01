@@ -1,6 +1,6 @@
 """Command line for the friction engine safeguards.
 
-python -m friction_engine status | selftest | run | audit [--html PATH] | approve ID | block ID REASON | kill REASON | unkill
+python -m friction_engine status | selftest | run | audit [--html PATH] | offers | mute ID | approve ID | block ID REASON | kill REASON | unkill
 
 Nothing here makes a network call. `selftest` opens a TCP listener on 127.0.0.1 only
 (through sandbox.py, the one module allowed to touch sockets) and proves that a
@@ -87,6 +87,18 @@ def main(argv=None) -> int:
         else:
             print(audit.render_text(entries, lookup))
         return 0
+    if cmd == "offers":
+        from friction_engine.offers import Offers
+        rows = Offers(paths.data_dir()).list_live()
+        for r in rows:
+            print(f"{r['id']}  {r['text']}")
+        print(f"{len(rows)} offer(s). Details: python -m friction_engine audit")
+        return 0
+    if cmd == "mute" and len(a) == 2:
+        from friction_engine.offers import Offers
+        ok = Offers(paths.data_dir()).mute_id(a[1])
+        print(f"muted {a[1]}" if ok else f"no offer {a[1]}")
+        return 0 if ok else 1
     if cmd == "approve" and len(a) == 2:
         _outbox().approve(a[1]); print(f"approved {a[1]}"); return 0
     if cmd == "block" and len(a) >= 3:
