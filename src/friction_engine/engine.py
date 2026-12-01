@@ -79,8 +79,8 @@ def run(collectors, detectors, *, store, tok=None, flags_dir, now_fn=time.time,
 
 _DETECTORS = {
     "detect_wait": ("detect_open_loop", "detect_poll_check", "detect_converge"),
-    "detect_seq": ("detect_repeat_sequence", "detect_rebuild", "detect_carry"),
-    "detect_repeat": ("detect_re_type", "detect_re_query", "detect_relocate"),
+    "detect_seq": ("detect_repeat_sequence", "detect_rebuild"),
+    "detect_repeat": ("detect_carry", "detect_re_type", "detect_re_query", "detect_relocate"),
 }
 
 

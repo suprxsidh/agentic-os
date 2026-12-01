@@ -45,3 +45,10 @@ def test_sender_stays_disabled():
     ob = Outbox(paths.outbox_dir(), set, lambda: False)
     with pytest.raises(SenderDisabled):
         send_approved(ob)
+
+
+def test_default_detector_table_has_all_nine_primitives():
+    from friction_engine.engine import build_default
+    from friction_engine.tokens import Tokenizer
+    _, detectors = build_default(Tokenizer(b"k" * 32))
+    assert len(detectors) == 9, sorted(detectors)
