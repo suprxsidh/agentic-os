@@ -6,6 +6,9 @@ import subprocess
 from AppKit import (
     NSApplication,
     NSApplicationActivationPolicyAccessory,
+    NSEventMaskLeftMouseUp,
+    NSEventMaskRightMouseUp,
+    NSEventTypeRightMouseUp,
     NSImage,
     NSImageRight,
     NSMenu,
@@ -15,6 +18,9 @@ from AppKit import (
 )
 from Foundation import NSObject
 
+from friction_engine.paths import flags_dir
+
+from . import fe_toggle
 from .hotkey import HotKeyManager
 from .panel import CapturePanel
 from .scheduler import (
@@ -67,6 +73,15 @@ class AppDelegate(NSObject):
             self.status.button().setTitle_("⊙")
         self.status.button().setTarget_(self)
         self.status.button().setAction_("togglePanel:")
+        # Left click opens the meeting room; right click shows the menu.
+        self.status.button().sendActionOn_(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)
+        self.fe_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            fe_toggle.title(flags_dir()), "toggleFriction:", ""
+        )
+        self.fe_item.setTarget_(self)
+        self.status_menu = NSMenu.alloc().init()
+        self.status_menu.setDelegate_(self)
+        self.status_menu.addItem_(self.fe_item)
 
         self.capture_panel = CapturePanel.alloc().init()
         self.capture_panel.setup_(self.status.button())
@@ -94,7 +109,21 @@ class AppDelegate(NSObject):
 
     def togglePanel_(self, sender):
         # Menu-bar click opens the meeting room; capture_panel.toggle() still works if wired back.
+        event = NSApplication.sharedApplication().currentEvent()
+        if event is not None and event.type() == NSEventTypeRightMouseUp:
+            self.status.setMenu_(self.status_menu)
+            self.status.button().performClick_(None)
+            self.status.setMenu_(None)
+            return
         open_meeting_room()
+
+    def toggleFriction_(self, sender):
+        fe_toggle.toggle(flags_dir())
+        sender.setTitle_(fe_toggle.title(flags_dir()))
+
+    def menuNeedsUpdate_(self, menu):
+        # Refresh the title each time the menu opens (no timer needed).
+        self.fe_item.setTitle_(fe_toggle.title(flags_dir()))
 
 
 def _install_edit_menu(app) -> None:
