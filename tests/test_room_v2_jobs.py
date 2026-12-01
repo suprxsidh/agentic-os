@@ -222,7 +222,7 @@ def test_doubt_becomes_manager_ask_and_notification(brain, spawns, monkeypatch):
     say(brain, [{"project": "alpha", "kind": "confirm", "text": "yes"}])
     job = builds.list_jobs(brain, "alpha")[0]
     out = json.dumps({"result": "Did half.\nDOUBT: Should boats be wooden or steel?"})
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+    monkeypatch.setattr(builds, "_run_stream", lambda *a, **k: (0, out))  # no live model: run_job streams via Popen
     sent = []
     builds.run_job(brain, "alpha", job.id, lambda title, body: sent.append((title, body)))
     m = managers.load_manager(brain, "alpha", T)
@@ -236,7 +236,7 @@ def test_no_doubt_no_ask(brain, spawns, monkeypatch):
     say(brain, [{"project": "alpha", "kind": "confirm", "text": "yes"}])
     job = builds.list_jobs(brain, "alpha")[0]
     out = json.dumps({"result": "All done. Tests pass."})
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+    monkeypatch.setattr(builds, "_run_stream", lambda *a, **k: (0, out))  # no live model: run_job streams via Popen
     builds.run_job(brain, "alpha", job.id, lambda *a: None)
     assert managers.load_manager(brain, "alpha", T).ask == ""
 

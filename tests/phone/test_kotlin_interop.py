@@ -28,6 +28,8 @@ def cli():
         pytest.skip("java not installed")
     r = subprocess.run(["./gradlew", "-q", ":protocol:installDist"], cwd=ANDROID, env=_env(),
                        capture_output=True, text=True, timeout=500)
+    if r.returncode != 0 and "github.com" in r.stdout + r.stderr:
+        pytest.skip("offline: gradle could not download the sherpa-onnx library")
     assert r.returncode == 0, r.stdout + r.stderr
     assert BIN.exists()
     return BIN
