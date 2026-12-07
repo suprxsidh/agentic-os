@@ -214,7 +214,7 @@ def _same_host(want: str, have: str) -> bool:
 def open_url(run, url: str, profile: str | None = None, sleep=time.sleep) -> dict:
     """Open url in a new background tab of the Ardia profile named `profile` (None = Ardia's choice).
     Reads the tab back by id before it answers. Raises ArdiaError when Ardia cannot do it."""
-    argv = ["tabs", "open", "--json"]
+    argv = ["tabs", "open", "--json", "--activate"]  # else the tab opens in the background and the old front tab stays on screen
     if profile:
         p = profile_for_space(run, profile)
         if p is None:

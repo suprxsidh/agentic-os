@@ -107,6 +107,7 @@ def test_open_url_in_profile_reads_back(on):
     opencall = next(c for c in run.calls if c[1:3] == ["tabs", "open"])
     assert opencall[opencall.index("--profile") + 1] == "p-j"
     assert opencall[-1] == url
+    assert "--activate" in opencall  # the opened page must come to the front
 
 
 def test_open_url_unknown_profile_raises_before_opening(on):
