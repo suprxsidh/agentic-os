@@ -1,4 +1,5 @@
-"""Kai's browser hand for Ardia (CLI `ardia`). Arc stays as the fallback until 2026-12-22.
+"""Kai's browser hand for Ardia (CLI `ardia`). Arc stops 2026-12-22. Arc code stays, OFF unless
+env HANDS_ARC_FALLBACK=1 (or HANDS_ARDIA=off, which tests use).
 
 Rules:
 - Every function takes `run(argv, timeout)` (the caller's runner, so tests stub it) and never raises
@@ -30,9 +31,23 @@ class ArdiaError(Exception):
 class OpenUnverified(ArdiaError):
     """`tabs open` ran but the read-back failed. A tab may exist, so callers must not open it again in Arc."""
 
+    def __init__(self, msg: str, tab_id: str | None = None):
+        super().__init__(msg)
+        self.tab_id = tab_id
+
+
+class NoProfile(ArdiaError):
+    """The named profile does not exist. Not transient: callers never retry it."""
+
 
 def enabled() -> bool:
     return os.environ.get("HANDS_ARDIA", "").strip().lower() != "off"
+
+
+def arc_fallback() -> bool:
+    """True when Arc may be used: env HANDS_ARC_FALLBACK=1, or Ardia switched off (HANDS_ARDIA=off).
+    Default False: Arc is dropped on 2026-12-22."""
+    return os.environ.get("HANDS_ARC_FALLBACK", "").strip() == "1" or not enabled()
 
 
 def binary() -> str:
@@ -203,7 +218,7 @@ def open_url(run, url: str, profile: str | None = None, sleep=time.sleep) -> dic
     if profile:
         p = profile_for_space(run, profile)
         if p is None:
-            raise ArdiaError(f"no Ardia profile named {profile!r}")
+            raise NoProfile(f"no Ardia profile named {profile!r}")
         argv += ["--profile", str(p["id"])]
     r = _exec(run, [*argv, url], 15)
     if r is None or r.returncode != 0:
@@ -224,8 +239,8 @@ def open_url(run, url: str, profile: str | None = None, sleep=time.sleep) -> dic
         if i < 3:
             sleep(0.4)
     if wrong:
-        raise OpenUnverified(f"opened tab {tab_id} is on {wrong!r}, not the requested host")
-    raise OpenUnverified(f"opened tab {tab_id} is not in `ardia tabs`")
+        raise OpenUnverified(f"opened tab {tab_id} is on {wrong!r}, not the requested host", tab_id)
+    raise OpenUnverified(f"opened tab {tab_id} is not in `ardia tabs`", tab_id)
 
 
 def close_tab(run, tab_id: str) -> bool:

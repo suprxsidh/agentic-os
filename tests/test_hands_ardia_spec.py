@@ -112,6 +112,7 @@ def test_open_empty_id_list_is_failure(env, monkeypatch):
 
 @pytest.mark.parametrize("rc,out", [(1, ""), (0, ""), (0, "not json"), (0, "[]"), (0, "{}")])
 def test_ardia_error_falls_back_to_arc(env, monkeypatch, rc, out):
+    monkeypatch.setenv("HANDS_ARC_FALLBACK", "1")  # old fallback rule runs only when the flag is on
     r = use(monkeypatch, Ardia(tabs_json=out, tabs_rc=rc))
     # pick an item present in the Arc fixture
     try:
@@ -122,6 +123,7 @@ def test_ardia_error_falls_back_to_arc(env, monkeypatch, rc, out):
 
 
 def test_ardia_not_running_falls_back(env, monkeypatch):
+    monkeypatch.setenv("HANDS_ARC_FALLBACK", "1")  # old fallback rule runs only when the flag is on
     env.unlink()  # no socket: Ardia is down
     r = use(monkeypatch, Ardia())
     try:
@@ -133,6 +135,7 @@ def test_ardia_not_running_falls_back(env, monkeypatch):
 
 
 def test_open_command_fails_falls_back_to_arc(env, monkeypatch):
+    monkeypatch.setenv("HANDS_ARC_FALLBACK", "1")  # old fallback rule runs only when the flag is on
     # Ardia up and reads fine, but `tabs open` errors: spec rule 1 says fall back to Arc
     r = use(monkeypatch, Ardia(open_ok=False))
     try:

@@ -265,7 +265,7 @@ def _ask(question: str, kind: str, waiting_tool: str | None = None, options: lis
 def arc_open(args: dict) -> str:
     item = _need("arc_open", "item", args["item"])
     space = args["space"].strip()
-    hands_ardia.ensure_up(_run, SLEEP)  # Ardia first; if it stays down, Arc answers below
+    _ardia_ready()  # Ardia only: 3 tries, then fail with an alert (Arc only when HANDS_ARC_FALLBACK=1)
     entries = arc_entries()
     named = bool(space) and space.lower() not in ("any", "all")
     if named:
@@ -302,7 +302,93 @@ def _both_failed(ardia_msg: str, arc_exc: HandsError) -> HandsError:
     return HandsError(f"Ardia failed: {ardia_msg}; Arc fallback failed: {arc_exc}")
 
 
+# ---- Ardia only: 3 tries, then fail and alert (Arc is dropped 2026-12-22) ----
+TRIES = 3
+RETRY_WAITS = (1, 2)  # seconds before try 2 and try 3
+ALERT_TEXT = "Kai could not drive the browser (Ardia) after 3 tries."  # fixed: no URL, title or private data
+
+
+def _default_notify(text: str) -> None:
+    from . import hands  # late: hands imports this module
+    hands.banner(text, sound=True)  # Kai's existing Mac banner (terminal-notifier)
+
+
+NOTIFY = _default_notify  # tests replace this
+
+
+def _alert_failure() -> None:
+    """One alert per failed action. Never raises, never hangs for long."""
+    try:
+        NOTIFY(ALERT_TEXT)
+    except Exception as exc:
+        log.warning("browser failure alert not sent (%s)", type(exc).__name__)
+
+
+def _tries(step):
+    """Run step() up to TRIES times. Each try first calls ensure_up. Transient failures retry; NoProfile and
+    ArgError go out at once. After the last failure: one alert, one HandsError that lists every reason."""
+    reasons: list[str] = []
+    for n in range(TRIES):
+        if n:
+            SLEEP(RETRY_WAITS[n - 1])
+        if not hands_ardia.ensure_up(_run, SLEEP):
+            reasons.append("Ardia is down and did not start")
+            continue
+        try:
+            return step(n)
+        except (ArgError, hands_ardia.NoProfile):
+            raise
+        except (hands_ardia.ArdiaError, HandsError) as exc:
+            reasons.append(str(exc))
+    _alert_failure()
+    raise HandsError(f"Ardia failed after {TRIES} tries. " +
+                     " ".join(f"Try {i}: {r}." for i, r in enumerate(reasons, 1)))
+
+
+def _ardia_ready() -> None:
+    if hands_ardia.arc_fallback():
+        hands_ardia.ensure_up(_run, SLEEP)  # old rule: if Ardia stays down, Arc answers
+    else:
+        _tries(lambda n: None)
+
+
+def _open_in_ardia(url: str, profile: str | None) -> dict:
+    """Open url in Ardia with retries and no duplicate tab. Try 2 and 3 first look for a tab this action
+    already opened (same id, or a new tab on the same host and profile): a verified one is the answer;
+    an unverified one is closed by id."""
+    snap = hands_ardia.list_tabs(_run)
+    before = None if snap is None else {t["id"] for t in snap}  # None: cannot tell new tabs from old ones
+    mine: list[str] = []
+
+    def step(n: int) -> dict:
+        if n:
+            for t in hands_ardia.list_tabs(_run) or []:
+                ours = t["id"] in mine or (before is not None and t["id"] not in before and t["url"] and (
+                    not profile or t["profile"].lower() == profile.lower()))
+                if not ours:
+                    continue
+                if hands_ardia._same_host(url, t["url"]) and t["url"]:
+                    return {"id": t["id"], "profile": t["profile"], "url": t["url"]}
+                if t["id"] in mine:
+                    hands_ardia.close_tab(_run, t["id"])
+                    mine.remove(t["id"])
+        try:
+            return hands_ardia.open_url(_run, url, profile=profile, sleep=SLEEP)
+        except hands_ardia.OpenUnverified as exc:
+            if exc.tab_id:
+                mine.append(exc.tab_id)
+            raise
+
+    return _tries(step)
+
+
 def _tab_in_space(space: str, url: str) -> None:
+    if not hands_ardia.arc_fallback():
+        try:
+            _open_in_ardia(url, space)
+        except hands_ardia.NoProfile as exc:
+            raise HandsError(f"no Ardia profile for Space {space!r}: {exc}") from None
+        return
     ardia_err = ""
     if hands_ardia.is_up(_run):  # Space = Ardia profile of the same name; read back inside open_url
         try:
@@ -372,6 +458,13 @@ def _open_window(url: str, normal: bool) -> str:
     private windows), the "incognito" ones go to the incognito Space's profile (ad blocker).
     Arc: a new window. Incognito windows come from the IITM Space's profile (ad blocker).
     Arc ignores `mode`; `incognito:true` works. Never read the new window."""
+    if not hands_ardia.arc_fallback():
+        space = None if normal else _incognito_space()
+        try:
+            _open_in_ardia(url, space)
+        except hands_ardia.NoProfile as exc:
+            raise HandsError(f"Ardia: {exc}") from None
+        return "normal tab" if normal else f"{space or 'default'} profile tab, Ardia has no private window"
     if hands_ardia.ensure_up(_run, SLEEP):
         space = None if normal else _incognito_space()
         try:
@@ -426,7 +519,7 @@ def open_url(args: dict) -> str:
         raise ArgError(f"open_url: {url!r} is not an http or https address")
     # A site with saved defaults (a Space, a profile) is a logged-in site: open it there, on its
     # profile, whichever tool the model picked. The incognito default is for sites with no defaults.
-    hands_ardia.ensure_up(_run, SLEEP)
+    _ardia_ready()
     space = _site_space(url)
     if space:
         target = hands_prefs.profile_url(url, args.get("profile") or "")

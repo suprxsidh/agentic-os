@@ -36,6 +36,8 @@ def browser_video_open(run) -> bool:
     """True when Ardia or Arc has a readable tab on a video page. Private windows cannot be read."""
     if hands_ardia.video_page_open(run, VIDEO_PAGES):
         return True
+    if not hands_ardia.arc_fallback():
+        return False  # Arc is dropped: never look at it (HANDS_ARC_FALLBACK=1 brings it back)
     if run(["pgrep", "-x", "Arc"]).returncode != 0:
         return False  # never start Arc just to look
     r = run(["osascript", "-e", 'tell application "Arc" to get URL of every tab of every window'])
@@ -51,13 +53,33 @@ _ACT_JS = {
 _GESTURE_CLICK = (".ytp-play-button", "video")  # YouTube's button first, then the video element
 
 
+def _ardia_video_tabs(run):
+    """video_tabs with up to 3 tries when Ardia should answer (its socket exists) but does not. Waits 1 s, then
+    2 s; each retry first calls ensure_up. After 3 failures: one alert, then None (the media key may still work).
+    No socket = Ardia is closed on purpose: one try, no start, no alert. Arc on: old single try."""
+    got = hands_ardia.video_tabs(run, VIDEO_PAGES, _STATE_JS)
+    if got is not None or hands_ardia.arc_fallback() or not hands_ardia.socket_exists():
+        return got
+    from . import hands_tools  # late: keeps this module light
+    for wait in hands_tools.RETRY_WAITS:
+        hands_tools.SLEEP(wait)
+        hands_ardia.ensure_up(run, hands_tools.SLEEP)
+        got = hands_ardia.video_tabs(run, VIDEO_PAGES, _STATE_JS)
+        if got is not None:
+            return got
+    hands_tools._alert_failure()
+    return None
+
+
 def browser_tabs(run) -> list[tuple[int, int, str]] | None:
     """(window, tab, state) for tabs on a video page, state paused or playing. [] when there are none.
     Ardia tabs come first as ("ardia", tab id, state). Then Arc tabs as (window, tab, state).
     None when neither can be asked (not running, or JavaScript from Apple Events is off): use the media key."""
-    ardia = hands_ardia.video_tabs(run, VIDEO_PAGES, _STATE_JS)
+    ardia = _ardia_video_tabs(run)
     if ardia:
         return ardia
+    if not hands_ardia.arc_fallback():
+        return ardia  # [] or None: Arc is dropped
     arc = _arc_browser_tabs(run)
     if arc is None and ardia is not None:
         return []  # Ardia answered: it has no video tab, and Arc cannot be asked
