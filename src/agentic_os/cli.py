@@ -548,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("doctor", help="check what Kai's tools need (binaries, permissions, settings) and agentd's code version")
     sub.add_parser("hands-warm", help="Mac mic opened: have one hands claude process ready")
+    p_lo = sub.add_parser("listen-only", help="voice test mode: Kai only repeats what she heard, runs nothing")
+    p_lo.add_argument("state", choices=["on", "off", "status"])
     p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
     p_hands.add_argument("text", nargs="*")
     p_hands.add_argument("--dry-run", action="store_true",
@@ -564,6 +566,15 @@ def main(argv: list[str] | None = None) -> int:
         from . import doctor
 
         return doctor.main()
+    if args.cmd == "listen-only":
+        flag = Path(brain_root()) / "kai" / "listen_only"
+        if args.state == "on":
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.touch()
+        elif args.state == "off":
+            flag.unlink(missing_ok=True)
+        print("listen-only: " + ("on" if flag.exists() else "off"))
+        return 0
     if args.cmd == "hands-warm":
         from . import hands
 

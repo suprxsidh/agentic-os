@@ -2,6 +2,7 @@ package kai.phone
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -21,6 +22,8 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             return
         }
         VoiceLog.log(VoiceLog.listenStart())
+        val biasOn = Build.VERSION.SDK_INT >= 33
+        VoiceLog.log(VoiceLog.bias(biasOn, if (biasOn) VoiceVocab.HINTS.size else 0, Build.VERSION.SDK_INT, Locale.getDefault().language))
         val r = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
@@ -59,6 +62,9 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)  // online by default; Android falls back offline with no network
+            if (Build.VERSION.SDK_INT >= 33) {
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(VoiceVocab.HINTS))
+            }
         })
     }
 

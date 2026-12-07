@@ -970,9 +970,57 @@ def _seen_store(seen: dict, uid: str) -> None:
         pass
 
 
+def listen_only_on() -> bool:
+    """Test mode: hear and log speech, run nothing. Read fresh on every call. LISTEN_ONLY=0 forces off, =1 on."""
+    env = os.environ.get("LISTEN_ONLY")
+    if env is not None and env.strip() != "":
+        return env.strip().lower() not in ("0", "false", "no", "off")
+    try:
+        return (Path(brain_root()) / "kai" / "listen_only").exists()
+    except Exception:
+        return False
+
+
+def _listen_only(text: str, utterance_id: str | None, alts: list[str] | None) -> int:
+    """Record what was heard and answer with it. No model, tool, memory, learning log or confirmation. Never raises."""
+    try:
+        from datetime import datetime
+
+        row = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "utterance_id": utterance_id,
+               "heard": text, "alts": list(alts or []), "chars": len(text)}
+        private_io.append_private(Path(brain_root()) / "kai" / "listen_only_log.jsonl",
+                                  json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    line = f"Heard: {text}" if text else "Heard: nothing"
+    line += _listen_only_next()
+    print(line)
+    phone_say(line)
+    return 0
+
+
+def _listen_only_next() -> str:
+    """Optional test script: ~/brain/kai/listen_only_script.txt, lines 'normal|phrase' or 'quiet|phrase'.
+    After the Nth logged row, name phrase N+1 so he can walk and test hands free. "" when no script. Never raises."""
+    try:
+        kai = Path(brain_root()) / "kai"
+        script = [ln.split("|", 1) for ln in (kai / "listen_only_script.txt").read_text().splitlines() if "|" in ln]
+        done = sum(1 for _ in (kai / "listen_only_log.jsonl").open())
+        if not script or done > len(script):
+            return ""
+        if done == len(script):
+            return " That was the last one. Thank you."
+        voice, phrase = script[done]
+        return f" Next, number {done + 1} of {len(script)}, {voice} voice: {phrase}"
+    except Exception:
+        return ""
+
+
 def run(text: str, utterance_id: str | None = None, alts: list[str] | None = None) -> int:
     global _ALTS
     text = (text or "").strip()
+    if listen_only_on() and not (from_phone() and os.environ.get("HANDS_TAP")):
+        return _listen_only(text, utterance_id, alts)
     _ALTS = clean_alts(alts, text)
     if os.environ.get("HANDS_SOURCE") != "phone" and now_playing.latest() is None:
         now_playing.refresh_async()  # a thread, never joined: it serves the NEXT command (phone: the mic ping reads)

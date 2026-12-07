@@ -43,6 +43,8 @@ class SessionsModel {
     var openReadOnly by mutableStateOf(false)
     var openLabel by mutableStateOf("")
     var lines by mutableStateOf(listOf<String>())
+    /** The chat view of the latest ok tail reply. */
+    var chat by mutableStateOf(ChatView.EMPTY)
     /** Hash of the screen `lines` came from. Sent back with every key tap. */
     var screenHash by mutableStateOf("")
     var tailNote by mutableStateOf("")
@@ -53,7 +55,7 @@ class SessionsModel {
     val pending = ConcurrentHashMap<Long, String>()
 
     fun open(row: SessionMessages.Row) {
-        lines = emptyList(); screenHash = ""; tailNote = ""; sayNote = ""; replyText = ""; listNote = ""
+        lines = emptyList(); chat = ChatView.EMPTY; screenHash = ""; tailNote = ""; sayNote = ""; replyText = ""; listNote = ""
         openLabel = row.name.ifEmpty { row.sessionId }
         openReadOnly = row.readOnly
         if (row.readOnly) { openPane = null; openSession = row.sessionId } else { openSession = null; openPane = row.pane }
@@ -110,43 +112,17 @@ fun SessionDetailScreen(
     BackHandler { onBack() }
     // Runs only while this screen is composed: cancelled on leave.
     LaunchedEffect(key) { while (true) { onPoll(); delay(3000) } }
-    // imePadding lifts the whole column above the keyboard: log (weight 1f) shrinks, prompt row stays visible.
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onBack) { Text("Back") }
-            Text(m.openLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).weight(1f, fill = false))
-            if (readOnly) Text("read-only", color = MaterialTheme.colorScheme.outline,
-                style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-        }
-        if (m.tailNote.isNotEmpty()) Text(m.tailNote, color = MaterialTheme.colorScheme.error)
-        TerminalLog(m.lines, Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp))
-        if (!readOnly) {
-            KeyBar(onShortcut)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (k in SessionMessages.KEYS) {
-                    OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),
-                        contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (k in SessionMessages.ARROWS) {
-                    OutlinedButton(onClick = { onKey(k) }, modifier = Modifier.weight(1f),
-                        contentPadding = ButtonDefaults.TextButtonContentPadding) { Text(k, maxLines = 1) }
-                }
-            }
-            if (m.sayNote.isNotEmpty()) Text(m.sayNote,
-                color = if (m.sayFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            if (listening) Text(if (partial.isEmpty()) "Listening..." else partial)
-            if (voiceNote.isNotEmpty()) Text(voiceNote, color = MaterialTheme.colorScheme.error)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                PromptLine(m.replyText, { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
-                    onSend = { if (m.replyText.isNotBlank()) onSendText() }, modifier = Modifier.weight(1f))
-                Button(onClick = onMic, colors = if (listening) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                                 else ButtonDefaults.buttonColors()) { Text(if (listening) "Stop" else "Mic") }
-                Button(onClick = onSendText, enabled = m.replyText.isNotBlank()) { Text("Send") }
-            }
-        }
-    }
+    // ChatScreen owns systemBarsPadding and imePadding: the list shrinks above the keyboard, the input row stays visible.
+    val notes = listOf(
+        if (listening) (if (partial.isEmpty()) "Listening..." else partial) else "",
+        m.sayNote, m.tailNote, voiceNote,
+    ).filter { it.isNotEmpty() }.joinToString("  ·  ")
+    ChatScreen(
+        view = m.chat, readOnly = readOnly, label = m.openLabel,
+        input = m.replyText, onInput = { m.replyText = it.take(SessionMessages.MAX_TEXT_CHARS) },
+        listening = listening, notes = notes,
+        notesError = (m.sayFailed && m.sayNote.isNotEmpty()) || m.tailNote.isNotEmpty() || voiceNote.isNotEmpty(),
+        onSend = { if (m.replyText.isNotBlank()) onSendText() }, onMic = onMic,
+        onOption = onKey, onShortcut = onShortcut, onBack = onBack,
+    )
 }

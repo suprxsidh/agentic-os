@@ -72,6 +72,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("claude_sessions.py", "screen_hash"): "hashes terminal screen text, not his text",
     ("claude_sessions.py", "shows_approval"): "reads the terminal screen, not his text",
     ("claude_sessions.py", "looks_like_claude_prompt"): "reads the terminal screen",
+    ("claude_sessions.py", "parse_prompt"): "reads Claude's own menu on the terminal screen, not his text",
+    ("claude_sessions.py", "screen_status"): "reads Claude's own status line on the terminal screen, not his text",
     ("claude_sessions.py", "work_filter"): "safety: danger and secret filter",
     ("claude_sessions.py", "_shown"): "safety: secret redaction",
     ("claude_sessions.py", "_last_above_input"): "reads the terminal screen",

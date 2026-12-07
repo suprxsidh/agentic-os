@@ -223,6 +223,86 @@ def _lines_of(e: dict) -> list[str]:
     return out
 
 
+def _text_lines(e: dict, width: int) -> list[str]:
+    """Like _lines_of, but a message keeps its own line breaks (lists stay lists)."""
+    out = []
+    for b in _blocks(e):
+        t = b.get("type")
+        if t == "text" and e.get("type") in ("user", "assistant"):
+            if e["type"] == "user" and not _is_user_text({**e, "message": {"content": [b]}}):
+                continue
+            who = "you: " if e["type"] == "user" else "claude: "
+            first = True
+            for ln in _SECRET.sub("[redacted]", str(b.get("text", ""))).splitlines():
+                ln = ln.rstrip()
+                if not ln.strip():
+                    continue
+                out.append(((who if first else "  ") + ln)[:width])
+                first = False
+        elif t == "tool_use" and e.get("type") == "assistant":
+            out.append(f"[tool {_clean(str(b.get('name', '?')), 40)}]"[:width])
+    return out
+
+
+def tail_text(session_id: str, n: int = TAIL_MAX_LINES, width: int = 400) -> list[str]:
+    """Last n lines of a transcript, message line breaks kept. The clean source for the phone view:
+    a TUI redraws in place, so its screen can mix old and new text. Raises LookupError."""
+    n = max(1, min(int(n), TAIL_MAX_LINES))
+    path = _find(session_id)
+    if path is None:
+        raise LookupError("session not found")
+    lines: list[str] = []
+    for chunk in _CHUNKS:
+        lines = []
+        for e in _tail_entries(path, chunk):
+            if e.get("isSidechain") is True:
+                raise LookupError("session not found")
+            if _is_conv(e):
+                lines.extend(_text_lines(e, width))
+        if len(lines) >= n or path.stat().st_size <= chunk:
+            break
+    return lines[-n:]
+
+
+def _cut_item(text: str, cap: int) -> str:
+    return text if len(text) <= cap else text[:cap] + "\n\u2026(cut)"
+
+
+def _items_of(e: dict, cap: int) -> list[dict]:
+    out = []
+    for b in _blocks(e):
+        t = b.get("type")
+        if t == "text" and e.get("type") in ("user", "assistant"):
+            if e["type"] == "user" and not _is_user_text({**e, "message": {"content": [b]}}):
+                continue
+            txt = _SECRET.sub("[redacted]", str(b.get("text", ""))).strip()
+            if txt:
+                out.append({"role": e["type"], "text": _cut_item(txt, cap)})
+        elif t == "tool_use" and e.get("type") == "assistant":
+            out.append({"role": "tool", "text": _clean(str(b.get("name", "?")), 40)})
+    return out
+
+
+def tail_items(session_id: str, n: int = 40, cap: int = 4000) -> list[dict]:
+    """Last n conversation items of a transcript: {"role": user|assistant|tool, "text": str}. Message
+    line breaks kept, secrets redacted before the cut. Raises LookupError."""
+    n = max(1, int(n))
+    path = _find(session_id)
+    if path is None:
+        raise LookupError("session not found")
+    items: list[dict] = []
+    for chunk in _CHUNKS:
+        items = []
+        for e in _tail_entries(path, chunk):
+            if e.get("isSidechain") is True:
+                raise LookupError("session not found")
+            if _is_conv(e):
+                items.extend(_items_of(e, cap))
+        if len(items) >= n or path.stat().st_size <= chunk:
+            break
+    return items[-n:]
+
+
 def tail(session_id: str, n: int = TAIL_MAX_LINES) -> list[str]:
     """Last n readable conversation lines of one transcript. Raises LookupError when none matches."""
     n = max(1, min(int(n), TAIL_MAX_LINES))

@@ -427,6 +427,28 @@ def tail_phone_lines(pane_id: int, n: int = 60) -> list[str]:
     ]
 
 
+VIEW_FOOTER_LINES = 12      # the same bottom lines the tap hash covers: what a tap acts on
+VIEW_SEPARATOR = "\x1b[2m---- screen now ----\x1b[0m"
+
+
+def pane_view_lines(pane_id: int, n: int = 60) -> list[str]:
+    """What the phone shows for a pane. A TUI redraws in place, so its screen can keep old text in the
+    top rows. When the pane has a transcript, show that (clean, in order), then the live bottom of the
+    screen so menus and the input box stay visible. No transcript: the screen, as before."""
+    screen = tail_phone_lines(pane_id, n)            # also checks the pane is a Claude pane
+    try:
+        from . import claude_transcripts as ct
+        sid = ct.pane_sessions().get(str(pane_id))
+        body = ct.tail_text(sid, n, REPLY_LINE_CHARS) if sid else []
+    except (LookupError, OSError):
+        body = []
+    if not body:
+        return screen
+    footer = [ln for ln in screen if strip_escapes(ln).strip()][-VIEW_FOOTER_LINES:]
+    keep = max(1, n - len(footer) - 1)
+    return [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in body[-keep:]] + [VIEW_SEPARATOR] + footer
+
+
 # ---------- say ----------
 
 _APPROVAL = re.compile(r"Do you want|Esc to cancel|\(y/n\)|❯\s*1\.\s|^\s*1\.\s+Yes", re.I | re.M)
@@ -787,6 +809,62 @@ def _state_and_last(screen: str) -> tuple[str, str]:
     return state, last
 
 
+_BG = re.compile(r"(\d+) background (agent|task)s?", re.I)
+
+
+def screen_status(screen: str) -> dict:
+    """{"state", "note"} for the chat chip. State is the same as _state_and_last; note names
+    background agents or tasks shown at the bottom of the screen."""
+    state, _ = _state_and_last(screen)
+    bottom = "\n".join([ln for ln in screen.rstrip().splitlines() if ln.strip()][-6:])
+    m = None
+    for m in _BG.finditer(bottom):
+        pass
+    note = ""
+    if m:
+        n = int(m.group(1))
+        note = f"running {n} {m.group(2).lower()}{'' if n == 1 else 's'}"
+    return {"state": state, "note": note}
+
+
+_OPTION = re.compile(r"^[\s\u2502\u2503|]*(?P<sel>[\u276f>])?\s*(?P<num>[1-9])[.)]\s+(?P<label>.+?)\s*[\u2502\u2503|]?\s*$")
+_BORDER_CHARS = "\u2500\u2501\u2502\u2503\u256d\u256e\u2570\u256f\u250c\u2510\u2514\u2518\u251c\u2524\u254c\u2504|"
+
+
+def parse_prompt(screen: str) -> dict | None:
+    """The choice menu at the bottom of the pane as {"question", "options"}, or None when the pane
+    shows no approval text. The last run of options numbered 1, 2, 3... counts."""
+    if not shows_approval(screen):
+        return None
+    lines = [ln for ln in strip_escapes(screen).rstrip().splitlines() if ln.strip()][-20:]
+    run: list[tuple[int, dict]] = []     # (line index, option) of the current run
+    best: list[tuple[int, dict]] = []
+    for i, ln in enumerate(lines):
+        m = _OPTION.match(ln)
+        if m:
+            num = int(m.group("num"))
+            opt = {"key": str(num), "label": phone_safe(m.group("label"))[:120], "selected": bool(m.group("sel"))}
+            if num == 1:
+                run = [(i, opt)]
+            elif run and num == len(run) + 1:
+                run.append((i, opt))
+            else:
+                run = []
+            if run:
+                best = list(run)
+        # other lines (descriptions, borders) neither extend nor break the run
+    if not best:
+        return None
+    first = best[0][0]
+    question = ""
+    for ln in reversed(lines[:first]):
+        text = ln.strip(" \t" + _BORDER_CHARS).strip()
+        if text:
+            question = phone_safe(text)[:200]
+            break
+    return {"question": question, "options": [o for _, o in best]}
+
+
 def _home_short(cwd: str) -> str:
     home = str(Path.home())
     return "~" + cwd[len(home):] if cwd.startswith(home) else cwd
@@ -882,6 +960,74 @@ def _pane_arg(msg: dict) -> int:
     return pane
 
 
+CHAT_ITEMS = 40
+CHAT_ITEM_CHARS = 4000
+
+
+def _chat_items(sid: str) -> list[dict]:
+    from . import claude_transcripts as ct
+    try:
+        items = ct.tail_items(sid, CHAT_ITEMS, CHAT_ITEM_CHARS)
+    except LookupError as e:
+        pl.log_event("claude_tail", ok=False, session=sid[:64], why=str(e))
+        raise SessionError(str(e)) from e
+    pl.log_event("claude_tail", ok=True, session=sid, n=CHAT_ITEMS, lines=len(items))
+    return [{"role": it["role"], "text": phone_safe(it["text"])} for it in items]
+
+
+def _chat_reply(reply_type: str, msg: dict, pane: int | None, sid: str, n: int) -> dict:
+    """The tail reply for the phone's chat view (msg has chat: true)."""
+    reply: dict = {"type": reply_type, "ok": True}
+    items: list[dict] | None = None
+    if pane is None:                                   # transcript-only session
+        items = _chat_items(sid)
+        state = "unknown"
+        try:
+            from . import claude_transcripts as ct
+            state = next((t["state"] for t in ct.list_recent() if t["session_id"] == sid), "unknown")
+        except Exception:
+            pass
+        reply.update(session_id=sid, lines=[], status={"state": state, "note": ""})
+    elif pane < 0:                                     # Antigravity
+        info = _ext_session(pane)
+        items = _chat_items(info["sid"])
+        reply.update(pane_id=pane, lines=[], status={"state": info["state"], "note": ""},
+                     screen_hash=_ext_hash(info))
+    else:
+        screen = _get_text(pane, TAIL_MAX_LINES)
+        _find_claude_pane(pane)
+        sid_p = None
+        try:
+            from . import claude_transcripts as ct
+            sid_p = ct.pane_sessions().get(str(pane))
+            if sid_p:
+                items = _chat_items(sid_p)
+        except SessionError:
+            items = None
+        except Exception:
+            items = None
+        reply["pane_id"] = pane
+        if not items:          # no transcript yet, or nothing readable in it: show the screen
+            items = None
+        if items is not None:
+            reply["lines"] = []
+        else:
+            reply["lines"] = tail_phone_lines(pane, min(n, TAIL_MAX_LINES))
+        reply["screen_hash"] = screen_hash(screen)
+        reply["status"] = screen_status(screen)
+        prompt = parse_prompt(screen)
+        if prompt is not None:
+            reply["prompt"] = prompt
+    if items is not None:
+        reply["items"] = items
+        while reply["items"] and len(json.dumps(reply)) > REPLY_MAX_CHARS:
+            reply["items"].pop(0)
+    else:
+        while reply.get("lines") and len(json.dumps(reply)) > REPLY_MAX_CHARS:
+            reply["lines"].pop(0)
+    return reply
+
+
 def handle_phone_message(msg: dict) -> dict | None:
     """Answer a signed `sessions`, `tail` or `say` message. Returns the reply body
     (the drain adds `ack` and `ts`), or None for another type. Never raises."""
@@ -909,6 +1055,8 @@ def handle_phone_message(msg: dict) -> dict | None:
             n = msg.get("n", TAIL_MAX_LINES)
             if not isinstance(n, int) or isinstance(n, bool) or n < 1:
                 raise SessionError("bad n")
+            if msg.get("chat") is True:
+                return _chat_reply(reply_type, msg, pane, sid, n)
             if by_session:
                 lines = [phone_safe(ln)[:REPLY_LINE_CHARS] for ln in _transcript_tail(sid, min(n, TAIL_MAX_LINES))]
                 while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
@@ -920,7 +1068,7 @@ def handle_phone_message(msg: dict) -> dict | None:
                 while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                     lines.pop(0)
                 return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines, "screen_hash": _ext_hash(info)}
-            lines = tail_phone_lines(pane, min(n, TAIL_MAX_LINES))
+            lines = pane_view_lines(pane, min(n, TAIL_MAX_LINES))
             while lines and sum(len(x) + 1 for x in lines) > REPLY_MAX_CHARS:
                 lines.pop(0)
             return {"type": reply_type, "ok": True, "pane_id": pane, "lines": lines,

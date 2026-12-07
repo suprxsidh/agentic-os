@@ -16,7 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,9 +99,20 @@ class HomeActions(
 /** Home layout "Glance": top bar with the Ping dot, updates, talk button, textbox, last reply, button row. */
 @Composable
 fun HomeScreen(s: HomeState, a: HomeActions) {
+    val scroll = rememberScrollState()
+    var follow by remember { mutableStateOf(true) }
+    // A finger scroll decides: at the bottom means follow new text, anywhere else means stay put.
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.isScrollInProgress }.drop(1).collect { moving ->
+            if (!moving) follow = ScrollFollow.followAfterScroll(scroll.value, scroll.maxValue)
+        }
+    }
+    // A new reply (or a longer partial text) brings the bottom into view, unless he scrolled up.
+    LaunchedEffect(s.lastReply, s.partial, s.status, s.voiceNote) { if (follow) scroll.animateScrollTo(scroll.maxValue) }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
         // Everything above the textbox scrolls. The textbox and Send sit below it, above the keyboard.
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Box(Modifier.weight(1f)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
         TopBar(s, a)
         s.runningLine?.let {
             Text("Running: $it", style = MaterialTheme.typography.bodyMedium, color = Night.Accent,
@@ -126,6 +138,12 @@ fun HomeScreen(s: HomeState, a: HomeActions) {
             }
             if (s.status.isNotEmpty()) Text(s.status, color = Night.TextDim, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp))
+        }
+        }
+        if (ScrollFollow.showJump(follow, scroll.canScrollForward)) {
+            val scope = rememberCoroutineScope()
+            OutlinedButton(onClick = { follow = true; scope.launch { scroll.animateScrollTo(scroll.maxValue) } },
+                modifier = Modifier.align(Alignment.BottomEnd)) { Text("Latest") }
         }
         }
         OutlinedTextField(s.commandText, { a.onCommandText(it.take(PhoneClient.MAX_COMMAND_CHARS)) },
@@ -246,10 +264,19 @@ private fun TalkButton(s: HomeState, a: HomeActions) {
         Box(Modifier.size(144.dp).clip(CircleShape).background(bg)
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown()
+                    awaitFirstDown().consume()
                     a.onMicDown()
-                    val up = waitForUpOrCancellation()
-                    if (up != null) a.onMicUp() else a.onMicCancel()
+                    // Eat the drag so the scrolling column behind the button never takes the finger.
+                    // Letting go inside the button sends. Letting go outside cancels.
+                    var inside = true
+                    do {
+                        val ev = awaitPointerEvent()
+                        ev.changes.forEach { c ->
+                            inside = c.position.x in 0f..size.width.toFloat() && c.position.y in 0f..size.height.toFloat()
+                            c.consume()
+                        }
+                    } while (ev.changes.any { it.pressed })
+                    if (inside) a.onMicUp() else a.onMicCancel()
                 }
             }, contentAlignment = Alignment.Center) {
             Text(if (s.listening) "Listening... release to send" else "Hold to talk", color = fg,

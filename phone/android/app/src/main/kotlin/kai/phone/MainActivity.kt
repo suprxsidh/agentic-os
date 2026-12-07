@@ -14,6 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
@@ -630,7 +633,7 @@ class MainActivity : FragmentActivity() {
             }
             "tail" -> if (!ok || (SessionMessages.paneOf(m) != null && SessionMessages.paneOf(m) == sessions.openPane) ||
                          (SessionMessages.sessionIdOf(m) != null && SessionMessages.sessionIdOf(m) == sessions.openSession)) {
-                if (ok) { sessions.lines = SessionMessages.parseLines(m); sessions.screenHash = SessionMessages.screenHashOf(m); sessions.tailNote = "" }
+                if (ok) { sessions.lines = TerminalLogic.snapshot(SessionMessages.parseLines(m)); sessions.chat = ChatLogic.fromReply(m); sessions.screenHash = SessionMessages.screenHashOf(m); sessions.tailNote = "" }
                 else sessions.tailNote = "Mac refused: ${SessionMessages.text(m)}"
             }
             else -> if (ok) {
@@ -641,7 +644,8 @@ class MainActivity : FragmentActivity() {
                         // The screen changed: the Mac re-sends it, so show the new one and tap again.
                         val h = SessionMessages.screenHashOf(m)
                         if (h.isNotEmpty() && SessionMessages.paneOf(m) == sessions.openPane) {
-                            sessions.lines = SessionMessages.parseLines(m); sessions.screenHash = h
+                            sessions.screenHash = h
+                            sessionsPoll()   // fetch the fresh chat view; the user then taps again
                         }
                         setNote("say", "Mac refused: ${SessionMessages.text(m)}", true)
                     }
@@ -655,8 +659,8 @@ class MainActivity : FragmentActivity() {
         if (sessions.pending.containsValue("tail")) return
         val pane = sessions.openPane
         val sid = sessions.openSession
-        if (pane != null) sendSession(SessionMessages.tail(pane), "tail")
-        else if (sid != null) sendSession(SessionMessages.tailSession(sid), "tail")
+        if (pane != null) sendSession(SessionMessages.tail(pane, chat = true), "tail")
+        else if (sid != null) sendSession(SessionMessages.tailSession(sid, chat = true), "tail")
     }
 
     private fun sessionSay(msg: Map<String, Any?>?) {
@@ -691,7 +695,8 @@ class MainActivity : FragmentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun PairScreen() {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Pair with your Mac", style = MaterialTheme.typography.headlineSmall)
             Text("Phone fingerprint: $phoneFp")
             Button(onClick = { scan() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code") }

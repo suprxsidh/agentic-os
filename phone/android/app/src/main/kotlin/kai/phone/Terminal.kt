@@ -2,7 +2,7 @@ package kai.phone
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,7 +21,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,7 +39,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 
 /** Classic terminal palette: black, phosphor green, off-white, dim grey. */
 object Term {
@@ -83,35 +80,32 @@ fun styleLine(line: String): AnnotatedString {
     }
 }
 
-/** Black screen of fixed-width lines. No wrapping: a long line scrolls sideways, as in a real terminal.
- *  Sticks to the bottom until he scrolls up; then a chip jumps back. */
+/** Black screen of lines. Long lines wrap to the screen width, so no text is cut off. Shows exactly
+ *  the lines it is given (the caller replaces them with each new snapshot). Sticks to the bottom until
+ *  he drags up; then a chip jumps back. */
 @Composable
 fun TerminalLog(lines: List<String>, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
-    // A finger scroll decides: at the end means follow, anywhere else means stay put.
+    // Only a finger drag decides. Our own scrollToItem must never turn follow off.
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.drop(1).collect { moving ->
-            if (!moving) follow = !listState.canScrollForward
+        listState.interactionSource.interactions.collect { i ->
+            if (i is DragInteraction.Stop || i is DragInteraction.Cancel) follow = !listState.canScrollForward
         }
     }
-    LaunchedEffect(lines) { if (follow && lines.isNotEmpty()) listState.scrollToItem(lines.lastIndex) }
+    LaunchedEffect(lines, follow) { if (follow && lines.isNotEmpty()) listState.scrollToItem(lines.lastIndex) }
     Box(modifier.background(Term.Bg)) {
-        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-            LazyColumn(Modifier.padding(horizontal = 6.dp), state = listState) {
-                itemsIndexed(lines) { _, l ->
-                    Text(styleLine(l), style = Term.Style, softWrap = false, maxLines = 1)
-                }
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 6.dp), state = listState) {
+            itemsIndexed(lines) { _, l ->
+                Text(styleLine(l), style = Term.Style, softWrap = true, modifier = Modifier.fillMaxWidth())
             }
         }
-        if (!follow) {
+        if (ScrollFollow.showJump(follow, listState.canScrollForward)) {
             Text("v bottom", color = Term.Bg, style = Term.Style,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
                     .background(Term.Green, androidx.compose.foundation.shape.RoundedCornerShape(50))
                     .clickable { follow = true }.padding(horizontal = 12.dp, vertical = 6.dp))
         }
-        // Keep the view on the last line when he taps the chip.
-        LaunchedEffect(follow) { if (follow && lines.isNotEmpty()) listState.scrollToItem(lines.lastIndex) }
     }
 }
 

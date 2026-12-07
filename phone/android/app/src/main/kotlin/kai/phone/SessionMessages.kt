@@ -15,12 +15,14 @@ object SessionMessages {
 
     fun sessions(): Map<String, Any?> = mapOf("type" to "sessions")
 
-    fun tail(pane: Int, n: Int = TAIL_LINES): Map<String, Any?> =
-        mapOf("type" to "tail", "pane" to pane, "n" to n.coerceIn(1, TAIL_LINES))
+    fun tail(pane: Int, n: Int = TAIL_LINES, chat: Boolean = false): Map<String, Any?> =
+        mapOf("type" to "tail", "pane" to pane, "n" to n.coerceIn(1, TAIL_LINES)) +
+            (if (chat) mapOf("chat" to true) else emptyMap())
 
     /** Tail of a transcript-only session, by session id. */
-    fun tailSession(sessionId: String, n: Int = TAIL_LINES): Map<String, Any?> =
-        mapOf("type" to "tail", "session" to sessionId, "n" to n.coerceIn(1, TAIL_LINES))
+    fun tailSession(sessionId: String, n: Int = TAIL_LINES, chat: Boolean = false): Map<String, Any?> =
+        mapOf("type" to "tail", "session" to sessionId, "n" to n.coerceIn(1, TAIL_LINES)) +
+            (if (chat) mapOf("chat" to true) else emptyMap())
 
     /** Null when the text is blank. Text only; keys never go through here. */
     fun sayText(pane: Int, text: String): Map<String, Any?>? {
