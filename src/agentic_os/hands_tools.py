@@ -15,7 +15,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
-from . import hands_prefs, mac_apps, meeting
+from . import hands_ardia, hands_prefs, mac_apps, meeting
 from .applescript import applescript_string
 from .config import brain_root
 from .hands_store import ArgError, HandsError, get_alias, set_alias, set_pending
@@ -154,7 +154,11 @@ def sidebar_path() -> Path:
 
 
 def arc_entries() -> list[dict]:
-    """Read Arc's sidebar fresh. Returns [{space, title, url, kind}] for Top Apps and pinned tabs."""
+    """Top Apps and pinned tabs as [{space, title, url, kind}]. Ardia first (space = profile name);
+    when Ardia does not answer, read Arc's sidebar file fresh."""
+    got = hands_ardia.list_pinned_and_top_apps(_run)
+    if got:
+        return [{**e, "url": home_url(e["url"]) if e["kind"] == "top" else e["url"]} for e in got]
     try:
         data = json.loads(sidebar_path().read_text())
         box = next(c for c in data["sidebar"]["containers"]
@@ -261,6 +265,7 @@ def _ask(question: str, kind: str, waiting_tool: str | None = None, options: lis
 def arc_open(args: dict) -> str:
     item = _need("arc_open", "item", args["item"])
     space = args["space"].strip()
+    hands_ardia.ensure_up(_run, SLEEP)  # Ardia first; if it stays down, Arc answers below
     entries = arc_entries()
     named = bool(space) and space.lower() not in ("any", "all")
     if named:
@@ -293,14 +298,40 @@ def arc_open(args: dict) -> str:
     return f"opened {e['title'] or e['url']} in {e['space']}{on}"
 
 
+def _both_failed(ardia_msg: str, arc_exc: HandsError) -> HandsError:
+    return HandsError(f"Ardia failed: {ardia_msg}; Arc fallback failed: {arc_exc}")
+
+
 def _tab_in_space(space: str, url: str) -> None:
-    _osa("\n".join([
-        'tell application "Arc"', "activate",
-        NEED_NORMAL_WINDOW,
-        f"tell {NORMAL_WINDOW}",
-        f"tell space {applescript_string(space)} to focus",
-        f"make new tab with properties {{URL:{applescript_string(url)}}}",
-        "end tell", "end tell"]))
+    ardia_err = ""
+    if hands_ardia.is_up(_run):  # Space = Ardia profile of the same name; read back inside open_url
+        try:
+            hands_ardia.open_url(_run, url, profile=space, sleep=SLEEP)
+            return
+        except hands_ardia.OpenUnverified as exc:  # a tab may exist: do not open a second one in Arc
+            raise HandsError(f"Ardia: {exc}") from None
+        except hands_ardia.ArdiaError as exc:
+            ardia_err = f"no Ardia profile for Space {space!r}: {exc}" \
+                if hands_ardia.profile_for_space(_run, space) is None else str(exc)
+    try:
+        _osa("\n".join([
+            'tell application "Arc"', "activate",
+            NEED_NORMAL_WINDOW,
+            f"tell {NORMAL_WINDOW}",
+            f"tell space {applescript_string(space)} to focus",
+            f"make new tab with properties {{URL:{applescript_string(url)}}}",
+            "end tell", "end tell"]))
+    except HandsError as exc:
+        if ardia_err:
+            raise _both_failed(ardia_err, exc) from None
+        raise
+
+
+def _space_titles() -> list[str]:
+    """Space names: Ardia profile names when Ardia answers (a profile with no pins still counts),
+    else the Arc Spaces that have items. Raises HandsError when Arc cannot be read."""
+    names = [p["name"] for p in hands_ardia.profiles(_run) or []]
+    return names or list(dict.fromkeys(e["space"] for e in arc_entries()))
 
 
 def _site_space(url: str) -> str | None:
@@ -309,7 +340,7 @@ def _site_space(url: str) -> str | None:
     if not want:
         return None
     try:
-        titles = list(dict.fromkeys(e["space"] for e in arc_entries()))
+        titles = _space_titles()
     except HandsError:
         return None
     hit = [t for t in titles if t.lower() == want.lower()]
@@ -325,7 +356,7 @@ def _incognito_space() -> str | None:
     if not want:
         return None
     try:
-        titles = list(dict.fromkeys(e["space"] for e in arc_entries()))
+        titles = _space_titles()
     except HandsError as exc:
         log.warning("incognito Space %r not checked: %s; searching without it", want, exc)
         return None
@@ -336,9 +367,27 @@ def _incognito_space() -> str | None:
     return hit[0]
 
 
-def _open_window(url: str, normal: bool) -> None:
-    """Open url in a new Arc window. Incognito windows come from the IITM Space's profile
-    (ad blocker). Arc ignores `mode`; `incognito:true` works. Never read the new window."""
+def _open_window(url: str, normal: bool) -> str:
+    """Open url in the browser; returns the words for the result line. Ardia: a tab (Ardia cannot script
+    private windows), the "incognito" ones go to the incognito Space's profile (ad blocker).
+    Arc: a new window. Incognito windows come from the IITM Space's profile (ad blocker).
+    Arc ignores `mode`; `incognito:true` works. Never read the new window."""
+    if hands_ardia.ensure_up(_run, SLEEP):
+        space = None if normal else _incognito_space()
+        try:
+            hands_ardia.open_url(_run, url, profile=space, sleep=SLEEP)
+        except hands_ardia.OpenUnverified as exc:
+            raise HandsError(f"Ardia: {exc}") from None
+        except hands_ardia.ArdiaError as exc:
+            try:
+                return _open_window_arc(url, normal)
+            except HandsError as arc_exc:
+                raise _both_failed(str(exc), arc_exc) from None
+        return "normal tab" if normal else f"{space or 'default'} profile tab, Ardia has no private window"
+    return _open_window_arc(url, normal)
+
+
+def _open_window_arc(url: str, normal: bool) -> str:
     lines = ['tell application "Arc"', "activate"]
     space = None if normal else _incognito_space()
     if space:  # an incognito window has no Spaces, so focus from a normal window
@@ -357,14 +406,15 @@ def _open_window(url: str, normal: bool) -> None:
               f"tell window j to make new tab with properties {{URL:{applescript_string(url)}}}",
               "end tell"]
     _osa("\n".join(lines))
+    return "normal window" if normal else "incognito window"
 
 
 def web_search(args: dict) -> str:
     """Incognito by default."""
     query = _need("web_search", "query", args["query"])
     normal = bool(args.get("normal"))
-    _open_window("https://www.google.com/search?q=" + quote_plus(query), normal)
-    return f"searched ({'normal' if normal else 'incognito'} window): {query}"
+    where = _open_window("https://www.google.com/search?q=" + quote_plus(query), normal)
+    return f"searched ({where}): {query}"
 
 
 def open_url(args: dict) -> str:
@@ -376,6 +426,7 @@ def open_url(args: dict) -> str:
         raise ArgError(f"open_url: {url!r} is not an http or https address")
     # A site with saved defaults (a Space, a profile) is a logged-in site: open it there, on its
     # profile, whichever tool the model picked. The incognito default is for sites with no defaults.
+    hands_ardia.ensure_up(_run, SLEEP)
     space = _site_space(url)
     if space:
         target = hands_prefs.profile_url(url, args.get("profile") or "")
@@ -383,8 +434,8 @@ def open_url(args: dict) -> str:
         _tab_in_space(space, dest)
         return f"opened {p.hostname} in {space}" + (f" on profile {profile}" if profile else "")
     normal = bool(args.get("normal"))
-    _open_window(url, normal)
-    return f"opened ({'normal' if normal else 'incognito'} window): {url}"
+    where = _open_window(url, normal)
+    return f"opened ({where}): {url}"
 
 
 # ---- Sonora ----

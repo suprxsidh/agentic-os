@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hands_brain, hands_create, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
+from . import hands_ardia, hands_brain, hands_create, hands_files, hands_mac, hands_spoken, hands_prefs, last_target, now_playing, hands_tools, hands_trace, hands_verify, hands_whatsapp
 from . import private_io
 from .config import brain_root, state_dir
 from .hands_store import (PENDING_TTL_S, ArgError, HandsError, get_alias, load_aliases, set_alias,  # noqa: F401
@@ -90,7 +90,7 @@ REGISTRY: dict[str, tuple[dict, object]] = {
 MAY_LAUNCH: dict[str, object] = {
     "open_app": lambda a: (str(a.get("name", "")),),
     "close_app": (),
-    "arc_open": ("Arc",), "web_search": ("Arc",), "open_url": ("Arc",),
+    "arc_open": ("Ardia", "Arc"), "web_search": ("Ardia", "Arc"), "open_url": ("Ardia", "Arc"),
     "play": ("Sonora",),
     "transport": (),
     "claude_in_wezterm": ("WezTerm",),
@@ -114,16 +114,17 @@ RUNNING_APPS = hands_tools.running_apps  # tests replace this
 #   ("app_setting", app, setting_key)   (setting_key is a check in doctor.SETTING_CHECKS)
 _SONORA = hands_tools._sonora()[0]
 _OSA = ("binary", "osascript")
+_ARDIA = ("binary", hands_ardia.binary())  # the browser hand; Arc below is the fallback until 2026-12-22
 _ARC = ("permission", "automation", "Arc")
 _ARC_JS = ("app_setting", "Arc", "allow_js_apple_events")
 NEEDS: dict[str, list[tuple]] = {
     "open_app": [("binary", "open")],
     "close_app": [_OSA],
-    "arc_open": [_OSA, _ARC],
-    "web_search": [("binary", "open")],
-    "open_url": [("binary", "open")],
+    "arc_open": [_ARDIA, _OSA, _ARC],
+    "web_search": [_ARDIA, ("binary", "open")],
+    "open_url": [_ARDIA, ("binary", "open")],
     "play": [("binary", _SONORA)],
-    "transport": [("binary", _SONORA), _OSA, _ARC, _ARC_JS],
+    "transport": [("binary", _SONORA), _ARDIA, _OSA, _ARC, _ARC_JS],
     "claude_in_wezterm": [("binary", "wezterm"), ("binary", "claude")],
     "antigravity_open": [("binary", "open")],
     "whatsapp_send": [_OSA, ("permission", "accessibility", ""), ("permission", "automation", "System Events"),
@@ -552,12 +553,12 @@ RULES = (
     "A Pending block is a question one tool asked. When his words answer it, continue that waiting_tool with the answer filled in: call that tool, never only remember_name. Code already holds the rest of the request: never ask for it again. "
     "When his words are a new, unrelated request instead (play music, open an app), do that request and ignore the Pending block. "
     "When options exist and the answer sounds like one of them (speech to text mangles names), use that option exactly. If it sounds like none, ask once more naming the options. "
-    "Pick app names, Arc Spaces, top apps, playlist aliases and projects from Data only. "
+    "Pick app names, browser Spaces (Ardia profiles), top apps, playlist aliases and projects from Data only. "
     "open_app opens an app. close_app quits an app. If asked to quit or close Finder, System Settings, "
     "the Dock or the login window, reply with the single step none. "
-    "A named website or web service (mail, calendar, a streaming site) means the site in Arc: use arc_open, "
+    "A named website or web service (mail, calendar, a streaming site) means the site in the browser (Ardia): use arc_open, "
     "not open_app, unless the user says app. "
-    "arc_open opens a site in an Arc Space: item is a Top App name like Gmail or Google Calendar; "
+    "arc_open opens a site in a browser Space (an Ardia profile): item is a Top App name like Gmail or Google Calendar; "
     "space is a Space name from Data, or an empty string when the user names none (then code uses the "
     "site's default Space from defaults in Data). Work means space EEN. "
     "Set arc_open profile only when the user names a profile listed for that site in defaults "
@@ -565,7 +566,7 @@ RULES = (
     "A site listed in defaults that is not a Top App: use open_url with its address (profile works there too); "
     "code opens it logged in, in its default Space. "
     "web_search searches the web; set normal true only if the user says normal search. "
-    "open_url opens a web address you know in Arc. When the user asks to open, go to or show a known "
+    "open_url opens a web address you know in the browser (Ardia). When the user asks to open, go to or show a known "
     "site, page or channel that is not a Top App in Data, use open_url with the full address, not "
     "web_search: for example Veritasium on YouTube is https://www.youtube.com/@veritasium. "
     "web_search and open_url open an incognito window by default (it has the ad blocker); set normal "

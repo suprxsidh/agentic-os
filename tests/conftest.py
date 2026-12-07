@@ -254,3 +254,9 @@ def _run_status_dir(tmp_path, monkeypatch):
     d = tmp_path / "run-status"
     monkeypatch.setenv("KAI_RUN_STATUS_DIR", str(d))
     return d
+
+
+@pytest.fixture(autouse=True)
+def _ardia_off(monkeypatch):
+    """Kai's browser hand must never touch the real Ardia in tests. test_hands_ardia.py turns it on with fakes."""
+    monkeypatch.setenv("HANDS_ARDIA", "off")

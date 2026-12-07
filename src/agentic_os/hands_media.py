@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from . import hands_ardia
+
 KEYS = {"playpause": 16, "next": 17, "prev": 18}  # NX_KEYTYPE_PLAY, NEXT, PREVIOUS
 # pages that hold a video the media keys control; a page list for evidence, not for understanding speech
 VIDEO_PAGES = ("youtube.com/watch", "youtube.com/shorts", "music.youtube.com", "netflix.com/watch",
@@ -31,7 +33,9 @@ def audio_playing(run) -> bool:
 
 
 def browser_video_open(run) -> bool:
-    """True when Arc is running and a readable tab shows a video page. Private windows cannot be read."""
+    """True when Ardia or Arc has a readable tab on a video page. Private windows cannot be read."""
+    if hands_ardia.video_page_open(run, VIDEO_PAGES):
+        return True
     if run(["pgrep", "-x", "Arc"]).returncode != 0:
         return False  # never start Arc just to look
     r = run(["osascript", "-e", 'tell application "Arc" to get URL of every tab of every window'])
@@ -44,11 +48,23 @@ _ACT_JS = {
     "resume": "(function(){var v=document.querySelector('video,audio');if(v)v.play();return 'ok'})()",
     "next": "(function(){var b=document.querySelector('.ytp-next-button');if(b)b.click();return 'ok'})()",
 }
+_GESTURE_CLICK = (".ytp-play-button", "video")  # YouTube's button first, then the video element
 
 
 def browser_tabs(run) -> list[tuple[int, int, str]] | None:
-    """(window, tab, state) for Arc tabs on a video page, state paused or playing. [] when there are none.
-    None when Arc cannot be asked (not running, or JavaScript from Apple Events is off): use the media key."""
+    """(window, tab, state) for tabs on a video page, state paused or playing. [] when there are none.
+    Ardia tabs come first as ("ardia", tab id, state). Then Arc tabs as (window, tab, state).
+    None when neither can be asked (not running, or JavaScript from Apple Events is off): use the media key."""
+    ardia = hands_ardia.video_tabs(run, VIDEO_PAGES, _STATE_JS)
+    if ardia:
+        return ardia
+    arc = _arc_browser_tabs(run)
+    if arc is None and ardia is not None:
+        return []  # Ardia answered: it has no video tab, and Arc cannot be asked
+    return arc
+
+
+def _arc_browser_tabs(run) -> list[tuple[int, int, str]] | None:
     if run(["pgrep", "-x", "Arc"]).returncode != 0:
         return None
     test = " or ".join(f'u contains "{p}"' for p in VIDEO_PAGES)
@@ -70,7 +86,14 @@ def browser_tabs(run) -> list[tuple[int, int, str]] | None:
     return tabs
 
 
-def _do_in_tab(run, action: str, win: int, tab: int) -> None:
+def _do_in_tab(run, action: str, win, tab) -> None:
+    if win == "ardia":  # tab is an Ardia tab id
+        hands_ardia.eval_in_tab(run, tab, _ACT_JS[action])
+        want = {"pause": "paused", "resume": "playing"}.get(action)
+        if want and hands_ardia.eval_in_tab(run, tab, _STATE_JS) != want:
+            # page JavaScript play() needs a user gesture; a real click from the browser is one
+            hands_ardia.click_in_tab(run, tab, _GESTURE_CLICK)
+        return
     run(["osascript", "-e", f'tell application "Arc" to execute (tab {tab} of window {win}) javascript "{_ACT_JS[action]}"'])
 
 

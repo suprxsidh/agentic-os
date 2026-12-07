@@ -11,7 +11,7 @@ import json
 import time
 from urllib.parse import quote_plus, urlparse
 
-from . import hands_mac, hands_media, hands_tools
+from . import hands_ardia, hands_mac, hands_media, hands_tools
 from .hands_store import HandsError
 
 
@@ -129,7 +129,7 @@ def close_app(args: dict, result: str) -> str | None:
     return f"{app} is still running"
 
 
-# ---- Arc tabs ----
+# ---- browser tabs (Ardia, Arc fallback) ----
 def _norm_host(host: str | None) -> str:
     h = (host or "").lower()
     return h[4:] if h.startswith("www.") else h
@@ -148,7 +148,14 @@ def _same_page(want: str, have: str) -> bool:
 
 
 def _arc_tab_urls() -> list[str] | None:
-    """URLs of every readable Arc tab. None when Arc cannot be asked."""
+    """URLs of every readable browser tab. Ardia first; Arc when Ardia does not answer.
+    None when neither can be asked."""
+    try:
+        urls = hands_ardia.tab_urls(hands_tools._run)
+    except Exception:
+        urls = None
+    if urls is not None:
+        return urls
     try:
         if hands_tools._run(["pgrep", "-x", "Arc"], 5).returncode != 0:
             return []
@@ -174,7 +181,7 @@ def _check_tab(wants: list[str], what: str, incognito: bool) -> str | None:
             return None
         if attempt < tries - 1:
             hands_tools.SLEEP(0.8)
-    return f"no Arc tab for {what}"
+    return f"no browser tab for {what}"
 
 
 TAB_WAIT_S = 1.6  # inside the 3 s thread cap; the detached child raises it
