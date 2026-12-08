@@ -477,7 +477,7 @@ class MainActivity : FragmentActivity() {
         if (!micForReply) {  // Mac reads what plays while he talks; failure is harmless
             lifecycleScope.launch(Dispatchers.IO) { try { phone.listening() } catch (e: Exception) {} }
         }
-        (speechIn as? AndroidSpeechInput)?.captureClips = !micForReply  // listen-only clips match Mac "heard" rows: commands only
+        Voice.captureClips(speechIn, !micForReply)  // listen-only clips match Mac "heard" rows: commands only
         speechIn?.start(object : SpeechInput.Listener {
             override fun onPartial(text: String) { partial = text }
             override fun onLevel(rmsdB: Float) { level = VoiceLevel.fraction(rmsdB); levelStats.add(rmsdB) }

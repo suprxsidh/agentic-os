@@ -10,6 +10,9 @@ object Voice {
 
     fun input(context: Context): SpeechInput = AndroidSpeechInput(context)
 
+    /** Turns listen-only clip capture on or off for engines that support it. Keeps engine types inside this file. */
+    fun captureClips(input: SpeechInput?, on: Boolean) { (input as? AndroidSpeechInput)?.captureClips = on }
+
     /** Piper on the phone (Part 6), one engine shared by the whole process (see SharedPiper). Falls back to
      *  Android's own voice if the model cannot load or run.
      *  For silence, return SilentSpeechOutput. Replies always show on screen.
