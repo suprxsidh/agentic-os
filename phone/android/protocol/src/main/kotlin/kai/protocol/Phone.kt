@@ -63,6 +63,8 @@ data class Received(val seq: Long, val type: String?, val ack: String?, val mess
     }
     /** Seconds the Mac has been idle, on a pong. Null from an old Mac. */
     val idleSeconds: Long? get() = message["idle_s"]?.takeIf { it.isJsonPrimitive }?.asLong
+    /** True on a pong while the Mac is in listen-only voice test mode. False from an old Mac or when off. */
+    val listenOnly: Boolean get() = message["listen_only"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
     /** Mac stage times on a reply: recv_ms, hands_start_ms, reply_ms (epoch ms). Empty from an old Mac. */
     val macTs: Map<String, Long> get() {
         val o = message["mac_ts"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyMap()

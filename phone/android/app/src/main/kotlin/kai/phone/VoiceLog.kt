@@ -11,6 +11,7 @@ object VoiceLog {
     fun partial(text: String?) = "partial chars=${text?.length ?: 0}"
     fun final(text: String?, alternatives: Int) = "final chars=${text?.length ?: 0} alts=$alternatives"
     fun error(code: Int) = "error code=$code"
+    fun clipSkipped(why: String) = "clip_skipped why=$why"
     fun end(reason: String) = "end reason=$reason"
 
     /** Writes to logcat and the file log. */

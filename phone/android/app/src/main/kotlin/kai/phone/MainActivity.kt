@@ -267,6 +267,7 @@ class MainActivity : FragmentActivity() {
                         val line = when (r.type) {
                             "pong" -> {
                                 val at = System.currentTimeMillis() / 1000
+                                ListenOnly.state.update(r.listenOnly, at)
                                 withContext(Dispatchers.Main) { macSeen = macSeen.copy(pongAt = at, idleSeconds = r.idleSeconds) }
                                 "pong (signature ok)"
                             }
@@ -476,6 +477,7 @@ class MainActivity : FragmentActivity() {
         if (!micForReply) {  // Mac reads what plays while he talks; failure is harmless
             lifecycleScope.launch(Dispatchers.IO) { try { phone.listening() } catch (e: Exception) {} }
         }
+        (speechIn as? AndroidSpeechInput)?.captureClips = !micForReply  // listen-only clips match Mac "heard" rows: commands only
         speechIn?.start(object : SpeechInput.Listener {
             override fun onPartial(text: String) { partial = text }
             override fun onLevel(rmsdB: Float) { level = VoiceLevel.fraction(rmsdB); levelStats.add(rmsdB) }

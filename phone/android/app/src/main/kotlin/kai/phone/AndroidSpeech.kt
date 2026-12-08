@@ -13,6 +13,31 @@ import java.util.Locale
 /** Android's own recogniser. Online recogniser when there is a network, else on-device; no paid service. Call from the main thread. */
 class AndroidSpeechInput(private val context: Context) : SpeechInput {
     private var recognizer: SpeechRecognizer? = null
+    /** Set by the caller: save a clip when listen-only is on. Left false for calls and typed replies. */
+    @Volatile var captureClips = false
+    private var clip: ClipRecorder? = null
+    private var clipRead: android.os.ParcelFileDescriptor? = null
+
+    /** Ends the clip: keeps it only when the recogniser gave real text, so clips line up with the Mac's "heard" rows. */
+    private fun settleClip(keep: Boolean, reason: String) {
+        clip?.settle(keep, reason)
+        clip = null
+        try { clipRead?.close() } catch (e: Exception) {}
+        clipRead = null
+    }
+
+    /** Opens a clip recorder when listen-only is on and this phone can do it. Below SDK 33 the recogniser cannot take our audio. */
+    private fun openClip(): android.os.ParcelFileDescriptor? {
+        if (!captureClips || !ListenOnly.active()) return null
+        if (Build.VERSION.SDK_INT < 33) { VoiceLog.log(VoiceLog.clipSkipped("sdk_below_33")); return null }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) { VoiceLog.log(VoiceLog.clipSkipped("no_mic_permission")); return null }
+        val dir = context.getExternalFilesDir("clips") ?: run { VoiceLog.log(VoiceLog.clipSkipped("no_dir")); return null }
+        val (rec, read) = ClipRecorder.open(dir) ?: return null
+        clip = rec
+        clipRead = read
+        return read
+    }
 
     override fun start(listener: SpeechInput.Listener) {
         cancel()
@@ -24,6 +49,8 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
         VoiceLog.log(VoiceLog.listenStart())
         val biasOn = Build.VERSION.SDK_INT >= 33
         VoiceLog.log(VoiceLog.bias(biasOn, if (biasOn) VoiceVocab.HINTS.size else 0, Build.VERSION.SDK_INT, Locale.getDefault().language))
+        val feed = openClip()
+        if (feed != null) VoiceLog.log("clip_source=pipe sdk=${Build.VERSION.SDK_INT}")
         val r = SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
@@ -34,6 +61,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
                 release(r)
                 val t = first(results)
                 val alts = all(results)
+                settleClip(!t.isNullOrBlank(), if (t.isNullOrBlank()) "empty_result" else "final")
                 VoiceLog.log(VoiceLog.final(t, alts.size))
                 VoiceLog.log(VoiceLog.end(if (t.isNullOrBlank()) "empty_result" else "final"))
                 listener.onAlternatives(alts)
@@ -42,6 +70,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             override fun onError(error: Int) {
                 VoiceLog.log(VoiceLog.error(error))
                 VoiceLog.log(VoiceLog.end("error"))
+                settleClip(false, "error_$error")
                 release(r)
                 listener.onError(when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Heard nothing."
@@ -52,10 +81,14 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
                 })
             }
             override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { clip?.timeline?.speechBegan() }
             override fun onRmsChanged(rmsdB: Float) { listener.onLevel(rmsdB) }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { VoiceLog.log(VoiceLog.end("end_of_speech")) }
+            override fun onEndOfSpeech() {
+                clip?.timeline?.speechEnded()
+                clip?.stopCapture()  // normal mode closes the mic here too
+                VoiceLog.log(VoiceLog.end("end_of_speech"))
+            }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -64,19 +97,29 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)  // online by default; Android falls back offline with no network
             if (Build.VERSION.SDK_INT >= 33) {
                 putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(VoiceVocab.HINTS))
+                if (feed != null) {  // listen-only: the recogniser reads our own capture instead of opening the mic
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, feed)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, ClipRecorder.RATE)
+                }
             }
         })
+        clip?.begin()
     }
 
     /** Ends listening. The recogniser stays alive until it delivers the final text or an error. */
     override fun stop() {
         if (recognizer != null) VoiceLog.log(VoiceLog.end("stop_pressed"))
+        clip?.timeline?.stopPressed()
+        clip?.stopCapture()
         recognizer?.stopListening()
     }
 
     override fun cancel() {
         val r = recognizer ?: return
         VoiceLog.log(VoiceLog.end("cancel"))
+        settleClip(false, "cancel")
         recognizer = null
         r.destroy()
     }
