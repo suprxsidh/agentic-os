@@ -24,4 +24,11 @@ Full spec: [`docs/superpowers/specs/2026-07-03-agentic-os-design.md`](docs/super
 
 ## Status
 
-Pre-implementation. Phase 1 (brain I/O + CLI capture) in progress — see `future_plans.md` for the roadmap and parked ideas.
+Working, in daily personal use. Kai is the assistant inside agentic-os. She does four things today:
+
+- **Acts on the Mac.** Voice or typed commands open pages in the Ardia browser, launch apps, control media and send messages. Risky actions wait for a confirm.
+- **Runs on an Android phone.** The phone app takes voice, shows live Claude Code sessions and rings alerts. All traffic is signed and sealed through a relay.
+- **Keeps memory and reminders.** She reads the shared `~/brain/` notes, tracks projects and nudges before deadlines.
+- **Builds in a sandbox.** Code jobs run in an isolated worktree and ask approval for each command.
+
+Verified by 3,500+ Python and 300+ Kotlin tests. The current open problem is speech recognition of proper names; see `BUILD_PLAN.md`. Roadmap and parked ideas: `future_plans.md`.
