@@ -1,6 +1,0 @@
-{"type":"server-started","port":49831,"host":"127.0.0.1","url_host":"localhost","url":"http://localhost:49831/?key=ecc34c571386933dd2173b1ad882695cd3d8627c431d9386f5d72a184258922e","screen_dir":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/content","state_dir":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/state","idle_timeout_ms":14400000}
-{"type":"screen-added","file":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/content/aurora-panel.html"}
-{"type":"screen-added","file":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/content/aurora-panel-v2.html"}
-{"type":"screen-added","file":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/content/aurora-panel-v3-nucleus-gl.html"}
-{"type":"screen-added","file":"/Users/Suprasidh/agentic-os/.superpowers/brainstorm/25377-1783851094/content/waiting.html"}
-{"type":"server-stopped","reason":"owner process exited"}

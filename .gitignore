@@ -10,3 +10,7 @@ build/
 .headroom/
 meeting-room/.build/
 .superpowers/
+
+# private working notes, never public
+.superpowers/
+records/

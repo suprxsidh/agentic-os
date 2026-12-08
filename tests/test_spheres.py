@@ -19,23 +19,23 @@ def test_read_sphere_map_parses_lines(tmp_path):
         "# guess\n"
         "work: (none found — please assign)\n"
         "university: ch22b109@smail.iitm.ac.in\n"
-        "personal: Suprasidh, Suprasidh.extra@gmail.com\n"
+        "personal: Suprasidh, user.extra@example.com\n"
     )
     mapping = read_sphere_map(tmp_path)
     assert mapping["work"] == []
     assert mapping["university"] == ["ch22b109@smail.iitm.ac.in"]
-    assert mapping["personal"] == ["Suprasidh", "Suprasidh.extra@gmail.com"]
+    assert mapping["personal"] == ["Suprasidh", "user.extra@example.com"]
 
 
 def test_read_sphere_map_strips_parenthetical_prose_with_embedded_commas(tmp_path):
     (tmp_path / "kai").mkdir()
     (tmp_path / "kai" / "spheres.md").write_text(
         "work: (none found — please assign a calendar, or tell Kai)\n"
-        "personal: Suprasidh (primary), Suprasidh.extra@gmail.com\n"
+        "personal: Suprasidh (primary), user.extra@example.com\n"
     )
     mapping = read_sphere_map(tmp_path)
     assert mapping["work"] == []
-    assert mapping["personal"] == ["Suprasidh", "Suprasidh.extra@gmail.com"]
+    assert mapping["personal"] == ["Suprasidh", "user.extra@example.com"]
 
 
 def test_read_sphere_map_ignores_unparseable_lines(tmp_path):
