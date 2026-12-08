@@ -91,12 +91,29 @@ class AlertWatcher:
         self._offset += end + 1
         return data[:end].decode("utf-8", "replace").splitlines()
 
+    def _push_finished(self, lines: list[str]) -> None:
+        """One phone push ("Your job finished", no content) per Stop event, the same moment the Mac banner fires.
+        Goes through ntfy, which reaches the phone in the background. ntfy keeps its own limits
+        (6 an hour, 30 s apart) and the phone stays silent in quiet hours. Never raises."""
+        try:
+            from . import ntfy
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("event") == "Stop" and row.get("session_id"):
+                    ntfy.alert(ntfy.DONE_TEXT, force=True)
+        except Exception:
+            pass
+
     def poll(self) -> int:
         """Send alerts for new events. Returns how many were sent. Never raises."""
         try:
             lines = self._new_lines()
             if not lines:
                 return 0
+            self._push_finished(lines)
             pair = pl.load_pair()
             if not pair or pair.get("state") != "paired":
                 return 0
