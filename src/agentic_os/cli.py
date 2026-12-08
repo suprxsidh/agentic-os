@@ -548,8 +548,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("doctor", help="check what Kai's tools need (binaries, permissions, settings) and agentd's code version")
     sub.add_parser("hands-warm", help="Mac mic opened: have one hands claude process ready")
-    p_lo = sub.add_parser("listen-only", help="voice test mode: Kai only repeats what she heard, runs nothing")
-    p_lo.add_argument("state", choices=["on", "off", "status"])
+    p_lo = sub.add_parser("listen-only", help="voice test mode: Kai only repeats what she heard, runs nothing; pull = copy the phone voice clips to the Mac")
+    p_lo.add_argument("state", choices=["on", "off", "status", "pull"])
     p_hands = sub.add_parser("hands", help="Kai voice hands: turn spoken text into steps")
     p_hands.add_argument("text", nargs="*")
     p_hands.add_argument("--dry-run", action="store_true",
@@ -566,6 +566,12 @@ def main(argv: list[str] | None = None) -> int:
         from . import doctor
 
         return doctor.main()
+    if args.cmd == "listen-only" and args.state == "pull":
+        from . import voice_clips
+
+        rc, msg = voice_clips.pull()
+        print(msg)
+        return rc
     if args.cmd == "listen-only":
         flag = Path(brain_root()) / "kai" / "listen_only"
         if args.state == "on":

@@ -532,7 +532,8 @@ def drain(wait: int = 0, block: bool = True, runner=None, tapper=None) -> dict:
 
 def pong_message(ack: int) -> dict:
     """The answer to a ping. idle_s (seconds since the last key or mouse input) lets the phone
-    show "Mac: awake" or "idle 12 min". Left out when the idle time is unknown."""
+    show "Mac: awake" or "idle 12 min". Left out when the idle time is unknown.
+    listen_only: true is added only while listen-only mode is on."""
     msg = {"type": "pong", "ack": ack, "ts": int(time.time())}
     try:
         from .ntfy import idle_seconds
@@ -541,6 +542,12 @@ def pong_message(ack: int) -> dict:
         idle = None
     if idle is not None:
         msg["idle_s"] = int(idle)
+    try:  # voice test mode: the phone records clips only while this is true. Left out when off.
+        from . import hands
+        if hands.listen_only_on():
+            msg["listen_only"] = True
+    except Exception:
+        pass
     return msg
 
 
